@@ -326,7 +326,8 @@ ground these are produced by implementation step S1. Lettered items are individu
   - (e) Issues APPROVE or COMMENT review actions and never approves its own PR.
     It never approves while a security finding is open: each finding clears only by a fix or by
     a person's dismissal with a recorded reason, and it reruns the security pass unless the PR
-    body records one at the gated head on a PR the evaluator's own account opened. It posts the code
+    body records one at the gated head, or at an earlier head whose own changes a base-only update
+    carried unchanged to the gated head, on a PR the evaluator's own account opened. It posts the code
     most worth a look — sensitive-path matches, files outside the plan, sites the blast-radius
     judgment cites, open security findings — as review threads at the gated head, chosen by script and
     capped. Which kinds post follows the rigor level (§5.4(e)): `medium` drops the blast-radius judgment's

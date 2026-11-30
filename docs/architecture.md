@@ -807,7 +807,10 @@ decision reply); the resolver's finalisation asks
 none and records a dismiss proposal `open`. The evaluator never approves while an entry is `open`. It runs the pass at S4.5 unless
 `facts.security.covers_head` holds: the record's `Reviewed:` SHA is the gated head, this account
 opened the PR, **and** the record is marked (`record.basis` is `marker`, #151), so a consuming repo's
-lookalike, unmarked by definition, can never skip the pass. The record is self-declared body text, so a `Reviewed:` line alone would make the gate
+lookalike, unmarked by definition, can never skip the pass. After a base update the pass is also skipped on
+`facts.carry_forward.security_skip` (#255): those three conditions held at the head the verdict is carried from, and
+`facts.carry_forward.holds` proves the PR's own changes unchanged since, so it is `covers_head` at the recorded head;
+the skip's write then sets `Reviewed:` to the new gated head. The record is self-declared body text, so a `Reviewed:` line alone would make the gate
 skippable by editing one line. The resolver runs the same pass first, at finalisation, so a finding is
 fixed in the session that wrote the code rather than in a revision session.
 

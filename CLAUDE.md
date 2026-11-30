@@ -491,7 +491,8 @@ per [architecture.md §7](docs/architecture.md)'s mapping table).
   heading never the record, every other such section as `other_sections`, never rewritten; `review_report`'s tally reads `scan_security`'s choice, so the two share one rule; the
   writers mark every record and mark a legacy one in place on its next write; the walk is fence-blind, as `_find_section` is, and `_find_section` itself
   is untouched because `planned_paths` relies on its tolerance), which `prep_evaluator` emits as `facts.security` with `covers_head` (which needs a marked record, so no
-  lookalike can skip S4.5) and
+  lookalike can skip S4.5; after a base update the carried skip, `facts.carry_forward.security_skip`, needs the same three
+  conditions at the head it carries from, #255) and
   `prep_resolver` as `facts.security` (continue mode, from the PR body it already fetches; the epic
   route, from the staged integration-PR body). And `scan_review_loop` — one PR comment read for the
   review-loop record (`skills/_shared/review-loop-record.md`: the `<!-- review-loop:v1 -->` marker, the
@@ -1018,7 +1019,8 @@ now the same rule everything else follows rather than an exception.
   counts only when `facts.security.dismissals_trusted` holds (an own-account or trusted-author PR). The
   resolver's finalisation asks no card: it records a dismiss proposal `open` with ` · proposed: <reason>`.
   The evaluator never approves while an entry is `open`, and skips its pass only when the record covers
-  the gated head on a PR its own account opened.
+  the gated head on a PR its own account opened, or covered an earlier head whose own changes a base-only update carried
+  unchanged to the gated head (`facts.carry_forward.security_skip`, #255).
 - `review-threads.md` — review threads (#145): the `<!-- review-thread:v1 -->` marker and the
   script-written stamp on every pipeline thread comment and review body, a design root's captures line and side-by-side
   table (#237), the design summary (` · summary`, its `design-departure:` keys and its hunk-check exemption) and

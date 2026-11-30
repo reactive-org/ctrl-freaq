@@ -37,12 +37,12 @@ single findings comment (only with `--post`). The resolver's review loop passes 
 signals cited in your verdict. No `/code-review` output → note it, don't refuse. Don't re-invoke it.
 
 **No `closingIssuesReferences`** → ask (`header: "Issue link"`): **Name the issue** (Other free-text →
-run scope evaluation against it) / **Intentionally standalone** (skip the scope-against-issue check).
+run scope evaluation against it) / **Intentionally standalone** (skip the scope-against-issue check); under `facts.carry_forward.holds` its answer is carried, never asked again ([`base-update.md`](../references/base-update.md) §4).
 **≥2 closing issues with conflicting acceptance criteria** → surface before forming a verdict.
 
 ## S3 — Health gate (cached per head SHA)
 
-Confirm the branch is green before evaluating issue-fit. Produce `HEALTH_OK` (`true`/`false`/`null`)
+First, on a standard or story PR whose opening prep reads `merge_guard.skip_reason` `base-moved`, bring the base in per [`base-update.md`](../references/base-update.md) §1–§3 (it re-runs the full prep and returns here at the new head). Confirm the branch is green before evaluating issue-fit. Produce `HEALTH_OK` (`true`/`false`/`null`)
 and a short `HEALTH_BODY` fragment for the verdict.
 
 **S3.1 Cache hit.** `facts.health_cache.hit` is true iff a `<!-- pr-evaluator-health-cache:v1 -->`
@@ -67,7 +67,7 @@ failing check names when red):
   it, re-invoke until it returns. Then re-run prep `--refresh --gated-head <gated head>` and re-read
   `facts.ci.class`. If `merge_guard.head_moved` is true the PR head advanced during the wait, to a
   commit this worktree does not hold: never cache or judge it — stop at S7-skip as `head-moved`, before
-  any verdict (no review posts; the handoff carries `review: not run` and `health: not run`).
+  any verdict (no review posts; the handoff carries `review: not run` and `health: not run`). If it reads `base-moved` instead, a standard or story PR updates the base per [`base-update.md`](../references/base-update.md) §1–§3 (a refresh at a head a base update pushed carries `--expect-ci` per its §3).
 
 **S3.3 Local gate config.** `facts.config` carries the gate blocks read from the asserted PR-head
 worktree (`facts.config.source`):
@@ -123,7 +123,7 @@ Don't post a cache comment on the S3.3-skip path. Capture the returned URL for `
 
 ## S4 — Evaluate the diff against the issue (five dimensions)
 
-For each closing issue, judge these before drafting the verdict. Bound every doc/diff read to targeted slices (never the whole diff). Read grounding docs from the **workspace** (the PR head checkout prep ensured), so a PR that legitimately edits a doc is judged against its own post-edit copy.
+For each closing issue, judge these before drafting the verdict — under `facts.carry_forward.holds` all five, S4-untick and the catalogue confirm are carried from the recorded head instead ([`base-update.md`](../references/base-update.md) §4). Bound every doc/diff read to targeted slices (never the whole diff). Read grounding docs from the **workspace** (the PR head checkout prep ensured), so a PR that legitimately edits a doc is judged against its own post-edit copy.
 
 1. **Scope.** Does the diff change what the issue asked, and only that? Drive-by edits are a flag;
    small incidental fixes are fine when the PR body calls them out.
@@ -201,11 +201,11 @@ dimensions.
 ## S4.5 — Security review
 
 Run the pass per the evaluator section of [`../../_shared/security-review.md`](../../_shared/security-review.md)
-(the `covers_head` skip; the `Security` card's two cases are asked at S4.6), dispatching [the prompt](../references/security-review-prompt.md).
+(the `covers_head` skip, or the carried one on `facts.carry_forward.security_skip` — [`base-update.md`](../references/base-update.md) §4; the `Security` card's two cases are asked at S4.6), dispatching [the prompt](../references/security-review-prompt.md).
 
 ## S4.6 — Review threads
 
-On every evaluation that reaches here, whatever the health result, run [`../references/review-threads.md`](../references/review-threads.md): the blast-radius judgment and `blast_radius.py assess` at the gated head, `review_threads.py narrow` and the out-of-plan triage ([`../references/out-of-plan-triage-prompt.md`](../references/out-of-plan-triage-prompt.md)) over the files it leaves, the design check when `facts.design.check` is `run` (#206) with its departure classification over the trusted `facts.design_departures` (#241), `review_threads.py flags` (the judgment per `facts.rigor.steps.judgment`, the triage per `facts.rigor.steps.out_of_plan_triage` and the thread kinds per `facts.rigor.steps.thread_sources`, the last through `--rigor` on `assess` and `flags` — the reference's §1–§2; each `full` value is what this sentence names), the thread text you write, `gh_persist.py review-post` whenever `flags` wrote a spec (`spec_path`: new threads, or a retire-only review whose stamp records its retirements), the `## PR summary` + `## Review items` blocks ([`../references/pr-summary.md`](../references/pr-summary.md)), then the gate — a soft-reject by `F<n>` / `O<n>`, or the `Threads` card (**Re-check** / **End session**) — and, once every gating thread is `accepted`, the thread dismissals. No prep refresh between `review-post` and the gate except **Re-check**. Never resolve or unresolve a thread.
+On every evaluation that reaches here, whatever the health result, run [`../references/review-threads.md`](../references/review-threads.md): the blast-radius judgment (carried, with the triage and the plan-threads list, under `facts.carry_forward.holds` — [`base-update.md`](../references/base-update.md) §4) and `blast_radius.py assess` at the gated head, `review_threads.py narrow` and the out-of-plan triage ([`../references/out-of-plan-triage-prompt.md`](../references/out-of-plan-triage-prompt.md)) over the files it leaves, the design check when `facts.design.check` is `run` (#206) with its departure classification over the trusted `facts.design_departures` (#241), `review_threads.py flags` (the judgment per `facts.rigor.steps.judgment`, the triage per `facts.rigor.steps.out_of_plan_triage` and the thread kinds per `facts.rigor.steps.thread_sources`, the last through `--rigor` on `assess` and `flags` — the reference's §1–§2; each `full` value is what this sentence names), the thread text you write, `gh_persist.py review-post` whenever `flags` wrote a spec (`spec_path`: new threads, or a retire-only review whose stamp records its retirements), the `## PR summary` + `## Review items` blocks ([`../references/pr-summary.md`](../references/pr-summary.md)), then the gate — a soft-reject by `F<n>` / `O<n>`, or the `Threads` card (**Re-check** / **End session**) — and, once every gating thread is `accepted`, the thread dismissals. No prep refresh between `review-post` and the gate except **Re-check**. Never resolve or unresolve a thread.
 
 ## S5 — Verdict
 
@@ -221,7 +221,7 @@ finding (S4.5), as APPROVE counts it, unless its dismiss proposal waits on its t
 convention; `--request-changes` only on explicit user ask). When `HEALTH_OK == null` (skipped), proceed with the
 dimension-only verdict and carry `HEALTH_BODY` verbatim at the top of the review body.
 
-Compose the review body: `HEALTH_BODY`, the dimension-by-dimension assessment, then the `## DoD verification`
+After S5.5 and before S7's post timing, an APPROVE writes the `<!-- evaluator-verdict:v1 -->` verdict record and a COMMENT voids a counted one ([`base-update.md`](../references/base-update.md) §5). Compose the review body: `HEALTH_BODY`, the dimension-by-dimension assessment, then the `## DoD verification`
 and `## Security review` fragments when [`review-comment.md`](../references/review-comment.md) includes them.
 
 **Other gates** in this dimension (ask only when genuine): unresolved `/code-review` issues (`header: "Open
@@ -233,7 +233,7 @@ evidently met by the accumulated diff (surface before approval).
 
 When `facts.polish` carries an `open` (or, where a card asks, `unasked`), unfixed `apply`, `file`, or `premise false` `drop` entry (the resolver's unfixed polish
 — [`../../_shared/polish-ledger.md`](../../_shared/polish-ledger.md)), adjudicate it per
-[`../references/polish-adjudication.md`](../references/polish-adjudication.md) **before S7's post timing** — under `auto` an
+[`../references/polish-adjudication.md`](../references/polish-adjudication.md) **before S7's post timing** (under `facts.carry_forward.holds` its decided entries are carried, never put to the card again — [`base-update.md`](../references/base-update.md) §4) — under `auto` an
 APPROVE posts and merges at once. This is the backstop: the resolver's finalisation already put every entry its final pass
 left to the operator, and a decided entry is not re-asked unless it is an unfixed `apply` or a `premise false` drop whose
 claim holds at head. All of that, this trigger included, needs `facts.polish.dispositions_trusted`; false, every entry and
@@ -272,7 +272,7 @@ bug) before appending `(#<PR>)`. Body = the PR body's `## Summary` (or first par
 **Merge-readiness flags** — surface these **alongside** the verdict, never let them block approval
 (code merit and merge-readiness are orthogonal; the verdict never consults `merge_guard`). From
 `facts.merge_guard` / `pr.mergeStateStatus` / `reviewDecision` (also raised in `attention`):
-`merge_guard.base_moved` → "the base moved — the merge skips as `base-moved` until the branch is
+`merge_guard.base_moved` → "the base moved — a standard or story PR brings it in itself at the next check point ([`base-update.md`](../references/base-update.md) §1); an epic-integration PR skips as `base-moved` until the branch is
 updated and re-gated"; `DIRTY` → "conflicts — resolve before merging"; `BLOCKED` → "merge blocked by branch protection";
 `REVIEW_REQUIRED` owed to another reviewer → "approval will post, but merge may be gated."
 
@@ -310,7 +310,7 @@ canonical state). The self-approval downgrade is the exception: it stays ready f
    `CHANGES_REQUESTED` at head → default the gate to **Needs Revision**; a human `APPROVED` at head →
    default to **Approve**. `merge_guard.skip_reason` set → S7-skip now, with no card and no review post
    (no merge can follow, so the card would decide nothing; for `head-moved` a posted APPROVE would also
-   attach to a head nobody gated).
+   attach to a head nobody gated) — except `base-moved` on a standard or story PR, which updates the base per [`base-update.md`](../references/base-update.md) §1–§3 and goes on from S3 at the new head, this card asked again there.
 2. **Ask** (`header: "Approve PR"`): the `question` names the PR and its `url`, a one-line verdict + strategy
    recap, and — when the opening prep's `forced_ask` (a refresh carries no `config`) — each of its `matches`
    pairs (or its `error`). Fixed option set: **Approve** (for epic-integration, split into **Approve (merge
@@ -323,13 +323,13 @@ canonical state). The self-approval downgrade is the exception: it stays ready f
    when self-authored), `comment` on Needs Revision / Reject.
 4. **Route:** Approve, or the "Other" deferred-merge → S7-merge, whose pre-check refresh owns the guard and
    DIRTY/BLOCKED — a fresh `merge_guard.skip_reason` outranks `deferred`, so a head or base that moved
-   while the card was open is named, never `deferred`. Needs Revision / Reject → flip to draft
+   while the card was open is named, never `deferred`. Needs Revision / Reject → void the verdict record ([`base-update.md`](../references/base-update.md) §5), flip to draft
    (`gh pr ready <PR> --undo`) and take the soft-reject path (no merge; review already posted as `comment` in step 3).
 
 **S7-merge** (APPROVE). The **gated head** is the opening prep's `pr.headRefOid` — what the worktree was asserted
-at and the health gate keyed on. Immediately before merging — on the `ask` path too, since the operator may have sat
+at and the health gate keyed on; after a base update, the full prep's at the new head ([`base-update.md`](../references/base-update.md) §3). Immediately before merging — on the `ask` path too, since the operator may have sat
 on the card — run `--refresh --gated-head <gated head>`. Stop if `state` isn't `open` or a refreshed thread-cited
-`dismissed` entry's `thread.confirmed` is not `true` (name it); go to S7-skip if `merge_guard.skip_reason` is set,
+`dismissed` entry's `thread.confirmed` is not `true` (name it); a `base-moved` on a standard or story PR updates the base first ([`base-update.md`](../references/base-update.md) §1–§3); go to S7-skip if `merge_guard.skip_reason` is set,
 `mergeStateStatus` is DIRTY/BLOCKED, or the operator deferred the merge; a refresh that failed is a stop, never a
 merge. Print the command so it's visible in the transcript, then run it. This is the merge executor — there is no
 `gh_persist.py` merge op, so the merge runs as a direct `gh pr merge`, pinned so GitHub refuses any head but the gated one:
@@ -353,7 +353,7 @@ always outranks the rest: `merge_guard.skip_reason` (`head-moved`, then `base-mo
 recommended `gh pr merge` — pinned with `--match-head-commit <gated head>` — for the user to run after
 clearing the blocker. `DIRTY` / `head-moved` / `base-moved`: print **no** `gh pr merge` — an approval
 covers one commit, and the branch or worktree must carry a new head that a fresh session re-gates (the
-route the routed playbook names for that reason). Name the reason, then stop. Do **not** run the post-merge actions or
+route the routed playbook names for that reason). Name the reason, then stop — on a standard or story PR `base-moved` reaches here only in [`base-update.md`](../references/base-update.md) §2's four cases. Do **not** run the post-merge actions or
 cleanup — the worktree stays for the retry.
 
 ## Return to the routed playbook

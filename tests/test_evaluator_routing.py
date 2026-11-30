@@ -1008,6 +1008,177 @@ class MergeGuardTests(unittest.TestCase):
         self.assertNotIn("gh pr merge", block)
         self.assertIn("**Workspace:**", block)
 
+    def test_s7_skip_reaches_base_moved_on_a_standard_or_story_pr_only_in_the_four_cases(self):
+        # #255: the evaluator brings a moved base in itself, so `base-moved` ends a standard or story
+        # PR's session only where base-update.md §2 says.
+        skip = " ".join(_between(self.SPINE.read_text(encoding="utf-8"), "**S7-skip**",
+                                 "## Return to the routed playbook").split())
+        self.assertIn("on a standard or story PR `base-moved` reaches here only in", skip)
+        self.assertIn("§2's four cases", skip)
+        row = next(line for line in self.RENDERINGS.read_text(encoding="utf-8").splitlines()
+                   if "**Re-gate → `/ctrl-freaq:evaluator" in line and "`head-moved`" in line)
+        self.assertIn("only in that file's §2 four cases", row)
+        self.assertIn("a base update that conflicts ends on `DIRTY`", row)
+
+
+class BaseUpdateTests(unittest.TestCase):
+    """#255 phase 3: the evaluator brings a moved base into a standard or story PR itself
+    (`workspace.py sync-base`), re-gates the new head with a full prep, and carries its verdict forward
+    when `facts.carry_forward.holds`. The procedure lives in references/base-update.md; the spine and the
+    router only point at it."""
+
+    REF = SKILL_DIR / "references" / "base-update.md"
+    SPINE = PLAYBOOKS_DIR / "evaluate-spine.md"
+    RENDERINGS = SKILL_DIR / "references" / "handoff-renderings.md"
+
+    def setUp(self):
+        self.raw = self.REF.read_text(encoding="utf-8")
+        self.ref = " ".join(self.raw.split())
+        self.spine = " ".join(self.SPINE.read_text(encoding="utf-8").split())
+
+    def _section(self, start, end):
+        return " ".join(_between(self.raw, start, end).split())
+
+    def test_the_four_check_points_and_only_standard_or_story_prs(self):
+        when = self._section("## §1 When", "## §2 The update")
+        for point in ("**The opening prep**", "before S3.1, so a health-cache hit never skips the check",
+                      "**The S3.2 refresh**", "**The S7-gate step 1 refresh.**", "**The S7-merge pre-merge refresh.**"):
+            self.assertIn(point, when)
+        self.assertIn("**standard or story PR**", when)
+        self.assertIn("The **epic-integration PR never runs `sync-base`**", when)
+        # The spine points at it from every check point.
+        s3 = self.spine[self.spine.index("## S3 — Health gate"):self.spine.index("**S3.1 Cache hit.**")]
+        self.assertIn("base-update.md", s3)
+        for start, end in (("**S3.2 CI class.**", "**S3.3"), ("**S7-gate**", "**S7-merge**"),
+                           ("**S7-merge**", "**S7-skip**")):
+            self.assertIn("base-update.md", self.spine[self.spine.index(start):self.spine.index(end)], start)
+
+    def test_the_bound_is_three_and_every_run_counts(self):
+        when = self._section("## §1 When", "## §2 The update")
+        self.assertIn("`BASE_UPDATE_BOUND` = 3 `sync-base` runs per session", when)
+        self.assertIn("Every run counts, whatever its outcome", when)
+        self.assertIn("after the third run takes today's S7-skip `base-moved` and the re-gate handoff", when)
+
+    def test_the_update_call_merges_the_prs_own_base(self):
+        fences = [b for b in self.raw.split("```")[1::2] if "sync-base" in b]
+        self.assertEqual(len(fences), 1)
+        call = " ".join(fences[0].split())
+        self.assertIn('--work "<facts.pr.headRefName>" --base "<facts.pr.baseRefName>"', call)
+
+    def test_each_outcome_routes_by_kind(self):
+        update = self._section("## §2 The update", "## §3 The full prep")
+        self.assertIn("| `merged` and `pushed` | §3", update)
+        self.assertIn("Today's `DIRTY` route", update)
+        self.assertIn("At the opening and S3.2 points this ends the session before any evaluation runs", update)
+        # The AMBIGUOUS-card exit.
+        self.assertIn("`AMBIGUOUS`", update)
+        self.assertIn("**leave the base as it is**", update)
+        self.assertIn("ends the session on the re-gate handoff, `merge: skipped (base-moved)`", update)
+        # A rejected push is routed by whether the refresh reads head-moved.
+        self.assertIn("`pushed: false`", update)
+        self.assertIn("`merge_guard.head_moved` → today's `head-moved` route", update)
+        self.assertIn("The head did not move", update)
+        self.assertIn("`push_error` quoted in `Why:`", update)
+        # Every hard exit: no retry, the re-gate handoff.
+        self.assertIn("A **hard exit**", update)
+        self.assertIn("stop without retrying, and end on the re-gate handoff, `merge: skipped (base-moved)`", update)
+        self.assertIn("exactly **four cases**", update)
+
+    def test_the_re_prep_is_a_full_run_at_the_new_head(self):
+        re_prep = self._section("## §3 The full prep", "## §4 Carry-forward")
+        fence = next(b for b in self.raw.split("```")[1::2] if "prep_evaluator.py" in b)
+        self.assertNotIn("--refresh", fence)
+        self.assertNotIn("--gated-head", fence)
+        self.assertIn("--after-push <sync_base.after>", fence)
+        self.assertIn("[--expect-ci]", fence)
+        self.assertIn("never `--refresh`", re_prep)
+        self.assertIn("only when the head before the update had CI — the pre-update `facts.ci.class` was not `none`",
+                      re_prep)
+        self.assertIn("A repo with no CI passes it never, and still reaches the local gate", re_prep)
+        self.assertIn("Its `pr.headRefOid` is the **gated head**", re_prep)
+        self.assertIn("re-run the same full prep once", re_prep)
+
+    def test_three_ci_not_registered_reads_end_on_a_merge_not_run_re_gate(self):
+        re_prep = self._section("## §3 The full prep", "## §4 Carry-forward")
+        self.assertIn("After **three consecutive** `CI_NOT_REGISTERED` reads", re_prep)
+        self.assertIn("`merge: not run`", re_prep)
+        row = next(line for line in self.RENDERINGS.read_text(encoding="utf-8").splitlines()
+                   if "three consecutive `CI_NOT_REGISTERED` reads" in line)
+        self.assertIn("**Re-gate → `/ctrl-freaq:evaluator #<PR>`**", row)
+        self.assertIn("`health: not run`, `merge: not run`", row)
+
+    def test_the_carried_and_still_run_lists(self):
+        carry = self._section("## §4 Carry-forward", "## §5 The verdict record")
+        carried = carry[carry.index("**Carried from the recorded head**"):carry.index("**Still run at the new head:**")]
+        for item in ("the S2 `Issue link` answer", "S4 — all five dimensions, S4-untick and the catalogue confirm",
+                     "the blast-radius judgment, the out-of-plan triage and the S4 item 5 plan-threads list",
+                     "the S5.5 polish decisions", "**only** when `facts.carry_forward.security_skip`"):
+            self.assertIn(item, carried)
+        still = carry[carry.index("**Still run at the new head:**"):]
+        for item in ("S3 — the health cache, the CI wait, or the local gate",
+                     "the live review-thread read and its gate — a failed or partial read still blocks APPROVE",
+                     "the confirmation of every thread-cited security dismissal",
+                     "the design check with its `flags` pass, when `facts.design.check` is `run`",
+                     "the rigor read", "the sensitive-path forced ask", "native `blocked by`",
+                     "the merge policy and the merge guard"):
+            self.assertIn(item, still)
+        self.assertIn("`holds: false` for any reason means the full evaluation, never a partial carry", self.ref)
+        # The carried skip writes Reviewed: at the new gated head.
+        self.assertIn("with `Reviewed:` set to the new gated head", carried)
+
+    def test_the_record_is_written_on_every_approve_before_s7_post_timing(self):
+        record = self._section("## §5 The verdict record", "## §6 What the summary")
+        self.assertIn("**Every APPROVE writes it**", record)
+        self.assertIn("**before S7's post timing**", record)
+        self.assertIn("carry_forward.py render --head <gated head> --verdict APPROVE", record)
+        self.assertIn("**`--inputs none`** when the issues the verdict was judged against are not exactly "
+                      "`facts.carry_forward.inputs_issues`", record)
+        # Validator 4's shape: every GitHub write goes through gh_persist.py.
+        self.assertIn('gh_persist.py comment <owner/repo> pr <PR> "<facts.scratch>/verdict-record.md"', record)
+        s5 = self.spine[self.spine.index("## S5 — Verdict"):self.spine.index("## S5.5 — Polish ledger")]
+        self.assertIn("After S5.5 and before S7's post timing, an APPROVE writes", s5)
+
+    def test_every_comment_with_a_counted_record_rewrites_it_in_place(self):
+        record = self._section("## §5 The verdict record", "## §6 What the summary")
+        self.assertIn("**A COMMENT voids the record** whenever one is counted", record)
+        self.assertIn("**Needs Revision** / **Reject** at S7-gate", record)
+        self.assertIn("gh_persist.py edit-comment <owner/repo> <comment_id>", record)
+        self.assertIn("With no counted record a COMMENT writes nothing", record)
+        gate = self.spine[self.spine.index("**S7-gate**"):self.spine.index("**S7-merge**")]
+        self.assertIn("Needs Revision / Reject → void the verdict record", gate)
+
+    def test_the_epic_integration_playbook_runs_no_sync_base(self):
+        epic = " ".join((PLAYBOOKS_DIR / "epic-integration.md").read_text(encoding="utf-8").split())
+        self.assertIn("this route runs no `sync-base` base update", epic)
+        for line in _fenced_lines((PLAYBOOKS_DIR / "epic-integration.md").read_text(encoding="utf-8")):
+            self.assertNotIn("sync-base", line)
+
+    def test_no_raw_gh_write_in_the_new_reference(self):
+        for line in _fenced_lines(self.raw):
+            self.assertIsNone(re.search(r"gh +(issue|pr) +(create|edit|comment|review|close|reopen)", line), line)
+
+    def test_the_spine_and_router_point_at_it_inside_existing_lines(self):
+        router = " ".join(ROUTER.read_text(encoding="utf-8").split())
+        self.assertIn("or, after a base update, of the full run at the new head", router)
+        self.assertIn("`carry_forward` (#255", router)
+        self.assertIn("its one commit is the base merge `workspace.py sync-base` makes", router)
+
+    def test_every_statement_of_the_skip_names_the_carried_skip(self):
+        # The binding PRD sentence and the shared contract must not drift apart.
+        prd = " ".join((REPO_ROOT / "docs" / "prd.md").read_text(encoding="utf-8").split())
+        self.assertIn("reruns the security pass unless the PR body records one at the gated head, or at an earlier "
+                      "head whose own changes a base-only update carried unchanged to the gated head, on a PR the "
+                      "evaluator's own account opened", prd)
+        shared = " ".join((REPO_ROOT / "skills" / "_shared" / "security-review.md").read_text(encoding="utf-8").split())
+        skip = shared[shared.index("- **The skip:**"):shared.index("- **Fix:**", shared.index("- **The skip:**"))]
+        self.assertIn("**The carried skip** (#255)", skip)
+        self.assertIn("`facts.carry_forward.security_skip`", skip)
+        write = shared[shared.index("- **Write:** whenever S4.5"):]
+        self.assertIn("or skipped on `facts.carry_forward.security_skip`", write)
+        self.assertIn("or when the carried skip ran", write)
+        arch = " ".join((REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8").split())
+        self.assertIn("After a base update the pass is also skipped on `facts.carry_forward.security_skip`", arch)
+
 
 
 class SensitivePathsGateTests(unittest.TestCase):

@@ -28,7 +28,7 @@ Sections, in this order:
 
 | Section | Source | Bound |
 |---|---|---|
-| `**What changed:**` | the diff and the PR body | 2–4 sentences |
+| `**What changed:**` | the diff and the PR body; after a base update this session, also [`base-update.md`](base-update.md) §6's carried-forward (or not-carried) line — what was carried, from which head, and the verdict record's link | 2–4 sentences, plus that line |
 | `**By phase:**` | one line per `## Phase tracker` row | omitted when single-phase |
 | `**Decisions & deviations:**` | the plan's `## Architecture decisions` the diff implements, `## Plan override`, `## Deviations from project docs`, the `## Out-of-plan changes` reasons (quoted only when `facts.out_of_plan.reasons_trusted`; otherwise say a reason is recorded but not quoted, its author untrusted), and each deviation S4 item 5 passed as decided on a resolver card (`facts.decided_deviations`, only when `trusted`) | at most 5 |
 | `**Risk:**` | the PR body's `## Risk`, the `assess.json` `level` / `why` | a few lines |
