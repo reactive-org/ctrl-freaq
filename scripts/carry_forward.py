@@ -271,7 +271,10 @@ def find_record(comments, viewer):
     by ``createdAt`` is the record — a second survives when this account's own delete failed, or when a later APPROVE
     posted without deleting one it could not read or address (unparseable, or no ``#issuecomment-`` id), and the
     newer is the later verdict either way. ``record`` is the parsed record plus ``comment_id`` and ``url``, or
-    ``None`` when there is no such comment or the newest one does not parse. Never raises."""
+    ``None`` when there is no such comment, the newest one does not parse, or the newest one has been edited
+    (``includesCreatedEdit``). An edit keeps the comment's author and ``createdAt``, and anyone with write access can
+    edit another account's comment, so an edited body is no proof this account wrote it (SEC-1 on PR #256); the
+    evaluator's own in-place COMMENT void is an edit too, and reads the same way: nothing carries. Never raises."""
     counted = []
     untrusted = 0
     other = 0
@@ -290,6 +293,8 @@ def find_record(comments, viewer):
     for comment in counted[1:]:
         if (comment.get("createdAt") or "") >= (newest.get("createdAt") or ""):
             newest = comment
+    if newest.get("includesCreatedEdit"):
+        return None, untrusted, other
     parsed = parse_record(newest.get("body"))
     if parsed is None:
         return None, untrusted, other

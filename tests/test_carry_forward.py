@@ -146,6 +146,15 @@ class FindRecordTests(unittest.TestCase):
         comments = [_comment(carry_forward.VERDICT_MARKER + "\nedited by hand\n")]
         self.assertIsNone(carry_forward.find_record(comments, VIEWER)[0])
 
+    def test_an_edited_newest_record_never_counts(self):
+        # SEC-1 on PR #256: write access can edit this account's comment and GitHub keeps its author and
+        # createdAt, so an edited body proves nothing — an older unedited record does not stand in for it either.
+        edited = dict(_comment(self._body(head=HEAD_B), created="2026-12-02T00:00:00Z",
+                               url="https://github.com/o/r/pull/9#issuecomment-202"), includesCreatedEdit=True)
+        older = _comment(self._body(head=HEAD_A), created="2026-12-01T00:00:00Z")
+        self.assertIsNone(carry_forward.find_record([edited, older], VIEWER)[0])
+        self.assertEqual(carry_forward.find_record([dict(older, includesCreatedEdit=False)], VIEWER)[0]["head"], HEAD_A)
+
     def test_other_comments_are_ignored(self):
         comments = [_comment("plain text"), _comment("<!-- pr-evaluator-health-cache:v1 -->\nSHA: x")]
         self.assertEqual(carry_forward.find_record(comments, VIEWER), (None, 0, 0))
