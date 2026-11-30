@@ -58,7 +58,8 @@ those chain heads to the evaluator), anchored on the PR's whole diff, writing a 
 root are stamped with (an optional ` · phase <N>` stamp field; a stamp without it is byte-identical). A **highlight**
 (#257) is a thread a highlighted phase opens on the code it asks the operator to look at, keyed `highlight:<N>` and
 stamped with phase `<N>` whoever posts it (`--highlights` on `flags` and `pause`; `pause` falls back to the phase's
-first shipped file, so every highlighted phase posts one); `phase_changes` lists the shipped phases with a thread in
+first shipped file with new-side lines, so a highlighted phase posts one whenever its shipped diff reads, and a
+`HIGHLIGHT_UNPOSTED` notice says when it could not); `phase_changes` lists the shipped phases with a thread in
 `changes-requested`, the resolver's changes round (`facts.phase_changes`). Given the design check's inputs
 and `--design-build` (#237), `flags` and `pause` give every design thread in the spec at this run's target a `captures`
 field, the record's and the build's capture at their fallback values (a successor keeping an older target carries none). The `captures` subcommand (#237, `skills/_shared/design-check.md`
@@ -693,8 +694,8 @@ def retires_field(retires):
 
 def stamp_review(head, body, phase=None, retires=None):
     """The full text of the review body that carries the threads: the marker, the review stamp (with
-    ` · retires F<n>,…` naming the threads the posting run retired, #206, then ` · phase <N>` on a resolver review
-    phase review's, #170, #257), then ``body``. Without either the stamp is byte-identical. Raises ``ValueError`` only."""
+    ` · retires F<n>,…` naming the threads the posting run retired, #206, then ` · phase <N>` on a resolver phase
+    review's, #170, #257), then ``body``. Without either the stamp is byte-identical. Raises ``ValueError`` only."""
     if not (isinstance(head, str) and re.fullmatch(_HEX40, head)):
         raise ValueError("head must be a 40-hex commit sha, got %r" % (head,))
     _check_phase(phase)
@@ -1698,6 +1699,8 @@ _HIGHLIGHT_RE = re.compile(r"^(?P<phase>[1-9][0-9]*)\s+(?P<site>\S.*?)\s+—\s+(
 # A design site (#206): `<state-id> <path>[:<line>[-<line>]]`, the build file that renders a differing state.
 _DESIGN_SITE_RE = re.compile(r"^(?P<state>[a-z0-9][a-z0-9-]*)\s+(?P<site>\S.*?)\s*$")
 DESIGN_VERDICT_UNREAD = "DESIGN_VERDICT_UNREAD"
+# #257: a phase review given `--highlights` whose highlight neither posts nor matches a live head.
+HIGHLIGHT_UNPOSTED = "HIGHLIGHT_UNPOSTED"
 DESIGN_TARGET_MISMATCH = "DESIGN_TARGET_MISMATCH"
 
 
@@ -2210,8 +2213,9 @@ def build_flags(files, threads, signals, mapper, next_f):
     site for the phase, ``signals["highlight_fallback"]`` (``{"phase", "paths"}``, the resolver's phase review only)
     anchors it on the whole file of the first of ``paths``, sorted, that is in the diff with new-side lines (a deleted
     file has none), else the first in the diff at all. A highlight key matches as a
-    security key does: any live chain head carrying it matches wherever it is anchored, and a superseded head only on
-    its own file, so one phase keeps one highlight thread and a re-run posts nothing. Highlight threads are never
+    security key does: any live chain head carrying it matches wherever it is anchored, so a re-run posts nothing, and a
+    superseded head only on its own file (a site on another file then posts beside that head's successor, the security
+    key's rule). Highlight threads are never
     hunk-grouped with another flag and are exempt from `THREAD_CAP`, as design threads are; they add no signal to a
     file's sensitive grouping. The payload's ``highlights`` lists every `highlight:<N>` thread in ``new``
     (``{"phase", "f", "path", "subject", "start_line", "line", "supersedes", "fallback", "texts"}``, ``texts`` each
@@ -3934,8 +3938,10 @@ def run_flags(root, pr_body_path, assess_path, threads_path, base_ref, head, scr
     ``highlights`` (#257, `--highlights`) is the file of `<N> <path>:<line>[-<line>] — <what to look at>` lines; omitted,
     no highlight is gathered. With ``phase`` (the resolver's phase review) a line naming another phase or a path outside
     the phase's shipped diff (the assess payload's ``changed_paths``) is ``rejected`` `not-in-phase`, and a phase with no
-    valid line anchors its highlight on the whole file of the first shipped path, sorted, in the PR's diff (never with
-    ``design_only``); without it (the evaluator) a line may name any phase and nothing falls back. Every new
+    valid line anchors its highlight on the whole file of the first shipped path, sorted, in the PR's diff with new-side
+    lines, else the first in the diff at all (never with ``design_only``); when even that finds no path (an empty or
+    unread ``changed_paths``) and no live head carries the key, a ``HIGHLIGHT_UNPOSTED`` notice says the phase posts no
+    highlight; without it (the evaluator) a line may name any phase and nothing falls back. Every new
     `highlight:<N>` thread carries its own ``phase`` ``<N>`` in the spec, whatever the spec's ``phase``, so a highlight is
     stamped with the phase it highlights; every other entry keeps the spec's.
 
@@ -4014,6 +4020,7 @@ def run_flags(root, pr_body_path, assess_path, threads_path, base_ref, head, scr
     if phase is not None and highlight_lines is not None:
         # The phase review's fallback (#257): a highlighted phase posts its highlight even with no usable line.
         signals["highlight_fallback"] = {"phase": phase, "paths": list(shipped or [])}
+    owed_highlight = phase is not None and highlight_lines is not None and not design_only
     if not out_of_plan:
         # The raw out-of-plan list still keeps a sensitive file out of a group at the pause, as the evaluator's
         # out-of-plan flag later does, so the evaluator matches the pause's per-file `sensitive:` thread instead of
@@ -4047,6 +4054,14 @@ def run_flags(root, pr_body_path, assess_path, threads_path, base_ref, head, scr
         highlighted = highlight_key_phase(thread["flags"])
         if highlighted is not None:
             thread["phase"] = highlighted
+    if owed_highlight:
+        key = "highlight:%d" % phase
+        if not (any(key in (t.get("flags") or []) for t in result["new"])
+                or any(m.get("key") == key for m in result.get("matched") or [])):
+            # The fallback found no path (an empty or unread `changed_paths`): say so rather than post nothing silently.
+            notices.append("%s: phase %d is highlighted but no highlight thread posts or is live: no `--highlights` line "
+                           "anchored and the shipped diff named no file in the PR's diff to fall back on"
+                           % (HIGHLIGHT_UNPOSTED, phase))
     spec_path = None
     # The `F` ids this run retired (#206, R1.11): the review it posts stamps them, so every reader sees the
     # retirement. A head with no `F` (a URL ref) cannot be named in the stamp and is left out.
@@ -4116,8 +4131,9 @@ def run_pause(root, repo, pr, head, base_ref, phase, assess_path, pr_body_path, 
 
     ``highlights`` (#257) is `flags`' `--highlights` file, read at this phase: a line for another phase or a path
     outside the phase's shipped diff is `not-in-phase`, and with no valid line the highlight anchors on the whole file of
-    the first shipped path, sorted, in the PR's diff, so every highlighted phase posts its highlight thread. Omitted, the
-    review posts no highlight.
+    the first shipped path, sorted, in the PR's diff with new-side lines (else the first in the diff), so a highlighted
+    phase posts its highlight thread whenever its shipped diff reads; when it cannot, the ``HIGHLIGHT_UNPOSTED`` notice
+    says so. Omitted, the review posts no highlight.
 
     The design inputs (#206) are `flags`' own, ``design_build`` (#237) among them. ``design_only`` is the final pass's design review: only design flags
     are gathered, no batch or group is re-cut, and ``assess_path`` may be ``None`` (the final pass runs no
@@ -4480,7 +4496,8 @@ def main(argv):
     p_pause.add_argument("--plan-threads", help="`<path>:<line>[-<line>] — <deviation>` lines")
     p_pause.add_argument("--highlights",
                          help="#257: `<N> <path>:<line>[-<line>] — <what to look at>` lines for this phase; given, the "
-                              "phase posts its highlight thread, falling back to its first shipped file")
+                              "phase posts its highlight thread, falling back to its first shipped file with new-side "
+                              "lines")
     p_pause.add_argument("--rigor", choices=rigor.LEVELS, default="full",
                          help="facts.rigor.level (#198): narrows the thread sources unless the assess payload's "
                               "full_rules holds (the stricter of this and the payload's own `rigor` applies); "

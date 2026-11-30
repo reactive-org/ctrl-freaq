@@ -1447,7 +1447,10 @@ def build_highlights(plan_text, pr_body, is_draft, threads_fact):
       carrying that key that no successor names and no trusted review retired, a `superseded` one included, since
       `flags` posts its successor — else ``None``.
     - ``reviewed`` is whether a trusted, marked review stamped with phase ``<P>`` exists (a phase review, a pre-#257
-      review pause's included): such a phase already had the look a highlight asks for.
+      review pause's included). It is the plan's migration rule: a pre-#257 pause review, answered on a `Review` card,
+      already had the look a highlight asks for, and a backstop would re-gate it. A post-#257 phase review stops no
+      one, so it does not show a person looked; its highlight thread is what gates, and the resolver's phase review
+      reports a highlight it could not post (`HIGHLIGHT_UNPOSTED`).
 
     S4.6 writes a `--highlights` site for each phase with ``thread`` null and ``reviewed`` false; picking the site
     is its judgment. ``available`` is false when the thread read failed or did not run, and every ``thread`` /

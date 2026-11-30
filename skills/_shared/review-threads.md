@@ -33,7 +33,7 @@ reply a person types there reaches the resolver as data instead of chat.
 A thread is pinned to a line at one commit, so a thread opened mid-flight would go stale as later fix rounds
 and phases move the code. The supersession rules keep it live: an accepted thread whose code moves reads
 `superseded` (§4 rules 2–3), and since #169 so does an unreviewed pipeline thread (rule 7), and the next post — the next pause's or the evaluator's — gives it one
-successor (§7). That is why the resolver can post at a review pause (#170) as well as the evaluator at the head
+successor (§7). That is why the resolver can post at a phase review (#170) as well as the evaluator at the head
 it gates. Otherwise the resolver only replies.
 
 ## 2. Marker and stamp
@@ -101,7 +101,7 @@ hex. A stamp without it is byte-identical.
 
 ### Thread template
 
-Every pipeline root, the evaluator's and a resolver review pause's alike, has one shape (#181). The script
+Every pipeline root, the evaluator's and a resolver phase review's alike, has one shape (#181). The script
 (`review_threads.stamp_root`, called by `review-post`) writes the fixed lines, and the model writes the body
 between them:
 
@@ -296,7 +296,7 @@ kept with no verdict this run, keeps the batch gating, and the field is script-w
 because member kinds are not durable and a reader must never infer advisory from them. It is computed afresh on
 every cut, fresh or successor. A run with a readable triage also re-cuts an `unreviewed` advisory batch that is no
 longer advisory (§7) — in that one direction only: a non-advisory batch whose unchanged members became all tests
-and fixtures is not re-cut for that. A run with no readable triage never re-cuts for advisory (a review pause never
+and fixtures is not re-cut for that. A run with no readable triage never re-cuts for advisory (a phase review never
 reaches a batch, #218), and any batch it re-cuts for another reason (a member leaves, the head is superseded) loses the field, since every
 member's kind is unknown that run: its successor gates.
 
@@ -414,9 +414,9 @@ A **flag** is one reason a piece of code gets a thread. Its key names the kind a
 | `routine:<path>` | a member of the batch: an out-of-plan file the triage called routine (#163) |
 | `judgment:<dimension>:<path>` | a site the blast-radius judgment cited (`judgment.signals`) |
 | `security:SEC-<n>` | an `open` `## Security review` entry |
-| `plan:<path>` | a finer plan deviation the evaluator's plan-adherence check proposed, or one the resolver's review pause names |
+| `plan:<path>` | a finer plan deviation the evaluator's plan-adherence check proposed, or one the resolver's phase review names |
 | `design:<state-id>:<path>` | a recorded state with a difference the build check's comparison reports and no explanation covers (#206, #241, [`design-check.md`](design-check.md)), at the build file that renders it; one per member on a design group (#241) |
-| `highlight:<N>` | a highlighted phase `<N>`'s request that a person look at its code (#257): the site a `--highlights` line names (below), or, on the resolver's phase review with no usable line, the phase's first shipped file. It names no path, as a security key names none: identity is the key alone, its hunk check reads only its anchor path (§6) |
+| `highlight:<N>` | a highlighted phase `<N>`'s request that a person look at its code (#257): the site a `--highlights` line names (below), or, on the resolver's phase review with no usable line, the phase's first shipped file with new-side lines. It names no path, as a security key names none: identity is the key alone, its hunk check reads only its anchor path (§6) |
 | `design-departure:<id>` | an explanation (`D<n>` a declared departure, `U<n>` a plan's agreed UI deviation, `X<n>` a decided deviation) covering at least one explained difference, one per explanation on the **design summary** (#241). It names no path, as a security key names none: it adds no link line, no hunk-check path (§6) and no excerpt. It is a key kind of the `design` source, never a source of its own |
 
 A resolver **phase review** (#170; a review pause until #257) reads the same sources for the phase it shipped — S5.2's shipped-diff
@@ -473,7 +473,7 @@ A failed sensitive-path read has nothing to anchor, so it gets no flag. It still
   itself, so the two lists agree unless one of the two runs' git reads fails (each failure is its notice).
 
 - **Anchoring** reads `git diff -U0` over the gated range (`origin/<base>...HEAD`, at `assess`'s merge base).
-  A review pause anchors on the PR's whole diff too — from the merge base of `origin/<base>` and the pushed
+  A phase review anchors on the PR's whole diff too — from the merge base of `origin/<base>` and the pushed
   head, never `assess`'s phase-scoped range — so an earlier pause's thread whose code this phase moved gets its
   successor rather than retiring, and GitHub accepts every line (it takes a
   review comment only on a line in the PR's diff).
@@ -587,7 +587,7 @@ A failed sensitive-path read has nothing to anchor, so it gets no flag. It still
   a successor and re-cuts no batch or sensitive group — design groups and the summary re-cut as on any run (#241) —
   and needs no `--assess` (the final pass runs no shipped-diff `assess`); with none of the design inputs (a hold) it
   gathers nothing and posts a body-only review naming the hold.
-  That review is a review pause, phase-stamped like any, with no Review card. Each `new` entry carries `target` (a
+  That review is a phase review, phase-stamped like any, with no Review card. Each `new` entry carries `target` (a
   design thread's, `null` on any other), `summary` (a design summary's hash, `null` on any other) and `design`
   (`{state, states, difference, differences}` on a design thread or group, `differences` its unexplained ones as
   `[{id, state, aspect, text}]`; `{explanations, covers}` on a summary, `covers` the explained differences with the ids
@@ -648,13 +648,15 @@ A failed sensitive-path read has nothing to anchor, so it gets no flag. It still
   one whose path is not in the diff `not-in-diff`. On `pause` (the resolver), a line naming another phase or a path
   outside the phase's shipped diff (the `--assess` payload's `changed_paths`) is `rejected` `not-in-phase`; and when
   `--highlights` is given and no line for the phase anchors, the highlight anchors on the whole file of the first
-  path, sorted, of the shipped diff that is in the PR's diff (`fallback: true`), so every highlighted phase posts its
-  highlight thread — a script guarantee, never a prompt's. Without `--highlights` a phase review posts no highlight,
+  path, sorted, of the shipped diff that is in the PR's diff with new-side lines, else the first in the diff at all
+  (`fallback: true`), so a highlighted phase posts its highlight thread whenever its shipped diff reads — a script
+  guarantee, never a prompt's; when no path is left to fall back on (an empty or unread `changed_paths`) and no live
+  head carries the key, the payload's `HIGHLIGHT_UNPOSTED` notice says the phase posts no highlight. Without `--highlights` a phase review posts no highlight,
   and `--design-only` never does. On `flags` (the evaluator's backstop, `facts.highlights`) a line may name any
   phase and nothing falls back: a rejected line is fixed and the call re-run, never dropped. A highlight matches as a
   security key does (Idempotence): any live chain head carrying the same `highlight:<N>` matches wherever it is
-  anchored, so one phase keeps one highlight thread and a re-run posts nothing; a superseded head matches only on
-  its own file and takes its successor. It uses the ordinary hunk check (§6): an `accepted` highlight whose code a
+  anchored, so a re-run posts nothing; a superseded head matches only on its own file and takes its successor (a
+  site on another file then posts its own thread beside that successor, as a security key's does). It uses the ordinary hunk check (§6): an `accepted` highlight whose code a
   later phase rewrites is superseded and its successor gates again. It is never hunk-grouped with another flag,
   adds no signal to a file's sensitive grouping, is exempt from the cap as design threads are, and closes on the
   `general` line (§2). Every `highlight:<N>` spec entry carries its own `phase`, `<N>` (§10), so the root is stamped

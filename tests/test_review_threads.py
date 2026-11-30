@@ -3334,6 +3334,18 @@ class HighlightPauseTests(unittest.TestCase):
         self.assertEqual((thread["path"], thread["subject"]), ("b.py", "file"))
         self.assertTrue(out["highlights"][0]["fallback"])
 
+    def test_an_unread_shipped_diff_posts_no_highlight_and_says_so(self):
+        # An empty `changed_paths` (a failed shipped-diff read): no fallback path, so a notice says the highlight is owed.
+        with self._read():
+            out, notices = self._pause(highlights=self._lines(), assess=self._assess(changed=()))
+        self.assertEqual([t for t in out["new"] if "highlight:2" in t["flags"]], [])
+        self.assertTrue(any(n.startswith(rt.HIGHLIGHT_UNPOSTED + ":") for n in notices), notices)
+        # The positive control: with the shipped diff read, the fallback posts and no notice is raised.
+        with self._read():
+            out, notices = self._pause(highlights=self._lines())
+        self.assertEqual(len([t for t in out["new"] if "highlight:2" in t["flags"]]), 1)
+        self.assertFalse(any(n.startswith(rt.HIGHLIGHT_UNPOSTED) for n in notices), notices)
+
     def test_the_evaluators_flags_stamp_a_highlight_with_its_own_phase(self):
         threads = self.scratch / "threads.json"
         threads.write_text("[]", encoding="utf-8")
