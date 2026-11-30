@@ -267,10 +267,10 @@ def catalogue_hosts(vantage_path):
             # The file git tracks: a symlink anywhere on the path (the leaf, or a parent directory) moves it.
             try:
                 found.append(normal_repo_path((root / rel).resolve().relative_to(resolved_root).as_posix()))
-            except (OSError, ValueError):
+            except (OSError, RuntimeError, ValueError):  # RuntimeError: a symlink loop, before Python 3.13
                 pass
             hosts.extend(path for path in found if path and path not in hosts)
-    except (OSError, UnicodeDecodeError):
+    except (OSError, RuntimeError, UnicodeDecodeError):
         return [CATALOGUE_FILE]
     return hosts
 

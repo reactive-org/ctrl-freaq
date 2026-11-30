@@ -218,6 +218,22 @@ class CatalogueHostsTests(unittest.TestCase):
             hosts = carry_forward.doc_catalogue.catalogue_hosts(tmp)
         self.assertEqual(hosts, ["docs/README.md", "shared-docs/README.md", "docs/cat.md", "shared-docs/cat.md"])
 
+    def test_a_symlink_loop_keeps_the_unresolved_path_and_never_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "docs").mkdir()
+            (Path(tmp) / "docs" / "README.md").write_text("@docs/loop.md\n", encoding="utf-8")
+            (Path(tmp) / "docs" / "loop.md").symlink_to("loop.md")
+            real_resolve = Path.resolve
+
+            def resolve(path, *args, **kwargs):  # Python before 3.13 reports a loop as RuntimeError
+                if path.name == "loop.md":
+                    raise RuntimeError("Symlink loop from %r" % str(path))
+                return real_resolve(path, *args, **kwargs)
+
+            with mock.patch.object(Path, "resolve", resolve):
+                hosts = carry_forward.doc_catalogue.catalogue_hosts(tmp)
+        self.assertEqual(hosts, ["docs/README.md", "docs/loop.md"])
+
     def test_no_readme_is_the_catalogue_file_alone(self):
         self.assertEqual(self._hosts({}), ["docs/README.md"])
 
