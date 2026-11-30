@@ -1548,7 +1548,7 @@ class SyncBaseTests(WorkspaceGitSandboxTestCase):
         self.assertNotEqual(rc_head, 0, "no merge left in progress")
         self.assertEqual(self._remote_tip(), before)
 
-    def test_a_base_name_that_is_not_a_branch_refuses_before_any_git_call(self):
+    def test_a_base_name_that_is_not_a_branch_refuses_before_any_fetch(self):
         wt = self._mk_pr_worktree()
         before = _git(["rev-parse", "HEAD"], wt)
         for base in ("--upload-pack=touch /tmp/x", "main..x", ""):
@@ -1582,6 +1582,16 @@ class SyncBaseTests(WorkspaceGitSandboxTestCase):
                          "the commit merged is the base tip the payload reports")
         self.assertEqual(_git(["log", "-1", "--format=%s"], wt),
                          "Merge remote-tracking branch 'origin/main' into %s" % self.BRANCH)
+
+    def test_a_local_branch_named_like_the_remote_ref_does_not_shadow_it(self):
+        wt = self._mk_pr_worktree()
+        stale = _git(["rev-parse", "origin/main"], wt)
+        _git(["branch", "origin/main", stale], self.root)  # refs/heads/origin/main: shadows the short name
+        base_tip = self._commit_elsewhere("main", "base.txt", "a base commit\n")
+        result = self._envelope(["sync-base", "--work", self.BRANCH, "--base", "main"])["sync_base"]
+        self.assertEqual(result["base_tip"], base_tip)
+        self.assertTrue(result["merged"])
+        self.assertEqual(_git(["rev-parse", "HEAD^2"], wt), base_tip)
 
     def test_dirty_refuses_before_merging(self):
         wt = self._mk_pr_worktree()

@@ -807,7 +807,8 @@ def _build_ensure_read(root, ref):
         sys.exit(1)
 
     target_path = _read_path(root, ref)
-    remote_ref = "origin/%s" % ref
+    # The full ref name: a local branch literally named ``origin/<ref>`` would shadow the short form.
+    remote_ref = "refs/remotes/origin/%s" % ref
 
     _ensure_worktrees_excluded(root)
 
@@ -1273,7 +1274,8 @@ def _build_sync_work(root, branch):
     if fetch.returncode != 0:
         sys.stderr.write(fetch.stderr)
         sys.exit(1)
-    remote_ref = "origin/%s" % branch
+    # The full ref name: a local branch literally named ``origin/<branch>`` would shadow the short form.
+    remote_ref = "refs/remotes/origin/%s" % branch
     before = _current_sha(path)
     tip = _git_stdout(["rev-parse", remote_ref], path)
 
@@ -1363,7 +1365,10 @@ def _build_sync_base(root, branch, base):
     PR head (otherwise every later prep's ``attach`` would refuse it), ``pushed: False`` and
     ``push_error`` carries git's stderr. A failed fetch, a merge that fails without unmerged paths,
     or a failed recovery (``merge --abort``, ``reset --keep``) is a hard exit with stderr and no
-    envelope. It runs no tests and no setup hooks — the caller's next full prep re-runs them.
+    envelope. It runs no tests and no setup hooks itself — the caller's next full prep re-runs the
+    hooks — but git still runs the repo's own ``pre-merge-commit`` and ``pre-push`` hooks, whatever they
+    do: they are the repo's policy, so nothing passes ``--no-verify``. A rejecting hook reads as a hard
+    exit (merge) or a rejected push (``push_error`` carries its output).
     """
     root = str(_resolve_main_root(root))
     # ``branch`` is pinned by the worktree lookup below (it must name a real worktree's branch); ``base``
@@ -1402,8 +1407,9 @@ def _build_sync_base(root, branch, base):
     fetch = _git(["fetch", "origin", branch, base], path)
     if fetch.returncode != 0:
         _hard_fail(fetch)
-    remote_ref = "origin/%s" % branch
-    base_ref = "origin/%s" % base
+    # Full ref names: a local branch literally named ``origin/<x>`` would shadow the short form.
+    remote_ref = "refs/remotes/origin/%s" % branch
+    base_ref = "refs/remotes/origin/%s" % base
     before = _current_sha(path)
     tip = _git_stdout(["rev-parse", remote_ref], path)
     base_tip = _git_stdout(["rev-parse", base_ref], path)
@@ -1443,7 +1449,7 @@ def _build_sync_base(root, branch, base):
     # another session's fetch could move it between the read and the merge, and the payload's
     # ``base_tip`` and the no-op test must describe the commit actually merged.
     merge = _git(["merge", "--no-edit", "--no-ff", "-m",
-                  "Merge remote-tracking branch '%s' into %s" % (base_ref, branch), base_tip], path)
+                  "Merge remote-tracking branch 'origin/%s' into %s" % (base, branch), base_tip], path)
     if merge.returncode != 0:
         unmerged = _git(["diff", "--name-only", "--diff-filter=U"], path)
         files = [line for line in unmerged.stdout.splitlines() if line.strip()]
