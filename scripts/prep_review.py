@@ -38,7 +38,9 @@ keeps building, so local commits not yet pushed pass, and a checkout behind or d
 `WORKSPACE_MISMATCH`. `review.head` is the PR head (`headRefOid`) whatever the checkout holds beyond it: the commit
 the threads are judged at, the commit every excerpt is cut at, and the `--head` of every decision reply, so a decision
 holds for the code the operator was shown and no later code (§6, §10). Excerpts, links and the thread read are git
-reads of commits, never of the working tree, so the resolver's unpushed work changes nothing shown; a later push that
+reads of commits, so the resolver's unpushed work changes nothing they show. The one working-tree read is a design
+item's record capture named by a repo path (`design_record.copy_capture`): a design-stage asset the build does not
+edit, so an unpushed edit to one would reach only the comparison page, never a decision. A later push that
 moves an accepted hunk supersedes the decision through the reader's hunk-unchanged-since-reply rule. `--refresh --head <sha>` (the
 playbook's closing re-read) keeps the branch check, skips the exact-head check, and judges at `--head`, which
 must be a commit in the checkout: a missing one would read every pipeline thread as moved (`superseded`) and
