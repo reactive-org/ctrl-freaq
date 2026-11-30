@@ -9,6 +9,8 @@ import {
   emptyLog,
   expandedPhase,
   feedPath,
+  isPhaseFile,
+  normalisePhaseFile,
   observe,
   paneRows,
   phaseListLines,
@@ -1056,10 +1058,10 @@ const phaseFile = (issue: number, prState: string, specs: PhaseSpec[], planSha =
     kind: 'code-shipping',
     deliverable: `the ${['parser', 'store', 'ui'][i]}`,
     depends_on: i === 0 ? [] : [i],
-    checkpoint: i === 0 ? 'pause' : null,
+    checkpoint: i === 0 ? 'highlight' : null,
     closes_dod: i === 1 ? [{ index: 1, text: 'Widget fixed' }, { index: 4, text: null }] : [],
     status: spec.status,
-    after: i === specs.length - 1 ? 'end' : 'pause',
+    after: i === specs.length - 1 ? 'end' : 'highlight',
     commit: spec.commit ?? null,
     annotation: spec.annotation ?? null,
   })),
@@ -1107,7 +1109,7 @@ test('32: a single issue lists every phase and expands the active one, with its 
     'the store',
     'closes: Widget fixed',
     'closes: DoD 4',
-    'depends on: phase 1 · after it: the resolver pauses',
+    'depends on: phase 1 · after it: the resolver highlights it for review and keeps going',
   ])
   expect(drawn.filter(t => /^(deliverable|after it):|^Generated summary of phase|: the (parser|store|ui)$/.test(t))).toEqual([])
   await first.unmount()
@@ -1182,7 +1184,7 @@ test('34: a planned single issue with no worktree heads its first phase Next pha
   const ui = await $.ui.mount(pane('terminal'))
   const drawn = await texts(ui)
   expect(drawn).toContain('Next phase: 1 of 3 — parser')
-  expect(drawn).toContain('depends on: nothing · after it: the resolver pauses')
+  expect(drawn).toContain('depends on: nothing · after it: the resolver highlights it for review and keeps going')
   // The deliverable is the summary: a Next phase has no paragraph, and none is captioned (the one caption is the
   // orientation's).
   expect(drawn).toContain('the parser')
@@ -1274,6 +1276,29 @@ test('36: a null view draws no list; an unreadable or guard-failing file draws t
   expect(drawn.filter(t => /^(Active|Next) phase:/.test(t))).toEqual([])
   await ui.unmount()
   expect(asked).toBe(0)
+})
+
+test('36g: a detail file an older prep wrote with after: pause draws as highlighted (#257)', async ($, on) => {
+  mapStore(on, cachedOrientation(ISSUE))
+  on('model.complete', () => ({ value: { isAnswered: true, text: 'x', usage: {} } }))
+  const legacy = { ...ISSUE_FILE, phases: ISSUE_FILE.phases.map(p => ({ ...p, after: p.after === 'highlight' ? 'pause' : p.after, checkpoint: p.checkpoint === null ? null : 'pause' })) }
+  // The guard alone refuses the legacy word; the normaliser rewrites it and leaves everything else as it was.
+  expect(isPhaseFile(legacy)).toBe(false)
+  const normalised = normalisePhaseFile(legacy)
+  expect(isPhaseFile(normalised)).toBe(true)
+  expect((normalised as typeof ISSUE_FILE).phases.map(p => p.after)).toEqual(['highlight', 'highlight', 'end'])
+  expect((normalised as typeof ISSUE_FILE).phases[0].checkpoint).toBe('pause')
+  // An unknown `after` is still refused, normalised or not.
+  const unknown = { ...ISSUE_FILE, phases: [{ ...ISSUE_FILE.phases[0], after: 'stop' }] }
+  expect(isPhaseFile(normalisePhaseFile(unknown))).toBe(false)
+  for (const odd of [null, 7, 'x', { phases: 'x' }]) expect(normalisePhaseFile(odd)).toBe(odd)
+  feedWorld(on, await issueFiles(legacy))
+  await $.tool.call({ tool: 'Bash', command: ISSUE_PIPE })
+  const ui = await $.ui.mount(pane('terminal'))
+  const drawn = await texts(ui)
+  expect(drawn).toContain('depends on: phase 1 · after it: the resolver highlights it for review and keeps going')
+  expect(drawn.filter(t => /phases: \d+ of \d+ shipped/.test(t))).toEqual([])
+  await ui.unmount()
 })
 
 test('36b: a detail file whose plan_path is not its sibling plan file draws the counts line and reads no plan', async ($, on) => {
@@ -1472,7 +1497,7 @@ test('41: the expanded phase caps its criteria at three with a +N more line and 
   expect(five.heading).toBe('Active phase: 2 of 3 — store')
   expect(five.criteria).toEqual(['closes: criterion 1', 'closes: criterion 2', 'closes: criterion 3'])
   expect(five.more).toBe('+2 more')
-  expect(five.facts).toBe('depends on: phase 1 · after it: the resolver pauses')
+  expect(five.facts).toBe('depends on: phase 1 · after it: the resolver highlights it for review and keeps going')
   const two = expandedPhase(PHASES_FILE([{ index: 2, text: '`two`' }, { index: 7, text: null }]), 'needs-workspace')!
   expect(two.heading).toBe('Next phase: 2 of 3 — store')
   expect(two.criteria).toEqual(['closes: two', 'closes: DoD 7'])
@@ -1480,7 +1505,7 @@ test('41: the expanded phase caps its criteria at three with a +N more line and 
   expect(expandedPhase(PHASES_FILE([], '**the** `store`'), 'resolving')!.heading).toBe('Active phase: 2 of 3 — the store')
   const first = clone(ISSUE_FILE) as unknown as PhaseFile
   first.phases[0].status = 'next'
-  expect(expandedPhase(first, 'resolving')!.facts).toBe('depends on: nothing · after it: the resolver pauses')
+  expect(expandedPhase(first, 'resolving')!.facts).toBe('depends on: nothing · after it: the resolver highlights it for review and keeps going')
 })
 
 test('42: the summary is the plain paragraph while there is one, else the clipped deliverable; the prompt asks for two plain sentences under a versioned key', async () => {
@@ -1555,13 +1580,13 @@ test('44: a phase line keeps its mark beside a truncating title, and a long Next
   expect(summary.length).toBeLessThanOrEqual(2 * (120 - 4))
   expect(drawn.slice(at + 2, at + 7)).toEqual([
     'closes: criterion 1', 'closes: criterion 2', 'closes: criterion 3', '+2 more',
-    'depends on: phase 1 · after it: the resolver pauses',
+    'depends on: phase 1 · after it: the resolver highlights it for review and keeps going',
   ])
   // Only the summary wraps: the heading, criteria, +N more and fact line each truncate on one line.
   const heading = textNodes(tree).find(t => ownText(t) === 'Next phase: 2 of 3 — store')!
   expect(heading.props).toMatchObject({ bold: true, wrap: 'truncate-end' })
   expect(textNodes(tree).find(t => ownText(t) === summary)!.props?.wrap).toBeUndefined()
-  for (const text of ['closes: criterion 1', '+2 more', 'depends on: phase 1 · after it: the resolver pauses']) {
+  for (const text of ['closes: criterion 1', '+2 more', 'depends on: phase 1 · after it: the resolver highlights it for review and keeps going']) {
     expect(textNodes(tree).find(t => ownText(t) === text)!.props).toMatchObject({ wrap: 'truncate-end' })
   }
   expect(textNodes(tree).find(t => ownText(t) === 'closes: criterion 1')!.props?.dimColor).toBeUndefined()

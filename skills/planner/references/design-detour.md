@@ -124,7 +124,7 @@ record shows — never assume a looser level — and name the missing or malform
 
   `<N>` is the `code-shipping` phase where the target's states first appear in the real build (`1` on a
   single-phase plan); `scripts/design_record.py` `cited_check` reads it back. When that phase is not the last
-  `code-shipping` phase, give it `checkpoint: pause · experience`, unless an earlier category applies
+  `code-shipping` phase, give it `checkpoint: highlight · experience`, unless an earlier category applies
   ([`plan-schema.md`](plan-schema.md), "The `checkpoint:` phase key" and "The `Build check:` line"); the last phase
   carries no key, and the resolver compares at its final pass.
 - Every other UI decision cites the record's state ids — `[precedent: design record \`<state-id>\`]`, or
@@ -161,7 +161,7 @@ A revise reads the one state prep derived; each value has one rule:
 
 On every value that keeps a `Design target:` line, keep the `- Build check: phase <N>` line with the phase it
 names: renumber it when a revise renumbers that phase, re-point it when the target's states now first appear in
-another phase (moving the `pause · experience` with it, per §5), and add it when a plan cites a target without one.
+another phase (moving the `highlight · experience` with it, per §5), and add it when a plan cites a target without one.
 A revise that removes the `Design target:` line removes the `Build check:` line too.
 
 A dropped citation, or a UI decision moved on a shipped phase, is judged by

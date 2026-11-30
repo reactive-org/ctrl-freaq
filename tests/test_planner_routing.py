@@ -2181,11 +2181,13 @@ class ReviewLevelSectionTests(unittest.TestCase):
 
 class CheckpointPhaseKeyTests(unittest.TestCase):
     """The `checkpoint:` phase key: the planner decides, per `code-shipping` phase, whether the
-    resolver asks the operator before continuing to the next phase in the same session.
+    resolver highlights the phase for the operator's review once it ships — a merge-gating highlight
+    thread, the session building on (#257; a stop on the `Review` card before it).
 
-    Planner-only by operator decision (2026-10-04): no repo-level default, absent = `pause` (the
-    one-phase-per-session behaviour every older plan was written for). The reviewer's BLOCKER on a
-    `continue` over a pause category is what gives "security changes get a human look" its teeth.
+    Planner-only by operator decision (2026-10-04): no repo-level default, absent = `highlight`. The
+    legacy `pause` forms read as `highlight`, and no planner prose instructs writing them. The
+    reviewer's BLOCKER on a `continue` over a highlight category is what gives "security changes get a
+    human look" its teeth.
     """
 
     def setUp(self):
@@ -2204,16 +2206,36 @@ class CheckpointPhaseKeyTests(unittest.TestCase):
 
     def test_grammar_default_and_tie_break(self):
         for phrase in (
-            "Exactly `pause · <category>`, `pause` or `continue`",
-            "a bare `pause` reads as `pause` with no category",
+            "Exactly `highlight · <category>`, `highlight` or `continue`",
+            "a bare `highlight` reads as a highlight with no category",
             "Any other value is `PHASES_MALFORMED`",
-            "An **absent** key means `pause`",
-            "When unsure, `pause`",
-            "the resolver may add a review",
-            "only the operator's **Reviewed, continue** answer on the Review card continues past a pause",
+            "`pause · <category>` and a bare `pause` — the words every plan posted before #257 used — parse as `highlight` with the same category (or none)",
+            "never write them",
+            "An **absent** key means `highlight`",
+            "When unsure, `highlight`",
+            "the resolver may add a highlight",
+            "A highlight never stops the session",
+            "gates the evaluator's APPROVE until the operator accepts it",
             "`--pause`",
         ):
             self.assertIn(phrase, self.flat_schema, phrase)
+        for retired in ("Reviewed, continue", "Review card", "When unsure, `pause`"):
+            self.assertNotIn(retired, self._checkpoint_section(), retired)
+
+    def test_no_planner_prose_instructs_writing_pause(self):
+        """#257: every authoring instruction writes `highlight · <category>`; `pause` survives only as
+        the legacy form a reader still accepts."""
+        texts = {path.name: path.read_text(encoding="utf-8") for path in (
+            list(PLAYBOOKS_DIR.glob("*.md"))
+            + [REFERENCES_DIR / "plan-schema.md", REFERENCES_DIR / "plan-reviewer-prompt.md",
+               REFERENCES_DIR / "design-detour.md", SHARED_DIR / "plan-summary.md"]
+        )}
+        for name, text in texts.items():
+            self.assertNotIn("checkpoint: pause", text, name)
+            self.assertNotIn("`pause · <category>` or `continue`", text, name)
+            self.assertNotIn("pause · experience", text, name)
+        for name in ("single.md", "story-jit.md"):
+            self.assertIn("`highlight · <category>` or `continue`", texts[name], name)
 
     def test_revise_rule_handles_the_last_phase_and_shipped_phases(self):
         for phrase in (
@@ -2235,12 +2257,14 @@ class CheckpointPhaseKeyTests(unittest.TestCase):
     def test_reviewer_blocks_a_continue_over_a_pause_category(self):
         self.assertIn("**Checkpoints.**", self.reviewer)
         self.assertIn("is a BLOCKER: that phase's change set would ship and be relied on", self.reviewer)
-        self.assertIn("is a SUGGESTION only (absent reads as `pause`, so it fails safe)", self.reviewer)
+        self.assertIn("is a SUGGESTION only (absent reads as `highlight`, so it fails safe)", self.reviewer)
+        self.assertIn("The legacy forms `pause · <category>` and `pause` read as `highlight`", self.reviewer)
 
-    def test_plan_summary_shows_where_the_resolver_stops(self):
+    def test_plan_summary_shows_what_the_resolver_highlights(self):
         summary = (SHARED_DIR / "plan-summary.md").read_text(encoding="utf-8")
-        self.assertIn("`· pauses after`", summary)
-        self.assertIn("`· pauses after (<category>)`", summary)
+        self.assertIn("`· highlighted`", summary)
+        self.assertIn("`· highlighted (<category>)`", summary)
+        self.assertNotIn("pauses after", summary)
 
     # #219: the pause categories, rendered from `parse.PHASE_CHECKPOINT_CATEGORIES` in the schema's
     # **Choosing** list and the reviewer's **Checkpoints** check, so a `continue` the schema permits is
@@ -2267,23 +2291,24 @@ class CheckpointPhaseKeyTests(unittest.TestCase):
         for category in categories:
             self.assertIn("`%s`" % category, self.flat_schema, category)
 
-    def test_an_intra_plan_seam_is_no_pause_category(self):
+    def test_an_intra_plan_seam_is_no_highlight_category(self):
         self.assertNotIn("the seam a later phase builds on", self.reviewer)
         self.assertNotIn("the seam a later phase builds on", self.flat_schema)
         for phrase in (
-            "An interface consumed only by later phases of this same plan is an **intra-plan seam**, and it is not a pause category by itself",
+            "An interface consumed only by later phases of this same plan is an **intra-plan seam**, and it is not a highlight category by itself",
             "something other than this plan's later phases consumes",
-            "When unsure, `pause` — `pause · unsure`",
+            "When unsure, `highlight` — `highlight · unsure`",
             "`unnamed_dependents`",
-            "a surviving **unshipped** `pause` with no category gains the category it falls in, or `unsure`",
+            "a surviving **unshipped** `pause` becomes `highlight` with the same category",
+            "a surviving **unshipped** `highlight` with no category gains the category it falls in, or `unsure`",
             "becomes `continue` when it clearly falls in none",
         ):
             self.assertIn(phrase, self.flat_schema, phrase)
         for phrase in (
             "something other than this plan's later phases consumes",
             "A `continue` whose only claim to a category is an intra-plan seam is never a finding.",
-            "A **`pause` with no category on a non-last `code-shipping` phase** is a SUGGESTION",
-            "a `pause · unsure` is never this finding",
+            "A **`highlight` with no category on a non-last `code-shipping` phase** is a SUGGESTION",
+            "a `highlight · unsure` is never this finding",
             "`unnamed_dependents` finding",
         ):
             self.assertIn(phrase, self.reviewer, phrase)
@@ -2629,7 +2654,7 @@ class DesignDetourTests(unittest.TestCase):
 
 class BuildCheckLineTests(unittest.TestCase):
     """#206: the `- Build check: phase <N>` line — the detour drafts it, the schema states it, the reviewer blocks
-    on its absence, and `experience` is a pause category that keys nothing."""
+    on its absence, and `experience` is a highlight category that keys nothing."""
 
     def setUp(self):
         flat = lambda path: " ".join(path.read_text(encoding="utf-8").split())
@@ -2640,7 +2665,7 @@ class BuildCheckLineTests(unittest.TestCase):
     def test_the_detour_drafts_and_revises_the_line(self):
         self.assertIn("- Build check: phase <N>", self.detour)
         self.assertIn("`scripts/design_record.py` `cited_check` reads it back", self.detour)
-        self.assertIn("give it `checkpoint: pause · experience`, unless an earlier category applies", self.detour)
+        self.assertIn("give it `checkpoint: highlight · experience`, unless an earlier category applies", self.detour)
         self.assertIn("keep the `- Build check: phase <N>` line with the phase it names", self.detour)
 
     def test_the_schema_states_the_grammar(self):

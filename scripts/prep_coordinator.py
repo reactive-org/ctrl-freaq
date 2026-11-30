@@ -149,11 +149,13 @@ PHASE_SHIPPED = "shipped"
 PHASE_NEXT = "next"
 PHASE_PENDING = "pending"
 PHASE_STATUSES = (PHASE_SHIPPED, PHASE_NEXT, PHASE_PENDING)
-# What the resolver does once a phase ships: pause at the checkpoint, continue, or end the session.
-PHASE_AFTER_PAUSE = "pause"
+# What the resolver does once a phase ships: highlight it for review and keep building (#257 — `pause`
+# before it, which the board mod's `normalisePhaseFile` still reads from an older detail file), continue,
+# or end the session.
+PHASE_AFTER_HIGHLIGHT = "highlight"
 PHASE_AFTER_CONTINUE = "continue"
 PHASE_AFTER_END = "end"
-PHASE_AFTERS = (PHASE_AFTER_PAUSE, PHASE_AFTER_CONTINUE, PHASE_AFTER_END)
+PHASE_AFTERS = (PHASE_AFTER_HIGHLIGHT, PHASE_AFTER_CONTINUE, PHASE_AFTER_END)
 PHASE_ACTIONLESS_KINDS = ("operator", "decision-only")
 # The detail file's `pr_state`: no PR the pipeline continues, a draft, a ready PR, a merged one.
 PHASE_PR_NONE, PHASE_PR_DRAFT, PHASE_PR_READY, PHASE_PR_MERGED = "none", "draft", "ready", "merged"
@@ -642,7 +644,8 @@ def _phase_after(phase, by_number, last_code):
     """What the resolver does once ``phase`` ships (``skills/resolver/references/phase-continuation.md``
     §1, the operator-phase hard stop): ``end`` for the last code-shipping phase, every operator /
     decision-only phase, and a code-shipping phase whose next phase by number is one; otherwise its
-    ``checkpoint``, an absent key read as ``pause`` (plan-schema.md "The `checkpoint:` phase key").
+    ``checkpoint`` — ``highlight`` (the parser reports a legacy ``pause`` as ``highlight``, #257) or
+    ``continue`` — an absent key read as ``highlight`` (plan-schema.md "The `checkpoint:` phase key").
     "Next by number" is the plan's rule (#215) and approximates the resolver's own, the first unshipped
     phase whose ``depends-on`` is satisfied: the two differ only when the dependency order skips a number,
     and the value is display-only."""
@@ -652,7 +655,7 @@ def _phase_after(phase, by_number, last_code):
     following = by_number.get(number + 1) if isinstance(number, int) else None
     if following is not None and following.get("kind") in PHASE_ACTIONLESS_KINDS:
         return PHASE_AFTER_END
-    return phase.get("checkpoint") or PHASE_AFTER_PAUSE
+    return phase.get("checkpoint") or PHASE_AFTER_HIGHLIGHT
 
 
 def _int_list(value):

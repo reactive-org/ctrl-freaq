@@ -325,10 +325,13 @@ Run only the dimensions named in the inputs.
    *enables* it** (a substrate phase claiming a measurement bullet is a BLOCKER — the evaluator would
    score it satisfied before the measurement ran).
 
-   **Checkpoints.** Each `code-shipping` phase but the last carries `checkpoint: pause · <category> |
-   continue` — whether the resolver asks the operator, after the phase ships, before it starts the next
-   one in the same session (`plan-schema.md`, "The `checkpoint:` phase key", owns the pause categories,
-   rendered here because you cannot read it). The categories are `security` (authentication,
+   **Checkpoints.** Each `code-shipping` phase but the last carries `checkpoint: highlight · <category> |
+   continue` — whether the resolver highlights the phase for the operator's review once it ships: it
+   posts a highlight review thread on the phase's pushed diff that gates the merge until the operator
+   accepts it, and keeps building, so the operator reviews the phase while later phases build on it
+   (`plan-schema.md`, "The `checkpoint:` phase key", owns the highlight categories, rendered here because
+   you cannot read it). The legacy forms `pause · <category>` and `pause` read as `highlight` with the
+   same category (or none), and every check below treats them as one. The categories are `security` (authentication,
    authorization, permissions, secrets, input crossing a trust boundary), `data` (a migration, a schema
    change, a destructive or irreversible operation), `contract` (the phase changes an interface that
    something other than this plan's later phases consumes, at the plan ref or after the merge: a public
@@ -342,19 +345,20 @@ Run only the dimensions named in the inputs.
    shape, and the review loop, final cumulative pass and evaluator review it.
    - A **`continue` on a phase whose own `## Changes` entries or `deliverable` fall in `security`,
      `data`, `contract`, `money`, `provisional-default` or `deviation`** is a BLOCKER: that phase's
-     change set would ship and be relied on with no human look, which is exactly what the key exists to
-     prevent. So is a **`continue` on the non-last phase the `Build check:` line names** (`experience`):
-     the operator would never compare the build with the design before later phases build on it. That
+     change set would ship and be relied on with no human look — no highlight thread would gate the
+     merge on it — which is exactly what the key exists to prevent. So is a **`continue` on the non-last
+     phase the `Build check:` line names** (`experience`): the operator would never be pointed at the
+     build's comparison with the design while later phases build on it. That
      phase may name an earlier category it also falls in; any category satisfies this check, since the
      design check keys on the `Build check:` line, never on the category.
    - A `continue` whose only claim to a category is an intra-plan seam is never a finding.
-   - A **`pause` with no category on a non-last `code-shipping` phase** is a SUGGESTION: it fails safe,
-     but the pause's reason cannot be audited.
-   - A **`pause · <category>` whose phase does not fall in that category** is a SUGGESTION: it costs a
-     pause and misstates the audit. Any category the phase does fall in satisfies this check, even where
-     it falls in several, and a `pause · unsure` is never this finding.
+   - A **`highlight` with no category on a non-last `code-shipping` phase** is a SUGGESTION: it fails
+     safe, but the highlight's reason cannot be audited.
+   - A **`highlight · <category>` whose phase does not fall in that category** is a SUGGESTION: it costs
+     the operator a review and misstates the audit. Any category the phase does fall in satisfies this
+     check, even where it falls in several, and a `highlight · unsure` is never this finding.
    - A **missing `checkpoint:` line on a non-last `code-shipping` phase** is a SUGGESTION only (absent
-     reads as `pause`, so it fails safe).
+     reads as `highlight`, so it fails safe).
    - A `checkpoint:` on the last `code-shipping` phase or on an `operator`/`decision-only` phase is a
      NIT — the resolver stops there regardless.
 
