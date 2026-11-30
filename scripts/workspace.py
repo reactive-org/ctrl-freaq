@@ -25,6 +25,7 @@ Subcommands
                         [--allow-root] [--pin-sha <sha>] [--expect-remote-sha <sha>]
     workspace.py remove --work <branch>              [--root <path>]
     workspace.py sync --work <branch>                [--root <path>]
+    workspace.py sync-base --work <branch> --base <ref> [--root <path>]
     workspace.py gc [--max-age <days>]               [--root <path>]
     workspace.py root-status                         [--root <path>]
     workspace.py lint <setup|teardown>               [--root <path>]
@@ -1332,6 +1333,140 @@ def _cmd_sync_work(args):
 
 
 # ---------------------------------------------------------------------------
+# sync-base --work — merge a moved base into a PR branch's work worktree and push it (#255)
+# ---------------------------------------------------------------------------
+
+
+def _hard_fail(result):
+    """A git step whose failure leaves nothing this script can route: stderr, exit 1, no envelope."""
+    sys.stderr.write(result.stderr)
+    sys.exit(1)
+
+
+def _build_sync_base(root, branch, base):
+    """Pure ``sync-base`` core: merge ``origin/<base>`` into the work worktree for ``branch`` and
+    push the PR branch, returning ``(payload, notices, decision)`` — **never emits**.
+
+    Why it exists (#255): when a ready PR's base moves, the evaluator brings the base in itself, in
+    its own asserted worktree, instead of sending the PR back to the resolver. The merge is always
+    ``--no-edit --no-ff`` — never a rebase, which would force-push under the open PR — so a base
+    update is always a two-parent merge commit ``carry_forward.py`` can recognise.
+
+    Every refusal is an ``AMBIGUOUS`` decision, taken before anything merges:
+      - no work worktree for ``branch``;
+      - uncommitted changes;
+      - HEAD not exactly ``origin/<branch>`` after the fetch — ahead, diverged **or behind** (behind
+        means the PR head moved remotely: a fresh gate's case, never this tool's).
+    A base tip HEAD already contains is an ok no-op (``already_current: True``). A conflict is an ok
+    payload: the merge is aborted, nothing is pushed and ``conflict.files`` names the unmerged paths.
+    A rejected push is an ok payload too: ``git reset --keep <before>`` puts the worktree back at the
+    PR head (otherwise every later prep's ``attach`` would refuse it), ``pushed: False`` and
+    ``push_error`` carries git's stderr. A failed fetch, a merge that fails without unmerged paths,
+    or a failed recovery (``merge --abort``, ``reset --keep``) is a hard exit with stderr and no
+    envelope. It runs no tests and no setup hooks — the caller's next full prep re-runs them.
+    """
+    root = str(_resolve_main_root(root))
+    target_path = _work_path(root, branch)
+    entry = _find_worktree_at_path(_list_worktrees(root), target_path)
+    if entry is None or entry["branch"] != branch:
+        return None, [], needs_decision(
+            AMBIGUOUS,
+            summary="no work worktree for branch %r at %s — nothing to bring the base into"
+            % (branch, target_path),
+            context={"branch": branch, "base": base, "path": str(target_path), "main_root": root},
+            options=["open the worktree first (workspace-open), then re-run"],
+        )
+    path = str(target_path)
+
+    if _is_dirty(path):
+        return None, [], needs_decision(
+            AMBIGUOUS,
+            summary="work worktree for branch %r has uncommitted changes — refusing to merge the base"
+            % branch,
+            context={"branch": branch, "base": base, "path": path, "dirty": True},
+            options=[
+                "commit or discard the uncommitted changes, then re-run",
+                "leave the base as it is",
+            ],
+        )
+
+    fetch = _git(["fetch", "origin", branch, base], path)
+    if fetch.returncode != 0:
+        _hard_fail(fetch)
+    remote_ref = "origin/%s" % branch
+    base_ref = "origin/%s" % base
+    before = _current_sha(path)
+    tip = _git_stdout(["rev-parse", remote_ref], path)
+    base_tip = _git_stdout(["rev-parse", base_ref], path)
+
+    if before != tip:
+        if contains_commit(path, tip) is True:
+            relation = "ahead"
+            summary = "has %s commit(s) %s lacks" % (
+                _git_stdout(["rev-list", "--count", "%s..HEAD" % remote_ref], path), remote_ref)
+        elif _git(["merge-base", "--is-ancestor", "HEAD", remote_ref], path).returncode == 0:
+            relation = "behind"
+            summary = "is behind %s — the PR head moved remotely" % remote_ref
+        else:
+            relation = "diverged"
+            summary = "has diverged from %s" % remote_ref
+        return None, [], needs_decision(
+            AMBIGUOUS,
+            summary="work worktree for branch %r %s — refusing to merge the base" % (branch, summary),
+            context={"branch": branch, "base": base, "path": path, "head_sha": before,
+                     "remote_sha": tip, "relation": relation},
+            options=[
+                "bring the worktree to %s yourself, then re-run" % remote_ref,
+                "leave the base as it is",
+            ],
+        )
+
+    result = {"before": before, "base_tip": base_tip, "after": before, "already_current": False,
+              "merged": False, "pushed": False, "conflict": None, "push_error": None}
+    payload = {"op": "sync-base", "kind": "work", "branch": branch, "path": path, "base": base,
+               "sync_base": result}
+
+    if contains_commit(path, base_tip) is True:
+        result["already_current"] = True
+        return payload, [], None
+
+    merge = _git(["merge", "--no-edit", "--no-ff", base_ref], path)
+    if merge.returncode != 0:
+        unmerged = _git(["diff", "--name-only", "--diff-filter=U"], path)
+        files = [line for line in unmerged.stdout.splitlines() if line.strip()]
+        in_progress = _git(["rev-parse", "-q", "--verify", "MERGE_HEAD"], path).returncode == 0
+        if in_progress:
+            abort = _git(["merge", "--abort"], path)
+            if abort.returncode != 0:
+                _hard_fail(abort)
+        if unmerged.returncode != 0 or not files:
+            _hard_fail(merge)
+        result["conflict"] = {"files": files}
+        return payload, [], None
+
+    merged_sha = _current_sha(path)
+    push = _git(["push", "origin", "HEAD:refs/heads/%s" % branch], path)
+    if push.returncode != 0:
+        reset = _git(["reset", "--keep", before], path)
+        if reset.returncode != 0:
+            _hard_fail(reset)
+        result["push_error"] = push.stderr.strip()
+        return payload, [], None
+
+    result.update({"after": merged_sha, "merged": True, "pushed": True})
+    return payload, [], None
+
+
+def _cmd_sync_base(args):
+    payload, notices, decision = _build_sync_base(args.root, args.branch, args.base)
+    if decision is not None:
+        emit_needs_decision(decision, notices=notices)
+        return EXIT_OK
+    emit_ok(payload=payload, notices=notices)
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------------------
 # gc — removes only aged ro-* worktrees; work worktrees are never touched regardless of age.
 # ---------------------------------------------------------------------------
 
@@ -1557,6 +1692,11 @@ def _build_parser():
     p_sync.add_argument("--root", default=".")
     p_sync.add_argument("--work", dest="branch", metavar="BRANCH", required=True)
 
+    p_sync_base = sub.add_parser("sync-base")
+    p_sync_base.add_argument("--root", default=".")
+    p_sync_base.add_argument("--work", dest="branch", metavar="BRANCH", required=True)
+    p_sync_base.add_argument("--base", required=True, metavar="REF", help="the PR's base branch, bare")
+
     p_gc = sub.add_parser("gc")
     p_gc.add_argument("--root", default=".")
     p_gc.add_argument("--max-age", dest="max_age", type=int, default=DEFAULT_MAX_AGE_DAYS)
@@ -1591,6 +1731,8 @@ def main(argv):
         return _cmd_remove_work(args)
     if args.subcommand == "sync":
         return _cmd_sync_work(args)
+    if args.subcommand == "sync-base":
+        return _cmd_sync_base(args)
     if args.subcommand == "gc":
         return _cmd_gc(args)
     if args.subcommand == "root-status":
