@@ -193,7 +193,7 @@ def _local_branch_exists(cwd, branch):
 def _upstream_ref(cwd, branch, base_ref):
     """The remote ref a branch's "not yet pushed" state is measured against: ``origin/<branch>``
     when the branch has been published, else ``origin/<base_ref>`` (a never-pushed branch)."""
-    return "origin/%s" % (branch if _remote_branch_exists(cwd, branch) else base_ref)
+    return "refs/remotes/origin/%s" % (branch if _remote_branch_exists(cwd, branch) else base_ref)
 
 
 def _unpushed_commits(cwd, branch, base_ref):
@@ -712,7 +712,7 @@ def _build_ensure_work(root, branch, base, hook_root=None):
                 sys.stderr.write(add_result.stderr)
                 sys.exit(1)
             reset_result = _git(
-                ["reset", "--hard", "origin/%s" % branch], str(target_path),
+                ["reset", "--hard", "refs/remotes/origin/%s" % branch], str(target_path),
             )
             if reset_result.returncode != 0:
                 sys.stderr.write(reset_result.stderr)
@@ -721,7 +721,7 @@ def _build_ensure_work(root, branch, base, hook_root=None):
             # No local branch at all — create one tracking origin/<branch>, checked out at its
             # head, in the same worktree-add call.
             add_result = _git(
-                ["worktree", "add", "-b", branch, str(target_path), "origin/%s" % branch],
+                ["worktree", "add", "-b", branch, str(target_path), "refs/remotes/origin/%s" % branch],
                 root,
             )
             if add_result.returncode != 0:
@@ -731,7 +731,7 @@ def _build_ensure_work(root, branch, base, hook_root=None):
             # Neither a worktree nor an origin branch — the resolver's fresh-work case: create a
             # new branch at origin/<base> (unchanged from prior behavior).
             add_result = _git(
-                ["worktree", "add", "-b", branch, str(target_path), "origin/%s" % base],
+                ["worktree", "add", "-b", branch, str(target_path), "refs/remotes/origin/%s" % base],
                 root,
             )
             if add_result.returncode != 0:
@@ -1355,6 +1355,8 @@ def _build_sync_base(root, branch, base):
     update is always a two-parent merge commit ``carry_forward.py`` can recognise.
 
     Every refusal is an ``AMBIGUOUS`` decision, taken before anything merges:
+      - a ``base`` that is not a valid branch name (a leading ``-`` would reach ``git fetch`` as an
+        option), checked before any fetch;
       - no work worktree for ``branch``;
       - uncommitted changes;
       - HEAD not exactly ``origin/<branch>`` after the fetch — ahead, diverged **or behind** (behind
@@ -1363,7 +1365,9 @@ def _build_sync_base(root, branch, base):
     payload: the merge is aborted, nothing is pushed and ``conflict.files`` names the unmerged paths.
     A rejected push is an ok payload too: ``git reset --keep <before>`` puts the worktree back at the
     PR head (otherwise every later prep's ``attach`` would refuse it), ``pushed: False`` and
-    ``push_error`` carries git's stderr. A failed fetch, a merge that fails without unmerged paths,
+    ``push_error`` carries git's stderr. A push that exits non-zero is first checked against the
+    remote: when ``origin/<branch>`` already holds the merge (the ref landed, then the client failed),
+    it is reported pushed, not reset — a reset would leave the worktree behind the PR head. A failed fetch, a merge that fails without unmerged paths,
     or a failed recovery (``merge --abort``, ``reset --keep``) is a hard exit with stderr and no
     envelope. It runs no tests and no setup hooks itself — the caller's next full prep re-runs the
     hooks — but git still runs the repo's own ``pre-merge-commit`` and ``pre-push`` hooks, whatever they
@@ -1419,12 +1423,16 @@ def _build_sync_base(root, branch, base):
             relation = "ahead"
             summary = "has %s commit(s) %s lacks" % (
                 _git_stdout(["rev-list", "--count", "%s..HEAD" % remote_ref], path), remote_ref)
-        elif _git(["merge-base", "--is-ancestor", "HEAD", remote_ref], path).returncode == 0:
-            relation = "behind"
-            summary = "is behind %s — the PR head moved remotely" % remote_ref
         else:
-            relation = "diverged"
-            summary = "has diverged from %s" % remote_ref
+            behind = _git(["merge-base", "--is-ancestor", "HEAD", remote_ref], path)
+            if behind.returncode not in (0, 1):
+                _hard_fail(behind)
+            if behind.returncode == 0:
+                relation = "behind"
+                summary = "is behind %s — the PR head moved remotely" % remote_ref
+            else:
+                relation = "diverged"
+                summary = "has diverged from %s" % remote_ref
         return None, [], needs_decision(
             AMBIGUOUS,
             summary="work worktree for branch %r %s — refusing to merge the base" % (branch, summary),
@@ -1466,6 +1474,12 @@ def _build_sync_base(root, branch, base):
     merged_sha = _current_sha(path)
     push = _git(["push", "origin", "HEAD:refs/heads/%s" % branch], path)
     if push.returncode != 0:
+        # The exit alone does not say the ref was refused: it can land and the client still fail.
+        landed = _git(["ls-remote", "origin", "refs/heads/%s" % branch], path)
+        if landed.returncode == 0 and landed.stdout.split()[:1] == [merged_sha]:
+            _git(["fetch", "origin", branch], path)  # best effort: refresh origin/<branch> for attach
+            result.update({"after": merged_sha, "merged": True, "pushed": True})
+            return payload, [], None
         reset = _git(["reset", "--keep", before], path)
         if reset.returncode != 0:
             _hard_fail(reset)

@@ -1549,13 +1549,45 @@ class SyncBaseTests(WorkspaceGitSandboxTestCase):
         self.assertEqual(self._remote_tip(), before)
 
     def test_a_base_name_that_is_not_a_branch_refuses_before_any_fetch(self):
+        import shutil
+        import tempfile
         wt = self._mk_pr_worktree()
         before = _git(["rev-parse", "HEAD"], wt)
-        for base in ("--upload-pack=touch /tmp/x", "main..x", ""):
+        marker_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, marker_dir, True)
+        marker = Path(marker_dir) / "upload-pack-ran"
+        for base in ("--upload-pack=touch %s" % marker, "main..x", ""):
             envelope = self._envelope(["sync-base", "--work", self.BRANCH, "--base=%s" % base])
             self.assertEqual(envelope["status"], "needs_decision", base)
             self.assertEqual(envelope["decision"]["code"], "AMBIGUOUS")
+        self.assertFalse(marker.exists(), "the option-shaped base never reached git fetch")
         self.assertEqual(_git(["rev-parse", "HEAD"], wt), before)
+
+    def test_a_push_that_lands_but_exits_non_zero_is_reported_pushed_not_reset(self):
+        from pipelib.process import CommandResult
+        wt = self._mk_pr_worktree()
+        before = _git(["rev-parse", "HEAD"], wt)
+        self._commit_elsewhere("main", "base.txt", "a base commit\n")
+        real_git = workspace._git
+
+        def push_lands_then_the_client_fails(argv, cwd):
+            result = real_git(argv, cwd)
+            if argv and argv[0] == "push":
+                return CommandResult(1, result.stdout, "connection reset after the ref update")
+            return result
+
+        workspace._git = push_lands_then_the_client_fails
+        self.addCleanup(setattr, workspace, "_git", real_git)
+        payload, _notices, decision = workspace._build_sync_base(str(self.root), self.BRANCH, "main")
+        self.assertIsNone(decision)
+        result = payload["sync_base"]
+        head = _git(["rev-parse", "HEAD"], wt)
+        self.assertNotEqual(head, before, "the worktree keeps the merge the remote holds")
+        self.assertEqual(self._remote_tip(), head)
+        self.assertTrue(result["pushed"])
+        self.assertTrue(result["merged"])
+        self.assertEqual(result["after"], head)
+        self.assertEqual(_git(["rev-parse", "origin/%s" % self.BRANCH], wt), head)
 
     def test_the_merge_takes_the_base_tip_it_reports_even_if_the_shared_ref_moves(self):
         # Every worktree shares refs/remotes/origin/<base>: another session's fetch can move it
