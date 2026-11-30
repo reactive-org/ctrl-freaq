@@ -105,6 +105,8 @@ judgment and omit `--judgment` too (§6).
 
 - **final** pass (and a revision run): `--final --base-ref <facts.workspace.base_ref>`. This is the merge gate's
   own call on the same cumulative range.
+- **changes round** ([`phase-continuation.md`](phase-continuation.md) §4.1, #257): `--phase <P> --since <sha>`, `<P>`
+  the reworked phase and `<sha>` the round's base, the pushed head it started from (`facts.workspace.upstream_sha`).
 - **non-final** pass: `--since <sha>`, where `<sha>` is the Scope rule's base (`facts.tracker.last_shipped.commit_sha`).
   When that base is the branch name (phase 1, or an unreachable `last_shipped`), pass it as
   `--base-ref <facts.workspace.base_ref>` instead.

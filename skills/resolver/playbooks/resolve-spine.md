@@ -12,7 +12,7 @@ dir is `facts.scratch`. Your workspace is `facts.workspace.path`.
 
 ## S1 — Distill the current state (thread + plan)
 
-Right after each pass's prep, take its `start` usage reading ([`../references/phase-continuation.md`](../references/phase-continuation.md) §4.2; only the session's first reading passes `--new-session`): a reading that ends the session ends it here, before anything is built. Then dispatch the **state-distiller** `Explore` sub-agent per
+Right after each pass's prep, take its `start` usage reading ([`../references/phase-continuation.md`](../references/phase-continuation.md) §4.2; only the session's first reading passes `--new-session`): a reading that ends the session ends it here, before anything is built — except a pass S4 will make a changes round (an active `kind: changes` `facts.interrupted`, a non-empty `facts.phase_changes`, or notes held for a shipped phase), whose reading takes that phase's `--phase` and ends nothing below `wrap` (`phase-continuation.md` §4.1 step 2). Then dispatch the **state-distiller** `Explore` sub-agent per
 [`../references/state-distiller-prompt.md`](../references/state-distiller-prompt.md), substituting the
 `distiller_bundle` staged paths (`issue_body_path`, `thread_path`, `plan_marker_path`, `plan_shipped_path` —
 `(absent)` when null), `facts.target`
@@ -209,7 +209,7 @@ waits for every phase ("Return to the routed playbook"). A revision run (S4) is 
 is the PR's **cumulative diff**, read from the local branch as `origin/<facts.workspace.base_ref>...HEAD` — nothing is
 pushed until S5.2, so the PR on GitHub still shows the last session's state: a correct-but-partial class fix reads as
 correct every round when only the delta since the last fix is re-read, so a delta-scoped loop converges on its own
-blind spot instead of on the code. Non-final → the **phase delta**: base = `facts.tracker.last_shipped.commit_sha`
+blind spot instead of on the code. A changes round (S4) reviews its own delta from its own base, `phase-continuation.md` §4.1 step 5, for this rule and step 4's cold read alike. Non-final → the **phase delta**: base = `facts.tracker.last_shipped.commit_sha`
 when `reachable` (the shipped phase nearest HEAD — phases ship in `depends-on` order, not numeric order), else
 `facts.workspace.base_ref` (phase 1, where the two coincide; or a force-pushed-away SHA); after an S4 **Rebuild
 un-ticked**, treat `last_shipped` as unreachable — the un-ticked work is what needs re-reading. The blind spot the

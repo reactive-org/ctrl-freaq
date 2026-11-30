@@ -346,8 +346,8 @@ Every non-final pass prints one line after S5.2, so the link is clickable in the
   `waiting` (`<T>+` when `waiting_truncated`), then ` · re-review: phase <P>` for each `recut_highlights` entry. When
   no thread waits, the line says `· highlighted: <trigger> · no thread waits` with no command — a review session
   would have nothing to walk. When the review could not post, `· highlighted: <trigger> · review not posted: <why>`
-  (§2.2), and a `HIGHLIGHT_UNPOSTED` notice is named after the count. The build-check phase adds each state's design
-  result (§2). Then the continuation clause below;
+  (§2.2), and a `HIGHLIGHT_UNPOSTED` notice is named after the count. Then the continuation clause below. On the
+  build-check phase, each state's design result (§2) prints as a block after the line, never on it;
 - on **continue**, the continuation clause alone;
 - on **end**, the ending — `· paused: --pause`, `· ended: context at <share>% of auto-compact`, or `· next: phase
   <N+1> is an operator phase` — and, when the phase review posted, the highlight as above before it.
@@ -357,9 +357,10 @@ to watch>` (`· highlighted: watch …` with no category, or no key) when that n
 `highlight` or `null`: S1.5 runs only on a session's first pass (§5 step 3 skips it), so this is where every later
 highlighted phase is announced as it starts. `<what to watch>` comes from that phase's `deliverable` and the plan's
 `## Risks & watchpoints` entries that name it, in a few plain words. A trigger the pass finds later (a warning sign, a
-raise) is named on its own phase-end line. When the next pass is a changes round (§4.1: `facts.phase_changes` is
-non-empty at the next prep, or chat notes are held), the clause names that round's phase instead —
-`· next: changes to Phase <P> — <title>` — since the next prep decides the pass; say so when it moves.
+raise) is named on its own phase-end line. When chat notes are held for an earlier phase (§4.4), the next pass is
+its changes round, so the clause names that round instead — `· next: changes to Phase <P> — <title>`. A round the next
+prep finds in `facts.phase_changes` is not yet known here: that pass announces it, in §4.1 step 6's line, when it
+ends.
 
 **The `highlight:` update.** In a coordinator-started session, when the phase review posted and threads wait, send
 the coordinator a milestone update right after the line, before the next pass builds, whose first line is
@@ -388,9 +389,10 @@ its notes as `reply_reason`), or chat notes named `<P>` (§4.4). It never stops 
    threads still gate the evaluator, and the next pass's prep reads them again. With every phase shipped there is no
    later phase to protect: the pass is spine S4's revision run, whose iteration 1 already takes those threads
    ([`review-fix-round.md`](review-fix-round.md) "Resume hint"), never a changes round.
-2. **The `start` reading** for phase `<P>` (§4.2): below `wrap` it ends nothing and runs no projection test — the
-   round finishes shipped work rather than starting a new phase; at `wrap`, post the pending-round record (§4.2
-   "90% wrap-up", `changes from` the pushed head) and end.
+2. **The `start` reading** is the pass's own, taken at spine S1 with `--phase <P>`, which knows the pass is a changes
+   round from the same facts step 1 reads (S1 runs before S4): below `wrap` it ends nothing and runs no projection
+   test — the round finishes shipped work rather than starting a new phase; at `wrap`, post the pending-round record
+   (§4.2 "90% wrap-up", `changes from` the pushed head) and end.
 3. **The change set** is that `facts.phase_changes` entry's threads and the notes held for `<P>`. Threads stamped with
    another phase wait for their own round; an operator thread with no phase stays the next build pass's iteration-1
    input ([`review-fix-round.md`](review-fix-round.md) "Resume hint").
@@ -398,8 +400,12 @@ its notes as `reply_reason`), or chat notes named `<P>` (§4.4). It never stops 
    is the existing **Re-plan** re-route to the planner, quoting the decision.
 5. **Otherwise** S5.1 runs at `<P>`'s declared review level, at the phase-delta scope of the round itself — base = the
    pushed head the round starts from, this pass's `facts.workspace.upstream_sha`, never `<P>`'s entry SHA (it now spans
-   later phases' code) and never `facts.tracker.last_shipped` — with iteration 1's input the change set. Then S5.2
-   pushes once and posts **no** phase review, the loop comment posts `## Review loop — phase <P>` with
+   later phases' code) and never `facts.tracker.last_shipped` — with iteration 1's input the change set. The same base
+   is the loop-entry `assess` range (`--phase <P> --since <base>`, [`review-level.md`](review-level.md) §2) and the
+   cold read's (spine S5.1 step 4): a `Cold read: phase <P> @ <sha>` record from the phase's first ship predates the
+   later phases' code, so it never sets the base here. Then S5.2 runs no shipped-diff call ([`review-level.md`](review-level.md)
+   §5 — a changes round takes no checkpoint, §2), names any warning sign the round raised or the loop-entry `raised`
+   on its `changes` line and in the `## Session summary`, pushes once and posts **no** phase review, the loop comment posts `## Review loop — phase <P>` with
    `Checkpoint: phase <P> · changes — <F ids>[; notes <url>]`, the threads get their replies (which re-base them,
    the contract's §6), and S6 re-projects `<P>`'s tracker row and DoD ticks onto the new head.
 6. **After the push**, print `**Phase <P> — <title> changes pushed** · <link from the round's base to the new head> ·
@@ -507,7 +513,8 @@ retire a record by its closed PR or report `head_contains`.
 - `kind: build`, not `facts.revision.active`, `head_contains` → resume the **build** at S5: implement what the
   phase still owes (its remaining `ships`; the plan's work on a single-phase issue) from the record's `note` and
   the local commits, then S5.1 as usual. Seed the loop from the record's own comment
-  ([`review-fix-round.md`](review-fix-round.md) "Resume hint").
+  ([`review-fix-round.md`](review-fix-round.md) "Resume hint"). A `note` naming `notes held for phase <P>: <url>`
+  holds those notes again (§4.4), for `<P>`'s changes round once this phase ships.
 - `kind: build`, not `facts.revision.active`, not `head_contains` (the local commits are gone) → rebuild the
   phase from `facts.workspace.upstream_sha`, and say so in one line.
 - `kind: changes` → the changes round (§4.1 steps 3–6): its change set the notes from the comment the record's
@@ -545,12 +552,16 @@ request becomes changes-required notes:
   Add the comment's URL to the session's **own-comments list** (§5 step 4) and hold the notes: they join `<P>`'s
   changes round at the next pass's start (§4.1), the pass after the current phase ships. Never run `<P>`'s round
   inline mid-phase — its fix would land inside the current phase's review scope.
-- **The session ends before the held round runs** (a `context` end, `--pause`, a hard stop, a terminating answer, the
-  90% wrap-up) → post the pending-round record for `<P>` on the PR: the marker, `## Review loop — phase <P>`,
+- **The session ends before the held round runs** at a pushed phase (a `context` end, `--pause`, a hard stop, a
+  terminating answer) → post the pending-round record for `<P>` on the PR: the marker, `## Review loop — phase <P>`,
   `Interrupted: phase <P> @ <40-hex pushed head> · changes from <40-hex pushed head> — <notes comment url>` and
   `Review runs: phase <P> · 0 · interrupted`, through `gh_persist.py comment` as §4.2 step 3 does, then delete the
   file. The next session's `facts.interrupted` resumes it (§4.3). It is the existing `changes` record; no other
   `Interrupted:` kind exists.
+- **A 90% wrap-up** with notes held → post no pending-round record: prep keeps only the latest `Interrupted:` record
+  (the last one wins), and the wrap-up's own `build` record must survive, since its unpushed commits are the current
+  phase's work. Name the notes in that record's `<where it stopped>` instead — `…; notes held for phase <P>: <notes
+  comment url>` — and §4.3's build resume holds them again for `<P>`'s round once the current phase ships.
 
 ### The `## Session summary` block
 

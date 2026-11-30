@@ -2136,6 +2136,8 @@ class PhaseContinuationTests(unittest.TestCase):
             "## 4. The phase-end line",
             "· highlighted: <trigger> · <T> thread(s) · review: /ctrl-freaq:review #<issue> --phase <N> in <facts.workspace.path>",
             "· continuing to Phase <N+1> — <title>",
+            "A round the next prep finds in `facts.phase_changes` is not yet known here",
+            "each state's design result (§2) prints as a block after the line, never on it",
             "· highlighted (<category>): watch <what to watch>",
             "`· paused: --pause`",
             "`· ended: context at <share>% of auto-compact`",
@@ -2213,6 +2215,19 @@ class PhaseContinuationTests(unittest.TestCase):
         self.assertIn("**An operator message** that arrived during the round is acted on now, after the round's commit", spine)
         router = " ".join(ROUTER.read_text(encoding="utf-8").split())
         self.assertIn("`phase_changes` (#257", router)
+        # R3.2: S1's `start` reading runs before S4, so it must know a changes round itself.
+        self.assertIn("except a pass S4 will make a changes round", spine)
+        self.assertIn("ends nothing below `wrap` (`phase-continuation.md` §4.1 step 2)", spine)
+        # R3.3: the round's own base reaches the Scope rule, the assess range and the cold read.
+        self.assertIn("A changes round (S4) reviews its own delta from its own base", spine)
+        level = " ".join((REFERENCES_DIR / "review-level.md").read_text(encoding="utf-8").split())
+        self.assertIn("**changes round** ([`phase-continuation.md`](phase-continuation.md) §4.1, #257): `--phase <P> --since <sha>`", level)
+        self.assertIn("so it never sets the base here", self.flat)
+        self.assertIn("Then S5.2 runs no shipped-diff call", self.flat)
+        # R3.1: prep keeps only the latest `Interrupted:` record, so a wrap-up carries held notes in its build record.
+        self.assertIn("`…; notes held for phase <P>: <notes comment url>`", self.flat)
+        self.assertIn("A `note` naming `notes held for phase <P>: <url>` holds those notes again", self.flat)
+        self.assertNotIn("a terminating answer, the 90% wrap-up) → post the pending-round record", self.flat)
 
     def test_context_usage_rule(self):
         fences = [" ".join(f.split("```", 1)[0].split()) for f in self.text.split("```bash")[1:]]
