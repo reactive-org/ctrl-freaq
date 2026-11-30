@@ -2208,7 +2208,8 @@ def build_flags(files, threads, signals, mapper, next_f):
     one thread, keyed `highlight:<N>` (no path: identity is the key alone); a site outside the diff is ``rejected``
     `not-in-diff`, and every site that anchors names its place in the payload's ``highlights`` entry. With no anchoring
     site for the phase, ``signals["highlight_fallback"]`` (``{"phase", "paths"}``, the resolver's phase review only)
-    anchors it on the whole file of the first of ``paths``, sorted, that is in the diff. A highlight key matches as a
+    anchors it on the whole file of the first of ``paths``, sorted, that is in the diff with new-side lines (a deleted
+    file has none), else the first in the diff at all. A highlight key matches as a
     security key does: any live chain head carrying it matches wherever it is anchored, and a superseded head only on
     its own file, so one phase keeps one highlight thread and a re-run posts nothing. Highlight threads are never
     hunk-grouped with another flag and are exempt from `THREAD_CAP`, as design threads are; they add no signal to a
@@ -2358,7 +2359,10 @@ def build_flags(files, threads, signals, mapper, next_f):
                                        "anchor": anchor, "sec": None, "text": None, "phase": phase}
     fallback = signals.get("highlight_fallback") or None
     if fallback and fallback.get("phase") not in chosen_highlight:
-        pick = next((p for p in sorted(fallback.get("paths") or []) if aliases.get(p, p) in files), None)
+        # A file with new-side lines first: a path this phase deleted is in the diff with none, and a file-level
+        # thread on a path absent at the head may be refused, which would fail the whole review's post.
+        in_diff = [p for p in sorted(fallback.get("paths") or []) if aliases.get(p, p) in files]
+        pick = next((p for p in in_diff if files[aliases.get(p, p)].get("hunks")), in_diff[0] if in_diff else None)
         if pick is not None:
             phase = fallback["phase"]
             highlight_fallback.add(phase)

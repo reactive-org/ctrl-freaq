@@ -3132,6 +3132,15 @@ class HighlightFlagsTests(unittest.TestCase):
         self.assertEqual([(t["path"], t["subject"]) for t in out["new"]], [("a.py", "line")])
         self.assertFalse(out["highlights"][0]["fallback"])
 
+    def test_the_fallback_prefers_a_file_with_new_side_lines(self):
+        # A deleted file (no new-side hunks) sorts first but is passed over; with no other choice it still anchors.
+        files = {"a-deleted.py": {"hunks": []}, "b.py": {"hunks": [(1, 2)]}}
+        sig = _signals(highlights=[], highlight_fallback={"phase": 2, "paths": ["b.py", "a-deleted.py"]})
+        out = self.flags(sig, files=files)
+        self.assertEqual([(t["path"], t["subject"]) for t in out["new"]], [("b.py", "file")])
+        only = self.flags(dict(sig, highlight_fallback={"phase": 2, "paths": ["a-deleted.py"]}), files=files)
+        self.assertEqual([(t["path"], t["subject"]) for t in only["new"]], [("a-deleted.py", "file")])
+
     def test_a_highlight_keeps_no_sensitive_file_out_of_its_group(self):
         sig = _signals(sensitive=["a.py", "b.py"], sensitive_patterns={"a.py": "*.py", "b.py": "*.py"},
                        highlights=[(2, "a.py", [11, 11], "the loop")])
