@@ -25,7 +25,7 @@ Prep derives every arrow; this is for telling the operator where the run is, nev
   one you can't settle holds, and a `None` gate offers no start. A `serial-fallback`
   `epic.concurrency.source` is said once (`fallback_reason`, `malformed`'s reasons); the stories then
   run in `## Story breakdown` order. Merges stay serial: no evaluator start while one this run started
-  runs for another story.
+  runs for another story. A ready story PR whose base moved is `pr-ready` too (`next.base_moved`): its evaluator brings the epic tip in itself (#255).
 - **The sync.** A story merge leaves the epic worktree behind (`next.sync_first`). The sync is
   fast-forward only, runs only as part of the go-ahead that names it, never while a planner this run
   started grounds there, and refuses dirty, ahead or diverged state with a card.

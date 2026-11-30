@@ -394,10 +394,18 @@ ground these are produced by implementation step S1. Lettered items are individu
     the base tip at its last pre-merge refresh (`--match-head-commit` pins the head through the
     merge; the base is not re-checked after that refresh, nor by the head-pinned manual command
     printed for a BLOCKED or deferred merge); otherwise it skips the merge with a named reason
-    (`head-moved` / `base-moved`), and a fresh evaluator session re-gates the new head. A conflicting
+    (`head-moved` / `base-moved`), and a fresh evaluator session re-gates the new head. On a standard
+    or story PR the evaluator brings a moved base in itself (#255): it merges the base into the PR
+    branch in its own worktree (`workspace.py sync-base`, never a rebase), gates the new head — health,
+    live review threads, the merge guard and policy — and reviews a **base-only update** by
+    carry-forward: when a script fact proves every commit since the head this account approved is a
+    clean merge of base commits touching none of the PR's files, with its issues, plans and rigor
+    unchanged, the earlier evaluation is carried instead of repeated, recorded in an
+    `<!-- evaluator-verdict:v1 -->` PR comment (§7). It updates at most three times a session, so
+    `base-moved` ends one only past that bound or when the update cannot run. A conflicting
     branch (`DIRTY`) clears the same way, once the conflict is resolved and pushed — on the
     epic-integration PR, `base-moved` and `DIRTY` route through the resolver's epic drift
-    rectification first. A PR whose changed paths match the repo's declared sensitive paths
+    rectification first, with no base update and no carry. A PR whose changed paths match the repo's declared sensitive paths
     (`<!-- pr-evaluator-sensitive-paths -->`), or that changes that declaration itself, merges only
     through the operator gate, whatever its type's policy (#96); so does any PR when the declaration
     cannot be read, or carries a line no pattern parses from, any PR that changes the rigor block
@@ -597,8 +605,8 @@ replies in review threads and follow-up issues through the drafter.
   is a card or a one-click button, never only running output. Each stage relays its human-readable
   summaries into the coordinator's chat verbatim (§2 "Session"). For an epic, every story carries
   its own stage; the coordinator follows the epic plan's declared concurrency gate by gate,
-  drives several in-flight stories at once with their merges kept serial, and re-gates a ready
-  story PR whose base moved. After a unit's worktree closes it offers, as a one-click button where
+  drives several in-flight stories at once with their merges kept serial, and starts the evaluator
+  on a ready standalone or story PR whose base moved, which brings the base in itself (#255). After a unit's worktree closes it offers, as a one-click button where
   the host has an archive tool, to archive that unit's stage sessions, at a point where the host's
   cascading archive loses no history an in-flight unit needs. A run's first open points the operator at the workspace-trust guidance. An optional,
   read-only board mod draws prep's facts (§4.1) as a `ctrl-freaq-overview` pane, the text board on
@@ -682,6 +690,7 @@ an artifact written by a v1 skill is consumed correctly by its v2 counterpart, a
 | `<!-- open-question-links:v1 -->` section + closed disposition set | build-issue body |
 | Definition-of-done checkbox annotations (closed set) | issue body |
 | `<!-- pr-evaluator-health-cache:v1 -->` health-cache comment | PR comment |
+| `<!-- evaluator-verdict:v1 -->` verdict record — the head an APPROVE was reached at, the verdict, its rigor, an inputs digest and up to three carried judgment files; one per PR, replaced on each APPROVE and rewritten to `COMMENT` when a later verdict voids it; counted only when this account wrote it with a trusted association (evaluator-written and -read through `scripts/carry_forward.py`, #255) | PR comment |
 | `## Phase tracker` section (multi-phase issues) | PR body |
 | `## Decided deviations` section — one `` - `<path>` — <deviation> — operator: <answer> `` line per plan deviation the operator decided on a resolver card (resolver-written, evaluator-read, #181; `skills/_shared/review-threads.md` §12) | PR body |
 | `## Design departures` section — one `` - D<n> · `<state-id>` · <aspect> — <what the build does instead> — reason: <what was found after the design> `` line per recorded design state the build departs from on purpose (`<aspect>` one of `flow` / `state` / `copy` / `layout`, `parse.DESIGN_ASPECTS`; the reason after the last ` — reason: `; ids never reused), resolver-written, read through `parse.scan_design_departures` by the resolver's and evaluator's preps on the PR body's trust terms (#241; `skills/_shared/design-check.md` "The departures section"). The design threads it feeds carry two additive root-stamp fields, ` · summary <12 hex>` on the one design summary (keys `design-departure:<id>`) and ` · group design` on a design group; a thread posted without them reads as before | PR body |

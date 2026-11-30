@@ -12,8 +12,11 @@ artifact and no package manager. The "source" is:
   contract renderings).
 - **Stdlib-only Python scripts** — `scripts/*.py`: the four GitHub/git executors (`gh_gather.py`,
   `gh_pr_gather.py`, `gh_persist.py`, `config_block.py`), `gitattributes.py` (setup's `.gitattributes`
-  `linguist-generated` block, #181), `workspace.py` (worktree mechanics:
-  ensure/attach/remove/sync/gc/lint/tree-state, plus the derived-default-branch helper) and `branching.py` (branch
+  `linguist-generated` block, #181), `carry_forward.py` (the evaluator's `<!-- evaluator-verdict:v1 -->` verdict
+  record and `facts.carry_forward`, the base-only-update fact; its `render` CLI writes the record's bytes, and
+  `prep_evaluator.py` composes its core, #255), `workspace.py` (worktree mechanics:
+  ensure/attach/remove/sync/sync-base/gc/lint/tree-state — `sync-base` the evaluator's merge of a moved base into a PR
+  branch, #255 — plus the derived-default-branch helper) and `branching.py` (branch
   naming / type detection / prior-PR rows / linked branches — import-only), `parse.py` (DoD /
   open-question-links / phases / review levels / the security record / the design comparison, the design departures and the departure classification, plus the `security-coverage` check), the sixteen `prep_*.py`
   state-assembly scripts (including `prep_workspace_open.py` / `prep_workspace_close.py`, whose
@@ -187,7 +190,8 @@ the coordinator's chat verbatim (#113). For an epic, every `epic.stories[]` entr
 reader's own result as `epic.concurrency`, read through `scripts/concurrency.py` from the epic plan's
 declaration); the epic sits at the `stories` stage,
 which replaced single-story focus (#115), while the coordinator drives several in-flight stories at
-once, merges serial, and re-gates a ready story PR whose base moved. After a unit's worktree closes
+once, merges serial, and starts the evaluator on a ready story PR whose base moved, which brings the base in
+itself (#255). After a unit's worktree closes
 it offers, as a one-click button where the host has an archive tool, to archive that unit's stage
 sessions, at a point where the host's cascading archive loses no history an in-flight unit needs
 (#115). A run's first open of a work worktree points the operator at the workspace-trust guidance
@@ -1134,7 +1138,9 @@ the *consuming* repo provides — not by plugin config:
   (planner-written, assembled for every reader), `<!-- implementation-plan-shipped:v1:phase:<N> -->`
   (legacy: no longer written; resolver/evaluator-read until a revise folds it back), `<!-- issue-research:v1 -->` (researcher), `<!-- epic-delivery-log:v2:story:<N> -->`
   (evaluator-written, planner-read; `:v1` is its read-forever legacy tier), `<!-- pr-evaluator-health-cache:v1 -->` (evaluator, keyed on
-  head SHA), `<!-- question-decision:v1 -->` (question-resolver-written; the tiered status read's
+  head SHA), `<!-- evaluator-verdict:v1 -->` (the evaluator's verdict record, #255: written at every APPROVE and
+  rewritten to `COMMENT` when a later verdict voids it; read through `scripts/carry_forward.py`, counted only when
+  this account wrote it), `<!-- question-decision:v1 -->` (question-resolver-written; the tiered status read's
   Tier 1, so a marked question reads as resolved deterministically), the
   `<!-- open-question-links:v1 -->` build-issue body section (drafter-written;
   planner/resolver/evaluator-read), and `<!-- review-loop:v1 -->` (the resolver's loop comment,
@@ -1370,7 +1376,8 @@ Prose has no compiler, so these greps are it. Run them after any prompt edit; `d
 #    #123 by `<!-- doc-catalogue-upkeep -->`, #145 by `<!-- review-thread:v1 -->`, #151 by
 #    `<!-- security-review:v1 -->`, #171 by `ctrl-freaq:review`, #198 by
 #    `<!-- ctrl-freaq-rigor -->`, #202 by `<!-- ux-design:v1 -->` / `<!-- ui-prototype -->`, #204 by
-#    `ctrl-freaq:designer`, and #250 by `<!-- ctrl-freaq-voice -->`; the 5.0.0
+#    `ctrl-freaq:designer`, #250 by `<!-- ctrl-freaq-voice -->`, and #255 by
+#    `<!-- evaluator-verdict:v1 -->`; the 5.0.0
 #    rename turned every `github-pipeline:*` name into `ctrl-freaq:*`, one for one, and the file
 #    header marker `<!-- github-pipeline-config -->` into `<!-- ctrl-freaq-config -->`). #82 shrank
 #    it on purpose by `§3.2`: that token was only ever an example citation of a consuming repo's
