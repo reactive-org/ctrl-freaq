@@ -52,8 +52,8 @@ evaluator's one commit, made in its own asserted workspace. Route its outcome by
 | `sync_base.already_current` (the base tip was already in the head — GitHub's compare lagging the fetch) | Re-run `prep_evaluator.py --refresh --gated-head <gated head>` and read its `merge_guard` again: no skip reason → go on at the same head, from where the check fired; still `base-moved` → run the update again, each run counting toward the bound, so a lag that never clears ends past the bound. |
 | `merged` and `pushed` | §3: the full prep at the new head. |
 | `conflict` set (the merge was aborted; nothing pushed; the worktree as it was) | Today's `DIRTY` route: S7-skip as `DIRTY`, the re-gate handoff, `conflict.files` named in `Why:`. At the opening and S3.2 points this ends the session before any evaluation runs. |
-| A `needs_decision` envelope, `AMBIGUOUS` (a base that is not a branch name, no worktree, a dirty worktree, or a head ahead of, behind or diverged from its remote tip) | Its card under the router's universal rule, except what follows the answer: an answer that clears the refusal (the worktree cleaned, or its branch moved to the PR head) re-runs `sync-base` itself, not the router's `--refresh`, and that run counts toward the bound. An answer that does not re-run the update — **leave the base as it is**, or any answer that leaves the worktree off the PR head — ends the session on the re-gate handoff, `merge: skipped (base-moved)`. |
-| `pushed: false` (the push was rejected; the script put the worktree back at the PR head) | `prep_evaluator.py --refresh --gated-head <the unchanged gated head>`: `merge_guard.head_moved` → today's `head-moved` route (someone else pushed the PR branch). The head did not move (a rejecting `pre-push` hook, or a push that did not land) → the hard-exit route (this table's last row), `push_error` quoted in `Why:`. |
+| A `needs_decision` envelope, `AMBIGUOUS` (a base that is not a branch name, no worktree, a dirty worktree, or a head ahead of, behind or diverged from its remote tip) | A `relation` of `behind` means the PR head moved remotely: today's `head-moved` route, no card, nothing here runs (§1). Any other refusal: its card under the router's universal rule, except what follows the answer: an answer that clears it (the worktree cleaned, or an unpushed or diverged local commit dealt with so the branch sits at the PR head the session gated) re-runs `sync-base` itself, not the router's `--refresh`, and that run counts toward the bound. An answer that does not re-run the update — **leave the base as it is**, or any answer that leaves the worktree off the PR head — ends the session on the re-gate handoff, `merge: skipped (base-moved)`. |
+| `push_error` set (the push was rejected; the script put the worktree back at the PR head, so `merged` and `pushed` read `false`) | `prep_evaluator.py --refresh --gated-head <the unchanged gated head>`: `merge_guard.head_moved` → today's `head-moved` route (someone else pushed the PR branch). The head did not move (a rejecting `pre-push` hook, or a push that did not land) → the hard-exit route (this table's last row), `push_error` quoted in `Why:`. |
 | A **hard exit** — exit 1, stderr, no envelope: a failed fetch, a git failure in the behind test, a merge failing with no conflicting files (a rejecting `pre-merge-commit` hook included), or a failed `merge --abort` / `reset --keep` | Show the stderr, stop without retrying, and end on the re-gate handoff, `merge: skipped (base-moved)`, the stderr quoted in `Why:`. A verdict record already written stays as it is. The next session's full prep checks the worktree through `attach`, which refuses one that is not at the PR head. |
 
 So `base-moved` ends a standard or story PR's session in exactly **four cases**: past the bound, an `AMBIGUOUS` card
@@ -87,7 +87,7 @@ refresh would read every refresh as `head-moved`; passing a refresh's own head w
 
 Then go on from **S3** at the new head: the health cache keys on the head, so S3.1 misses and S3.2 reads CI. When
 the CI watch returns at once with no checks, re-run `--refresh --gated-head <new head> --expect-ci` (one bounded
-read, about 150 s). After **three consecutive** `CI_NOT_REGISTERED` reads, end the session on the re-gate handoff
+read, about 150 s). After **three consecutive** `CI_NOT_REGISTERED` reads — the full prep's own `--expect-ci` read counting as the first — end the session on the re-gate handoff
 with `merge: not run` (the CI-not-registered row of `handoff-renderings.md`) rather than fall through to the local
 gate. Prep never waits for CI to finish: the wait for a result stays S3.2's.
 
@@ -96,8 +96,10 @@ earlier **Approve** covered the earlier commit.
 
 ## §4 Carry-forward
 
-When `facts.carry_forward.holds` (it is `false` on its first full run — no record, or `same-head` — so a session
-that made no update evaluates in full, as before):
+When `facts.carry_forward.holds` — after this session's update, or on an opening prep whose head an earlier update
+already made (a session that ended after its push, or the operator's merge from a re-gate fence), since the fact reads
+the chain from the record, not the session; a session at the recorded head itself reads `same-head` and evaluates in
+full, as before:
 
 **Carried from the recorded head** (`facts.carry_forward.recorded_head`):
 - the S2 `Issue link` answer — its issue set is `facts.carry_forward.inputs_issues`, which the record's inputs digest
@@ -179,8 +181,9 @@ reads it.
 
 ## §6 What the summary and review say
 
-When a base update ran this session, the `## PR summary`'s `**What changed:**` (`pr-summary.md`) and the review body
-(`review-comment.md`) carry one line saying what happened:
+When `facts.carry_forward.holds`, or a base update ran this session, the `## PR summary`'s `**What changed:**`
+(`pr-summary.md`) and the review body (`review-comment.md`) carry one line saying what happened — a carry needs no
+update in this session (§4):
 
 - **Carried:** `Carried forward from <short recorded head> (a base-only update: <N> merge(s) of <base>): <what was
   carried — S4, the blast-radius judgment, the out-of-plan triage, plan threads, polish decisions[, the security

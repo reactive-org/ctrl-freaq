@@ -1078,6 +1078,10 @@ class BaseUpdateTests(unittest.TestCase):
         self.assertIn("| `merged` and `pushed` | §3", update)
         # A no-op update re-reads the guard rather than falling into a `base-moved` skip (#255 R3.6).
         self.assertIn("still `base-moved` → run the update again, each run counting toward the bound", update)
+        # A `behind` refusal means the PR head moved: the head-moved route, never a re-run (#255 R3.11).
+        self.assertIn("A `relation` of `behind` means the PR head moved remotely: today's `head-moved` route", update)
+        # The rejected-push row keys on the field only that outcome sets (#255 R3.12).
+        self.assertIn("| `push_error` set (the push was rejected;", update)
         self.assertIn("Today's `DIRTY` route", update)
         self.assertIn("At the opening and S3.2 points this ends the session before any evaluation runs", update)
         # The AMBIGUOUS-card exit.
@@ -1085,7 +1089,6 @@ class BaseUpdateTests(unittest.TestCase):
         self.assertIn("**leave the base as it is**", update)
         self.assertIn("ends the session on the re-gate handoff, `merge: skipped (base-moved)`", update)
         # A rejected push is routed by whether the refresh reads head-moved.
-        self.assertIn("`pushed: false`", update)
         self.assertIn("`merge_guard.head_moved` → today's `head-moved` route", update)
         self.assertIn("The head did not move", update)
         self.assertIn("`push_error` quoted in `Why:`", update)
@@ -1114,6 +1117,7 @@ class BaseUpdateTests(unittest.TestCase):
     def test_three_ci_not_registered_reads_end_on_a_merge_not_run_re_gate(self):
         re_prep = self._section("## §3 The full prep", "## §4 Carry-forward")
         self.assertIn("After **three consecutive** `CI_NOT_REGISTERED` reads", re_prep)
+        self.assertIn("the full prep's own `--expect-ci` read counting as the first", re_prep)
         self.assertIn("`merge: not run`", re_prep)
         row = next(line for line in self.RENDERINGS.read_text(encoding="utf-8").splitlines()
                    if "three consecutive `CI_NOT_REGISTERED` reads" in line)
@@ -1155,6 +1159,19 @@ class BaseUpdateTests(unittest.TestCase):
         # list (#255 R3.1).
         self.assertIn("re-render with `--inputs none` and without the three block files", record)
         self.assertIn("it can never be carried, so the next base update evaluates in full", record)
+
+    def test_the_carried_line_follows_the_fact_not_the_session(self):
+        # A carry can hold on an opening prep with no update this session (#255 R3.10).
+        carry = self._section("## §4 Carry-forward", "## §5 The verdict record")
+        self.assertIn("on an opening prep whose head an earlier update already made", carry)
+        self.assertIn("since the fact reads the chain from the record, not the session", carry)
+        summary = self._section("## §6 What the summary", "The handoff's")
+        self.assertIn("When `facts.carry_forward.holds`, or a base update ran this session", summary)
+        refs = SKILL_DIR / "references"
+        comment = " ".join((refs / "review-comment.md").read_text(encoding="utf-8").split())
+        self.assertIn("Included **only** when `facts.carry_forward.holds`, or a base update ran this session", comment)
+        pr_summary = " ".join((refs / "pr-summary.md").read_text(encoding="utf-8").split())
+        self.assertIn("when `facts.carry_forward.holds` or a base update ran this session", pr_summary)
 
     def test_every_comment_with_a_counted_record_rewrites_it_in_place(self):
         record = self._section("## §5 The verdict record", "## §6 What the summary")

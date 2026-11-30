@@ -9,7 +9,7 @@ header are byte-compatible with the S1 baseline behavior; the `## Security revie
 
 ## Carried-forward line
 
-Included **only** when a base update ran this session ([`base-update.md`](base-update.md)): one line, directly
+Included **only** when `facts.carry_forward.holds`, or a base update ran this session ([`base-update.md`](base-update.md) §6): one line, directly
 after `HEALTH_BODY`, saying what the verdict carried forward from which head with the verdict record's link, or that
 the base was updated and the evaluation ran in full, with `facts.carry_forward.reason` — the two forms
 `base-update.md` §6 gives. Under a carried S4 the line stands in for the dimension-by-dimension assessment, which is not
