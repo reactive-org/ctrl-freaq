@@ -1527,6 +1527,62 @@ class SyncBaseTests(WorkspaceGitSandboxTestCase):
         self.assertEqual(_git(["rev-parse", "HEAD"], wt), before)
         self.assertEqual(self._remote_tip(), before)
 
+    def test_a_merge_failing_without_a_conflict_aborts_and_hard_exits(self):
+        wt = self._mk_pr_worktree()
+        before = _git(["rev-parse", "HEAD"], wt)
+        self._commit_elsewhere("main", "base.txt", "a base commit\n")
+        hooks = Path(_git(["rev-parse", "--git-common-dir"], wt))
+        if not hooks.is_absolute():
+            hooks = (wt / hooks).resolve()
+        hook = hooks / "hooks" / "pre-merge-commit"
+        _write(hook, "#!/bin/sh\necho 'merge refused by the test hook' >&2\nexit 1\n")
+        os.chmod(str(hook), 0o755)
+        rc, out, err = self._run(["sync-base", "--work", self.BRANCH, "--base", "main"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(out.strip(), "", "no envelope")
+        self.assertIn("merge refused by the test hook", err)
+        self.assertEqual(_git(["rev-parse", "HEAD"], wt), before)
+        self.assertEqual(_git(["status", "--porcelain"], wt), "", "the half-made merge is aborted")
+        rc_head = subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=str(wt),
+                                 capture_output=True).returncode
+        self.assertNotEqual(rc_head, 0, "no merge left in progress")
+        self.assertEqual(self._remote_tip(), before)
+
+    def test_a_base_name_that_is_not_a_branch_refuses_before_any_git_call(self):
+        wt = self._mk_pr_worktree()
+        before = _git(["rev-parse", "HEAD"], wt)
+        for base in ("--upload-pack=touch /tmp/x", "main..x", ""):
+            envelope = self._envelope(["sync-base", "--work", self.BRANCH, "--base=%s" % base])
+            self.assertEqual(envelope["status"], "needs_decision", base)
+            self.assertEqual(envelope["decision"]["code"], "AMBIGUOUS")
+        self.assertEqual(_git(["rev-parse", "HEAD"], wt), before)
+
+    def test_the_merge_takes_the_base_tip_it_reports_even_if_the_shared_ref_moves(self):
+        # Every worktree shares refs/remotes/origin/<base>: another session's fetch can move it
+        # between sync-base's read and its merge. Simulate that fetch just before the merge.
+        wt = self._mk_pr_worktree()
+        self._commit_elsewhere("main", "base.txt", "a base commit\n")
+        real_git = workspace._git
+        moved = {}
+
+        def git_with_a_concurrent_fetch(argv, cwd):
+            if argv and argv[0] == "merge" and not moved:
+                moved["tip"] = self._commit_elsewhere("main", "later.txt", "a later base commit\n")
+                real_git(["fetch", "origin", "main"], cwd)
+            return real_git(argv, cwd)
+
+        workspace._git = git_with_a_concurrent_fetch
+        self.addCleanup(setattr, workspace, "_git", real_git)
+        payload, _notices, decision = workspace._build_sync_base(str(self.root), self.BRANCH, "main")
+        self.assertIsNone(decision)
+        result = payload["sync_base"]
+        self.assertTrue(moved, "the simulated fetch ran")
+        self.assertNotEqual(result["base_tip"], moved["tip"])
+        self.assertEqual(_git(["rev-parse", "HEAD^2"], wt), result["base_tip"],
+                         "the commit merged is the base tip the payload reports")
+        self.assertEqual(_git(["log", "-1", "--format=%s"], wt),
+                         "Merge remote-tracking branch 'origin/main' into %s" % self.BRANCH)
+
     def test_dirty_refuses_before_merging(self):
         wt = self._mk_pr_worktree()
         before = _git(["rev-parse", "HEAD"], wt)

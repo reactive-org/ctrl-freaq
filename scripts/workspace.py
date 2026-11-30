@@ -1366,6 +1366,15 @@ def _build_sync_base(root, branch, base):
     envelope. It runs no tests and no setup hooks — the caller's next full prep re-runs them.
     """
     root = str(_resolve_main_root(root))
+    # ``branch`` is pinned by the worktree lookup below (it must name a real worktree's branch); ``base``
+    # reaches ``git fetch`` as a positional argument, where a leading ``-`` would parse as an option.
+    if base.startswith("-") or _git(["check-ref-format", "refs/heads/%s" % base], root).returncode != 0:
+        return None, [], needs_decision(
+            AMBIGUOUS,
+            summary="%r is not a valid branch name — refusing to merge it as the base" % base,
+            context={"branch": branch, "base": base},
+            options=["re-run with the PR's base branch name"],
+        )
     target_path = _work_path(root, branch)
     entry = _find_worktree_at_path(_list_worktrees(root), target_path)
     if entry is None or entry["branch"] != branch:
@@ -1430,7 +1439,11 @@ def _build_sync_base(root, branch, base):
         result["already_current"] = True
         return payload, [], None
 
-    merge = _git(["merge", "--no-edit", "--no-ff", base_ref], path)
+    # Merge the SHA resolved above, never the ref name: every worktree shares ``origin/<base>``, so
+    # another session's fetch could move it between the read and the merge, and the payload's
+    # ``base_tip`` and the no-op test must describe the commit actually merged.
+    merge = _git(["merge", "--no-edit", "--no-ff", "-m",
+                  "Merge remote-tracking branch '%s' into %s" % (base_ref, branch), base_tip], path)
     if merge.returncode != 0:
         unmerged = _git(["diff", "--name-only", "--diff-filter=U"], path)
         files = [line for line in unmerged.stdout.splitlines() if line.strip()]
