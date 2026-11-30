@@ -28,7 +28,7 @@ Background
   whose head lacks the base tip. Any other stage: drop this line>>.
 
 How to report — a coordinator session is driving this run, and the operator is watching it there
-- Send milestone updates to the coordinator as you go, one line each (a resolver's `highlight:` or an evaluator's `review requested:` update is two): when your prep finishes, at
+- Send milestone updates to the coordinator as you go, one line each (a resolver's `highlight:` update is two): when your prep finishes, at
   each phase or review-loop milestone, and before any long-running step. Write each update per
   <<voice_path>>; a first line another rule parses (`review requested:` / `highlight:`) and a resolver's
   `context:` tail keep their form. A resolver ends each one

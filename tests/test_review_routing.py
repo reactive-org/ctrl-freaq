@@ -253,7 +253,8 @@ class PhaseModeTests(unittest.TestCase):
     def test_the_phase_mode_summary_points_at_the_resolvers_next_pass(self):
         # #257: the Review card is retired; a change request goes to the thread the resolver's next pass reads.
         self.assertIn("`The resolver's next pass reworks phase <P> before it builds further: it reads these change "
-                      "requests from the threads, whether that resolver is still running or starts fresh.` and then "
+                      "requests from the threads, whether that resolver is still running or starts fresh. Once the "
+                      "last phase has shipped, the evaluator sends them back for a revision run instead.` and then "
                       "the `Next:` line", self.flow)
         self.assertIn("`Phase <P>'s review is recorded: the resolver needs nothing more from it.`", self.flow)
         self.assertIn("in phase mode also `outside_phase`", self.flow)

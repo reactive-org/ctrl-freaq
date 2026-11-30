@@ -147,8 +147,8 @@ Write the model inputs, one line each, to files in `facts.scratch`:
   `<phase> <path>:<line>[-<line>] — <what to look at>`, the site a line in the gated diff among the files that phase's
   `## Changes (file-level)` entries name (any changed file of the phase when the plan names none in the diff), and
   the text what the phase's category (`category`, a `null` one naming none) asks the operator to look at there. An
-  entry with `reviewed` true and no `retired` already had the look its pre-#257 pause review gave it and gets no
-  line; one with a `thread` is matched by `flags`. `flags` has no fallback site: a line it `rejected` is fixed and the call re-run,
+  entry with `reviewed` true and no `retired` already had its phase review (a pre-#257 pause review answered on a card,
+  or a phase review whose highlight could not post, `HIGHLIGHT_UNPOSTED`) and gets no line; one with a `thread` is matched by `flags`. `flags` has no fallback site: a line it `rejected` is fixed and the call re-run,
   never dropped. **Its file left the diff:** when `flags` `retired` a head `path-left-diff` whose ref is a
   `facts.highlights` entry's `thread`, that phase is left with no highlight; add its line now, whatever its
   `reviewed` reads, and run `flags` again — the second run's payload is the one §3 and §4 use.

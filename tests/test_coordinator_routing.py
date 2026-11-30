@@ -242,7 +242,7 @@ class DesignRuleLanguageTests(unittest.TestCase):
         self.assertIn("Write each update per <<voice_path>>; a first line another rule parses (`review requested:` / "
                       "`highlight:`) and a resolver's `context:` tail keep their form.", flat)
         # #257: the resolver's two-line update is `highlight:`; `review owed:` is retired.
-        self.assertIn("one line each (a resolver's `highlight:` or an evaluator's `review requested:` update is two)", flat)
+        self.assertIn("one line each (a resolver's `highlight:` update is two)", flat)
         self.assertNotIn("review owed:", flat)
         # #245: the stage brief renders the contract: the brief prints before the card, its compact core in the question.
         self.assertIn('every card prints its brief before it and carries its compact core in its question, which opens '
