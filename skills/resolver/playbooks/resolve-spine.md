@@ -58,7 +58,7 @@ current phase is the head phase — the one whose `depends-on` is `(none)`. In `
 it is provisional — S4's tracker reconciliation is authoritative and may move the cursor, and a phase
 named here is a preview, not a commitment. A revision run (`facts.revision.active`) ships no phase: focus
 the summary on what it revises — the evaluator's review and the ledger's `apply` items.
-**Announce a highlighted phase** (#257): when the focus phase is a non-last `kind: code-shipping` phase whose `checkpoint` is `highlight` or `null`, end with one line, `**Building Phase <N> — <title>** · highlighted (<category>): watch <what to watch>`, per [`../references/phase-continuation.md`](../references/phase-continuation.md) §4's continuation clause, which announces every later pass's phase.
+**Announce a highlighted phase** (#257): when the focus phase is a non-last `kind: code-shipping` phase whose `checkpoint` is `highlight` or `null`, end with one line, `**Building Phase <N> — <title>** · highlighted (<category>): watch <what to watch>`, per [`../references/phase-continuation.md`](../references/phase-continuation.md) §4's continuation clause, which announces every later pass's phase; provisional, like the focus, since S4 may make the pass a changes round, which announces itself (§4.1 there).
 
 ## S2 — Fitness-to-implement audit (fresh start only)
 

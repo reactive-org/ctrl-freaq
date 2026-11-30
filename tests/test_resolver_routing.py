@@ -2227,6 +2227,8 @@ class PhaseContinuationTests(unittest.TestCase):
         # R3.1: prep keeps only the latest `Interrupted:` record, so a wrap-up carries held notes in its build record.
         self.assertIn("`…; notes held for phase <P>: <notes comment url>`", self.flat)
         self.assertIn("A `note` naming `notes held for phase <P>: <url>` holds those notes again", self.flat)
+        # R3.7: a GitHub-triggered round announces itself when S4 selects it.
+        self.assertIn("`**Reworking Phase <P> — <title>** · changes asked on <F ids>[ · notes <url>]`", self.flat)
         self.assertNotIn("a terminating answer, the 90% wrap-up) → post the pending-round record", self.flat)
 
     def test_context_usage_rule(self):

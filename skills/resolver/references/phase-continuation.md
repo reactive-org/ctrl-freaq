@@ -388,7 +388,8 @@ its notes as `reply_reason`), or chat notes named `<P>` (§4.4). It never stops 
    threads could not be read, so `[]` is unknown, not clear: say so in one line and build the cursor's phase — the
    threads still gate the evaluator, and the next pass's prep reads them again. With every phase shipped there is no
    later phase to protect: the pass is spine S4's revision run, whose iteration 1 already takes those threads
-   ([`review-fix-round.md`](review-fix-round.md) "Resume hint"), never a changes round.
+   ([`review-fix-round.md`](review-fix-round.md) "Resume hint"), never a changes round. When S4 selects the round,
+   print one line before any edit: `**Reworking Phase <P> — <title>** · changes asked on <F ids>[ · notes <url>]`.
 2. **The `start` reading** is the pass's own, taken at spine S1 with `--phase <P>`, which knows the pass is a changes
    round from the same facts step 1 reads (S1 runs before S4): below `wrap` it ends nothing and runs no projection
    test — the round finishes shipped work rather than starting a new phase; at `wrap`, post the pending-round record
