@@ -1367,12 +1367,14 @@ def _build_sync_base(root, branch, base):
     PR head (otherwise every later prep's ``attach`` would refuse it), ``pushed: False`` and
     ``push_error`` carries git's stderr. A push that exits non-zero is first checked against the
     remote: when ``origin/<branch>`` already holds the merge (the ref landed, then the client failed),
-    it is reported pushed, not reset — a reset would leave the worktree behind the PR head. A failed fetch, a merge that fails without unmerged paths,
-    or a failed recovery (``merge --abort``, ``reset --keep``) is a hard exit with stderr and no
-    envelope. It runs no tests and no setup hooks itself — the caller's next full prep re-runs the
-    hooks — but git still runs the repo's own ``pre-merge-commit`` and ``pre-push`` hooks, whatever they
-    do: they are the repo's policy, so nothing passes ``--no-verify``. A rejecting hook reads as a hard
-    exit (merge) or a rejected push (``push_error`` carries its output).
+    it is reported pushed, not reset — a reset would leave the worktree behind the PR head.
+
+    A failed fetch, a merge that fails without unmerged paths, or a failed recovery
+    (``merge --abort``, ``reset --keep``) is a hard exit with stderr and no envelope. It runs no
+    tests and no setup hooks itself — the caller's next full prep re-runs the hooks — but git still
+    runs the repo's own ``pre-merge-commit`` and ``pre-push`` hooks, whatever they do: they are the
+    repo's policy, so nothing passes ``--no-verify``. A rejecting hook reads as a hard exit (merge)
+    or a rejected push (``push_error`` carries its output).
     """
     root = str(_resolve_main_root(root))
     # ``branch`` is pinned by the worktree lookup below (it must name a real worktree's branch); ``base``
