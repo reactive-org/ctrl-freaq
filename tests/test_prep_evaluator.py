@@ -1053,6 +1053,46 @@ class PauseDecisionReplyTests(PrepEvaluatorSandboxTestCase):
                 self.assertEqual(threads[3]["state"], "superseded")
 
 
+class HighlightsFactTests(PrepEvaluatorSandboxTestCase):
+    """#257: `facts.highlights`, S4.6's backstop for a highlighted phase that shipped with no highlight thread. The
+    fixture's plan (legacy `pause · <category>` lines among them) has six code-shipping phases on a draft PR whose
+    tracker ticks 1-4: 1 `pause · data` with no thread or stamped review, 2 `pause · contract` with a pre-#257 pause
+    review stamped phase 2, 3 `continue`, 4 no key with a live `highlight:4` thread, 5 `highlight · money` unticked, 6
+    the last code-shipping phase."""
+
+    FIXTURE = "prep_evaluator_highlights"
+
+    def test_the_shipped_highlighted_phases_with_their_thread_and_review(self):
+        highlights = self._envelope(fixture_case=self.FIXTURE)["highlights"]
+        self.assertTrue(highlights["available"])
+        self.assertEqual(highlights["phases"], [
+            {"phase": 1, "title": "Data layer", "category": "data", "commit": "abc1111", "thread": None,
+             "reviewed": False},
+            {"phase": 2, "title": "Contract", "category": "contract", "commit": "abc2222", "thread": None,
+             "reviewed": True},
+            {"phase": 4, "title": "Login", "category": None, "commit": "abc4444", "thread": "F1", "reviewed": False},
+        ])
+
+    def test_a_ready_pr_counts_every_phase_shipped_and_the_last_ends(self):
+        plan = Path(shimenv.fixture_case_dir(self.FIXTURE) / "issue_42_comments.json")
+        plan_text = json.loads(plan.read_text(encoding="utf-8"))[0]["body"]
+        threads = {"available": True, "threads": [], "conversation_path": None}
+        draft = prep_evaluator.build_highlights(plan_text, "", True, threads)
+        ready = prep_evaluator.build_highlights(plan_text, "", False, threads)
+        # A draft with no tracker has shipped nothing; ready, every highlighted phase but `continue` (3) and the last
+        # code-shipping phase with no key (6), whose session ends.
+        self.assertEqual(draft["phases"], [])
+        self.assertEqual([p["phase"] for p in ready["phases"]], [1, 2, 4, 5])
+
+    def test_a_failed_read_is_unavailable_and_claims_no_thread_or_review(self):
+        plan = Path(shimenv.fixture_case_dir(self.FIXTURE) / "issue_42_comments.json")
+        plan_text = json.loads(plan.read_text(encoding="utf-8"))[0]["body"]
+        out = prep_evaluator.build_highlights(plan_text, "", False, {"present": True, "available": False})
+        self.assertFalse(out["available"])
+        self.assertEqual({(p["thread"], p["reviewed"]) for p in out["phases"]}, {(None, False)})
+        self.assertEqual(prep_evaluator.build_highlights(None, "", False, {"available": True})["phases"], [])
+
+
 class CiRollupClassificationTests(PrepEvaluatorSandboxTestCase):
     """Four CI states — S6 DoD: "Fixtures: four CI states.\""""
 

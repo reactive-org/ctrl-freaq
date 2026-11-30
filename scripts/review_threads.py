@@ -52,10 +52,14 @@ split requests); a successor-named thread it replaced reads `replaced` and gates
 fixtures is stamped ` · advisory` (#181); a consequential test the triage ties to a `subject` rides that file's
 thread; sensitive-only files share one thread per declared pattern (` · group sensitive`). None of it touches
 `blast_radius.out_of_plan`. The `pause` subcommand (#170) is the
-resolver's: at a review pause it reads the threads at the pushed head and runs the same flags over the phase's
-signals bar the out-of-plan one (#218: it posts no out-of-plan or batch thread and leaves those chain heads to
-the evaluator), anchored on the PR's whole diff, writing a spec whose `phase` the review and every root are stamped
-with (an optional ` · phase <N>` stamp field; a stamp without it is byte-identical). Given the design check's inputs
+resolver's: at a phase review (#257; a review pause before it) it reads the threads at the pushed head and runs the
+same flags over the phase's signals bar the out-of-plan one (#218: it posts no out-of-plan or batch thread and leaves
+those chain heads to the evaluator), anchored on the PR's whole diff, writing a spec whose `phase` the review and every
+root are stamped with (an optional ` · phase <N>` stamp field; a stamp without it is byte-identical). A **highlight**
+(#257) is a thread a highlighted phase opens on the code it asks the operator to look at, keyed `highlight:<N>` and
+stamped with phase `<N>` whoever posts it (`--highlights` on `flags` and `pause`; `pause` falls back to the phase's
+first shipped file, so every highlighted phase posts one); `phase_changes` lists the shipped phases with a thread in
+`changes-requested`, the resolver's changes round (`facts.phase_changes`). Given the design check's inputs
 and `--design-build` (#237), `flags` and `pause` give every design thread in the spec at this run's target a `captures`
 field, the record's and the build's capture at their fallback values (a successor keeping an older target carries none). The `captures` subcommand (#237, `skills/_shared/design-check.md`
 step 6) reuses what a trusted `<!-- design-captures:v1 -->` comment already holds at the spec's head and target and
@@ -271,7 +275,8 @@ def closing_kind(flags, group=None, advisory=False):
     """The :data:`CLOSINGS` key for a root (#181), the first that applies: any `security:` key → `security`;
     a design summary (every key `design-departure:`, #241) → `design-summary`; any `design:` key → `design` (#206), a
     design group's included; a sensitive group (the stamp's field, its keys confirming it) → `group`; a batch (every
-    key `routine:`) → `batch-advisory` when ``advisory``, else `batch`; otherwise `general`. Pure."""
+    key `routine:`) → `batch-advisory` when ``advisory``, else `batch`; otherwise `general`, a highlight thread's
+    (`highlight:<N>`, #257) included. Pure."""
     flags = list(flags or [])
     if any(flag_key_parts(k)[0] == "security" for k in flags):
         return "security"
@@ -560,8 +565,8 @@ def stamp_root(f, head, path, subject, start, end, flags, body, supersedes=None,
     :data:`LINK_REMAINDER` line (``link_paths``, ``flags``' head-name list; when empty, :func:`file_check_paths` of
     the anchor and keys) — then
     ``body``, then the one :data:`CLOSINGS` line `closing_kind` picks. ``subject`` is ``"line"``
-    (``start``..``end``) or ``"file"``. ``phase`` (#170) is the review pause that posted it, stamped last as
-    ` · phase <N>`; without it the stamp is byte-identical to the evaluator's. ``group`` (#181, one of
+    (``start``..``end``) or ``"file"``. ``phase`` (#170) is the phase review that posted it (#257: on a
+    `highlight:<N>` root, the phase ``<N>`` it highlights), stamped last as ` · phase <N>`; without it the stamp is byte-identical to the evaluator's. ``group`` (#181, one of
     :data:`GROUPS`) stamps ` · group sensitive` and needs every key `sensitive:`; ``advisory`` stamps
     ` · advisory` and needs every key `routine:` (a batch); both sit after ``supersedes`` and before ``phase``,
     and without them the stamp is byte-identical. ``target`` (#206) is a design thread's record fingerprint (12 hex),
@@ -689,7 +694,7 @@ def retires_field(retires):
 def stamp_review(head, body, phase=None, retires=None):
     """The full text of the review body that carries the threads: the marker, the review stamp (with
     ` · retires F<n>,…` naming the threads the posting run retired, #206, then ` · phase <N>` on a resolver review
-    pause's, #170), then ``body``. Without either the stamp is byte-identical. Raises ``ValueError`` only."""
+    phase review's, #170, #257), then ``body``. Without either the stamp is byte-identical. Raises ``ValueError`` only."""
     if not (isinstance(head, str) and re.fullmatch(_HEX40, head)):
         raise ValueError("head must be a 40-hex commit sha, got %r" % (head,))
     _check_phase(phase)
@@ -710,7 +715,7 @@ def parse_stamp(body):
     ``target`` a design thread's 12-hex record fingerprint or ``None``, #206; ``summary`` a design summary's 12-hex hash or
     ``None``, #241), ``{"kind": "reply", f, head, decision}`` (``decision`` ``None`` on a plain reply) or
     ``{"kind": "review", head, retires, phase}`` (``retires`` the `F<n>` ids the posting run retired, #206, ``[]``
-    without the field; ``phase`` an int on a review pause's stamps, #170, else ``None``);
+    without the field; ``phase`` an int on a phase review's stamps, #170, #257, else ``None``);
     ``None`` for an unmarked body or a second line the grammar does not read. Never raises."""
     if not is_marked(body):
         return None
@@ -1384,7 +1389,8 @@ def read_threads(repo, pr, root, head, scratch_dir, cwd=None, env=None):
                       and group_members(root_stamp["flags"], root_stamp.get("group")) else None),
             "advisory": bool(root_stamp is not None and root_stamp.get("advisory")
                              and batch_members(root_stamp["flags"])),
-            # The review pause that posted it (#170): `None` on an evaluator thread and an operator one.
+            # The phase review that posted it (#170, #257), or the phase a `highlight:<N>` root highlights whoever posted
+            # it: `None` on any other evaluator thread and an operator one.
             "phase": root_stamp.get("phase") if root_stamp is not None else None,
             # #206: the record fingerprint a design thread was compared against, read only from a trusted pipeline
             # root's stamp whose keys carry a `design:` key, or are all a summary's `design-departure:` keys (#241),
@@ -1485,7 +1491,7 @@ def read_threads(repo, pr, root, head, scratch_dir, cwd=None, env=None):
                     # threads); a top-level comment never does. As in a thread, only this viewer's or a
                     # resolution-grade author's stamp marks it (SEC-3).
                     "marked": marked,
-                    # A marked review's pause phase (#170): what a reader selects a pause's review body by.
+                    # A marked review's phase (#170, #257): what a reader selects a phase review's body by.
                     "phase": stamp["phase"] if marked else None,
                     # The threads the run that posted it retired (#206): only a marked review's stamp counts.
                     "retires": stamp["retires"] if marked else [],
@@ -1670,11 +1676,13 @@ def design_clearance(threads_fact, design):
 # Flags: which code gets a new thread (evaluator S4.6)
 # ---------------------------------------------------------------------------
 
-# Cap order, highest first: security > design > sensitive > judgment > out-of-plan > routine > plan. `routine` is the
-# batch (#163): every routine out-of-plan file in one thread, ranked after every per-file out-of-plan thread.
-# `design` (#206) is exempt from the cap (the record bounds how many states differ, and every difference is a
-# thread); it ranks second only so a future reader of the order sees where it sits.
-FLAG_KINDS = ("security", "design", "sensitive", "judgment", "out-of-plan", "routine", "plan")
+# Cap order, highest first: security > design > highlight > sensitive > judgment > out-of-plan > routine > plan.
+# `routine` is the batch (#163): every routine out-of-plan file in one thread, ranked after every per-file out-of-plan
+# thread. `design` (#206) is exempt from the cap (the record bounds how many states differ, and every difference is a
+# thread); it ranks second only so a future reader of the order sees where it sits. `highlight` (#257) is exempt too:
+# one thread per highlighted phase, `highlight:<N>`, never hunk-grouped with another flag, so the plan's phase count
+# bounds it; it sits after `design`, the other cap-exempt kind.
+FLAG_KINDS = ("security", "design", "highlight", "sensitive", "judgment", "out-of-plan", "routine", "plan")
 # Kinds whose signal names a file, not a site: they anchor on the whole file and match an existing thread on
 # kind and path alone. A file thread's hunk check reads every change to the file, so a hunk pushed anywhere in
 # it after the resolution supersedes the thread (SEC-2: an anchor on the first hunk alone let a later hunk in
@@ -1684,6 +1692,9 @@ _SITE_RE = re.compile(r"^(?P<path>.+):(?P<start>[1-9][0-9]*)(?:-(?P<end>[1-9][0-
 _SECURITY_SITE_RE = re.compile(r"^(?P<id>SEC-[1-9][0-9]*)\s+(?P<site>\S.*)$")
 _PLAN_THREAD_RE = re.compile(r"^(?P<site>\S.*?)\s+—\s+(?P<text>\S.*)$")
 _SPLIT_RE = re.compile(r"^F(?P<f>[1-9][0-9]*)\s+(?P<path>\S.*?)\s*$")
+# A highlight site (#257, `--highlights`): `<N> <path>:<line>[-<line>] — <what to look at>`, one line per place a
+# highlighted phase `<N>` asks the operator to look; the phase's first valid line anchors its one thread.
+_HIGHLIGHT_RE = re.compile(r"^(?P<phase>[1-9][0-9]*)\s+(?P<site>\S.*?)\s+—\s+(?P<text>\S.*)$")
 # A design site (#206): `<state-id> <path>[:<line>[-<line>]]`, the build file that renders a differing state.
 _DESIGN_SITE_RE = re.compile(r"^(?P<state>[a-z0-9][a-z0-9-]*)\s+(?P<site>\S.*?)\s*$")
 DESIGN_VERDICT_UNREAD = "DESIGN_VERDICT_UNREAD"
@@ -1722,18 +1733,28 @@ def group_members(keys, group):
     return [flag_key_parts(k)[1] for k in keys]
 
 
-# Flag-key kinds that name no path (#241): a security key names its finding, a design summary's key its explanation.
-_PATHLESS_KINDS = ("security", "design-departure")
+# Flag-key kinds that name no path (#241): a security key names its finding, a design summary's key its explanation,
+# a highlight key its phase (#257), so a highlight thread's hunk check reads only its anchor path.
+_PATHLESS_KINDS = ("security", "design-departure", "highlight")
 
 
 def flag_key_parts(key):
-    """``(kind, path)`` of a flag key; ``path`` is ``None`` for a security key (`security:SEC-<n>`) and a design
-    summary's key (`design-departure:<id>`, #241), which name no file. A judgment key (`judgment:<dimension>:<path>`)
+    """``(kind, path)`` of a flag key; ``path`` is ``None`` for a security key (`security:SEC-<n>`), a design
+    summary's key (`design-departure:<id>`, #241) and a highlight key (`highlight:<N>`, #257), which name no file. A judgment key (`judgment:<dimension>:<path>`)
     and a design key (`design:<state-id>:<path>`, #206) carry a middle segment, which is dropped: the path is the rest."""
     kind, _, rest = (key or "").partition(":")
     if kind in ("judgment", "design"):
         _, _, rest = rest.partition(":")
     return kind, (None if kind in _PATHLESS_KINDS else rest)
+
+
+def highlight_key_phase(keys):
+    """The phase a highlight thread's keys name (#257): ``<N>`` of its first `highlight:<N>` key, else ``None``."""
+    for key in keys or []:
+        kind, _, rest = (key or "").partition(":")
+        if kind == "highlight" and re.fullmatch(r"[1-9][0-9]*", rest):
+            return int(rest)
+    return None
 
 
 def summary_keys(keys):
@@ -2108,7 +2129,7 @@ def build_flags(files, threads, signals, mapper, next_f):
       parse, ``claims`` each security entry's recorded claim, ``routine`` the out-of-plan files the triage
       called routine (#163), ``splits`` the operator's split requests, ``subjects`` the rider candidates' subjects
       and ``sensitive_patterns`` each sensitive path's first declared pattern (#181), ``triage_read`` whether a
-      readable triage verdict ran this run (no pause has one), and ``group_blockers`` (#218, a review pause's only:
+      readable triage verdict ran this run (no pause has one), and ``group_blockers`` (#218, a phase review's only:
       absent on the evaluator's path) the raw out-of-plan paths, which add no key and only keep such a file out of a
       sensitive group.
     - ``mapper(from_sha, path, rng)`` — ``rng`` at ``from_sha`` mapped to the gated head, ``None`` when
@@ -2160,7 +2181,7 @@ def build_flags(files, threads, signals, mapper, next_f):
     order), recomputed from the first member, in sorted order, that has a pattern this run; `accepted` and
     `changes-requested` heads are left as they are; an emptied group retires (`group-emptied`). A group is one cap
     candidate, ranked `sensitive`, never file-collapsed. A thread with no group field is never a group, so an old
-    per-file sensitive head keeps matching its file. **The pause exception:** at a review pause
+    per-file sensitive head keeps matching its file. **The pause exception:** at a phase review
     ``sensitive_patterns`` comes from the phase-scoped assess, so a group head none of whose members this phase
     touched has no pattern and takes no fresh members; the pause may then open a second group of that pattern,
     which the evaluator's run never merges. Each entry reports ``group`` (`"sensitive"` or ``None``) and
@@ -2181,6 +2202,19 @@ def build_flags(files, threads, signals, mapper, next_f):
     design heads take successors and no batch or sensitive group is re-cut. Every ``new`` entry carries ``target`` (a
     design thread's, ``None`` on every other), ``summary`` (a design summary's hash, else ``None``) and ``design``
     (:func:`_design_flags`' shape on a design thread it posts, ``None`` on every other).
+
+    **Highlights** (#257). ``signals["highlights"]`` (``[(phase, path, rng, text)]``, :func:`gather_signals`) are the
+    sites a highlighted phase asks the operator to look at. Each phase's first site that anchors in the diff anchors its
+    one thread, keyed `highlight:<N>` (no path: identity is the key alone); a site outside the diff is ``rejected``
+    `not-in-diff`, and every site that anchors names its place in the payload's ``highlights`` entry. With no anchoring
+    site for the phase, ``signals["highlight_fallback"]`` (``{"phase", "paths"}``, the resolver's phase review only)
+    anchors it on the whole file of the first of ``paths``, sorted, that is in the diff. A highlight key matches as a
+    security key does: any live chain head carrying it matches wherever it is anchored, and a superseded head only on
+    its own file, so one phase keeps one highlight thread and a re-run posts nothing. Highlight threads are never
+    hunk-grouped with another flag and are exempt from `THREAD_CAP`, as design threads are; they add no signal to a
+    file's sensitive grouping. The payload's ``highlights`` lists every `highlight:<N>` thread in ``new``
+    (``{"phase", "f", "path", "subject", "start_line", "line", "supersedes", "fallback", "texts"}``, ``texts`` each
+    anchored site as `<path>:<line>[-<line>] — <what to look at>`, empty on a successor no site of this run names).
     """
     rejected = list(signals.get("rejected") or [])
     claims = dict(signals.get("claims") or {})
@@ -2308,6 +2342,31 @@ def build_flags(files, threads, signals, mapper, next_f):
         add("plan", "plan:%s" % path, path, rng, text=text, source="plan-threads")
     for path in routine_paths:
         add("routine", "routine:%s" % path, path, None)
+    # Highlights (#257): one flag per phase, on its first site that anchors; a phase none anchors takes the fallback.
+    highlight_texts, highlight_fallback = {}, set()
+    chosen_highlight = {}
+    for phase, path, rng, text in signals.get("highlights") or []:
+        site = "%s:%d-%d" % (path, rng[0], rng[1]) if rng[1] != rng[0] else "%s:%d" % (path, rng[0])
+        anchor = _anchor(files, aliases.get(path, path), rng)
+        if anchor is None:
+            rejected.append({"source": "highlights", "line": "%d %s — %s" % (phase, site, text),
+                             "reason": "not-in-diff"})
+            continue
+        highlight_texts.setdefault(phase, []).append("%s — %s" % (site, text))
+        if phase not in chosen_highlight:
+            chosen_highlight[phase] = {"kind": "highlight", "key": "highlight:%d" % phase, "path": path,
+                                       "anchor": anchor, "sec": None, "text": None, "phase": phase}
+    fallback = signals.get("highlight_fallback") or None
+    if fallback and fallback.get("phase") not in chosen_highlight:
+        pick = next((p for p in sorted(fallback.get("paths") or []) if aliases.get(p, p) in files), None)
+        if pick is not None:
+            phase = fallback["phase"]
+            highlight_fallback.add(phase)
+            chosen_highlight[phase] = {"kind": "highlight", "key": "highlight:%d" % phase, "path": pick,
+                                       "anchor": {"path": aliases.get(pick, pick), "subject": "file", "range": None,
+                                                  "hunk": None},
+                                       "sec": None, "text": None, "phase": phase}
+    flags.extend(chosen_highlight[phase] for phase in sorted(chosen_highlight))
 
     riders = {id(t): [] for t in gating_superseded}
     mapped_cache = {}
@@ -2315,9 +2374,10 @@ def build_flags(files, threads, signals, mapper, next_f):
     def norm(path):
         return aliases.get(path, path)
 
-    # A file whose only flag this run is a sensitive match, and whose first match names a pattern, joins a group.
-    other_signal = {norm(f["path"]) for f in flags if f["kind"] != "sensitive" and f["path"]}
-    # A review pause's raw out-of-plan list (#218): it adds no key, but keeps such a file out of a group.
+    # A file whose only flag this run is a sensitive match, and whose first match names a pattern, joins a group. A
+    # highlight (#257) names a place to look, not a risk signal, so it keeps no file out of a group.
+    other_signal = {norm(f["path"]) for f in flags if f["kind"] not in ("sensitive", "highlight") and f["path"]}
+    # A phase review's raw out-of-plan list (#218): it adds no key, but keeps such a file out of a group.
     other_signal |= {norm(p) for p in signals.get("group_blockers") or []}
 
     def grouped(flag):
@@ -2340,11 +2400,12 @@ def build_flags(files, threads, signals, mapper, next_f):
             # A routine file that already has its own out-of-plan thread stays with it, never joins a batch.
             if k_kind != kind and not (kind == "routine" and k_kind == "out-of-plan"):
                 continue
-            if kind == "security":
+            if kind in ("security", "highlight"):
                 if key != flag["key"]:
                     continue
-                # One SEC-<n> keeps one live thread wherever its site moved. A superseded head is matched
-                # only on the finding's own file: its successor lands there, and a site elsewhere takes its
+                # One SEC-<n> keeps one live thread wherever its site moved, and one highlighted phase one
+                # `highlight:<N>` thread (#257): identity is the key alone, never also the path. A superseded head is
+                # matched only on the flag's own file: its successor lands there, and a site elsewhere takes its
                 # own thread.
                 if thread.get("state") != "superseded":
                     return True
@@ -2362,12 +2423,15 @@ def build_flags(files, threads, signals, mapper, next_f):
             return mapped[0] <= a[0] and a[1] <= mapped[1]
         return False
 
-    fresh, routine_open, sensitive_open = [], [], []
+    fresh, routine_open, sensitive_open, highlight_open = [], [], [], []
     # The successor an `out-of-plan:<path>` flag rides this run, by path: a subject whose thread posts (#181).
     oop_successor = {}
 
     def take_open(flag):
-        if flag["kind"] == "routine":
+        if flag["kind"] == "highlight":
+            # Its own thread, never hunk-grouped and never capped (#257).
+            highlight_open.append(flag)
+        elif flag["kind"] == "routine":
             routine_open.append(flag)
         elif grouped(flag):
             sensitive_open.append(flag)
@@ -2479,7 +2543,7 @@ def build_flags(files, threads, signals, mapper, next_f):
         # A stale ` · advisory` stamp (#181): on a run with a readable triage, an advisory head whose target set
         # is no longer advisory (a member now `fallout`, or kept with no verdict) is re-cut, so its successor
         # gates. A run with no readable triage never re-cuts for advisory; a batch it re-cuts for another reason
-        # gets no field (every member's kind is `None` that run). A review pause never reaches a batch (#218).
+        # gets no field (every member's kind is `None` that run). A phase review never reaches a batch (#218).
         stale = triage_read and bool(head.get("advisory")) and not _advisory(members_of(target))
         if (head.get("state") != "superseded" and set(target) == set(batch_members(head.get("flags")))
                 and not stale):
@@ -2514,7 +2578,7 @@ def build_flags(files, threads, signals, mapper, next_f):
         return norm(member) in files and norm(member) not in other_signal and norm(member) not in ungrouped
 
     def group_pattern(paths):
-        # The pause exception (#181): at a review pause `sensitive_patterns` comes from the phase-scoped assess, so a
+        # The pause exception (#181): at a phase review `sensitive_patterns` comes from the phase-scoped assess, so a
         # head none of whose members this phase touched has no pattern and takes no fresh members; the pause may
         # then open a second group of that pattern, which the evaluator's run never merges.
         return next((sensitive_patterns[p] for p in sorted(paths) if sensitive_patterns.get(p)), None)
@@ -2717,6 +2781,18 @@ def build_flags(files, threads, signals, mapper, next_f):
             "target": None, "summary": None, "design": None,
         })
         f_next += 1
+    # Highlight threads (#257): one per highlighted phase with no live `highlight:<N>` head, after every capped
+    # candidate, exempt from the cap.
+    for flag in highlight_open:
+        a = flag["anchor"]
+        new.append({
+            "f": f_next, "path": a["path"], "subject": a["subject"],
+            "start_line": a["range"][0] if a["range"] else None, "line": a["range"][1] if a["range"] else None,
+            "flags": [flag["key"]], "supersedes": None, "predecessor": None,
+            "reason": None, "plan": [], "security": [], "members": None, "group": None, "pattern": None,
+            "advisory": False, "riders": [], "target": None, "summary": None, "design": None,
+        })
+        f_next += 1
     # Design threads (#206, #241): one per state with an unexplained difference, one per design group, one summary —
     # after every capped candidate, exempt from the cap.
     for d in design_new:
@@ -2741,8 +2817,18 @@ def build_flags(files, threads, signals, mapper, next_f):
     # A finding that has a thread in this post is not unanchored, whatever an old head of it said.
     threaded = {sec for t in new for sec in t["security"]}
     unanchored_security = [sec for sec in unanchored_security if sec not in threaded]
+    highlights = []
+    for thread in new:
+        phase = highlight_key_phase(thread["flags"])
+        if phase is None:
+            continue
+        highlights.append({"phase": phase, "f": thread["f"], "path": thread["path"], "subject": thread["subject"],
+                           "start_line": thread["start_line"], "line": thread["line"],
+                           "supersedes": thread["supersedes"], "fallback": phase in highlight_fallback,
+                           "texts": list(highlight_texts.get(phase) or [])})
     return {
         "new": new,
+        "highlights": highlights,
         "matched": matched,
         "rejected": rejected,
         "overflow": overflow,
@@ -3029,7 +3115,7 @@ def gather_design(scan, site_lines, target, recorded, explanations=None, classif
 
 
 def gather_signals(pr_body, assess, security_site_lines, plan_thread_lines, narrowed=None, triage=None,
-                   split_lines=(), design=None):
+                   split_lines=(), design=None, highlight_lines=None, highlight_phase=None, shipped_paths=None):
     """``build_flags``'s ``signals`` from the parsed inputs. Pure. ``sensitive_patterns`` maps each sensitive
     path to the first declaration entry it matches, in the assess payload's ``matches`` order (#181). A failed sensitive-path read
     (`sensitive.error`) contributes nothing: it has nothing to anchor, and it forces the merge gate to
@@ -3046,7 +3132,14 @@ def gather_signals(pr_body, assess, security_site_lines, plan_thread_lines, narr
     does not parse is ``rejected``. ``subjects`` (#181) maps a `consequential` out-of-plan file the verdict gave a
     subject — another out-of-plan file, not routine — to that subject, when it carries no sensitive, security or
     judgment signal. ``design`` (#206) is ``{"scan", "site_lines", "target", "states"}`` for :func:`gather_design`;
-    ``None`` adds no design signal."""
+    ``None`` adds no design signal.
+
+    ``highlight_lines`` (#257, `--highlights`) are `<N> <path>:<line>[-<line>] — <what to look at>` lines, parsed into
+    ``highlights`` as ``[(phase, path, rng, text)]`` in input order; ``None`` adds no highlight signal. A line that does
+    not parse is ``rejected`` `bad-line`. ``highlight_phase`` (the phase review's own phase) and ``shipped_paths`` (the
+    phase's shipped diff, the `--assess` payload's ``changed_paths``) are the resolver's: a line naming another phase,
+    or a path outside the shipped diff, is ``rejected`` `not-in-phase`; ``None`` checks neither (the evaluator's
+    `flags`, whose lines name any shipped phase)."""
     rejected = []
     payload = assess.get("payload", assess) if isinstance(assess, dict) else {}
     sensitive = (payload.get("sensitive") or {}) if isinstance(payload, dict) else {}
@@ -3129,6 +3222,19 @@ def gather_signals(pr_body, assess, security_site_lines, plan_thread_lines, narr
             if (verdict.get("class") == "consequential" and subject and subject != path and subject in out_of_plan
                     and subject not in routine_kinds and path not in flagged):
                 subjects[path] = subject
+    highlights = []
+    shipped = set(shipped_paths) if shipped_paths is not None else None
+    for line in highlight_lines or []:
+        match = _HIGHLIGHT_RE.match(line.strip())
+        site = _site(match.group("site")) if match else None
+        if not site:
+            rejected.append({"source": "highlights", "line": line, "reason": "bad-line"})
+            continue
+        phase = int(match.group("phase"))
+        if (highlight_phase is not None and phase != highlight_phase) or (shipped is not None and site[0] not in shipped):
+            rejected.append({"source": "highlights", "line": line, "reason": "not-in-phase"})
+            continue
+        highlights.append((phase, site[0], site[1], match.group("text")))
     design_signals, design_rejected = gather_design(
         (design or {}).get("scan"), (design or {}).get("site_lines"), (design or {}).get("target"),
         (design or {}).get("states"), (design or {}).get("explanations"), (design or {}).get("classification"),
@@ -3146,6 +3252,7 @@ def gather_signals(pr_body, assess, security_site_lines, plan_thread_lines, narr
         "judgment": judgment,
         "security": security,
         "plan": plan,
+        "highlights": highlights,
         "reasons": reasons,
         "claims": claims,
         "rejected": rejected,
@@ -3161,7 +3268,8 @@ def filter_sources(signals, rigor_level, full_rules):
     or when ``full_rules`` is ``None`` (an assess envelope without the key: failures resolve upward). Dropping
     ``out-of-plan`` empties the triage's inputs too (``routine`` and the riders' ``subjects``), so no triage
     result reaches a thread. Dropping a kind never retires a thread: an absent signal leaves an existing one
-    as it is (a batch member stays, `build_flags`)."""
+    as it is (a batch member stays, `build_flags`). `highlight` (#257) and `design` (#206) are in every level's
+    sources, so no level drops a highlight or a design difference."""
     if full_rules is not False or rigor_level == "full":
         return signals
     keep = set(rigor.STEPS[rigor_level]["thread_sources"])
@@ -3179,6 +3287,9 @@ def filter_sources(signals, rigor_level, full_rules):
         out["routine"], out["routine_kinds"] = [], {}
     if "routine" not in keep:
         out["routine"], out["routine_kinds"] = [], {}
+    if "highlight" not in keep:
+        # No level drops it (#257, `highlight` is in every level's sources); kept so the filter stays total.
+        out["highlights"], out["highlight_fallback"] = [], None
     if "design" not in keep:
         # No level drops it today (#206, `design` is in every level's sources); kept so the filter stays total.
         out["design_target"], out["design_verdict"], out["design_states"], out["design_sites"] = None, None, None, {}
@@ -3187,14 +3298,14 @@ def filter_sources(signals, rigor_level, full_rules):
 
 
 def design_only_signals(signals):
-    """``signals`` with every kind but `design` emptied (#206, ``pause --design-only``): the final pass's design
-    review gathers only the comparison's differences, and ``build_flags`` re-cuts no batch or sensitive group (a design
+    """``signals`` with every kind but `design` emptied (#206, ``pause --design-only``), highlights (#257) included: the
+    final pass's design review gathers only the comparison's differences, and ``build_flags`` re-cuts no batch or sensitive group (a design
     group and the summary are re-cut as on any run, #241) and gives only
     design heads a successor. Pure."""
     out = dict(signals)
     out.update({"security": [], "claims": {}, "sensitive": [], "sensitive_patterns": {}, "judgment": [], "plan": [],
                 "out_of_plan": [], "subjects": {}, "routine": [], "routine_kinds": {}, "splits": [],
-                "design_only": True})
+                "highlights": [], "highlight_fallback": None, "design_only": True})
     return out
 
 
@@ -3410,26 +3521,48 @@ def is_waiting(thread):
 
 
 def in_phase(thread, phase):
-    """Whether a `read_threads` thread is one phase ``phase``'s pause posted: its root stamp's `phase`."""
+    """Whether a `read_threads` thread is stamped with phase ``phase``: its root stamp's `phase` — the phase review
+    that posted it, or, on a `highlight:<N>` thread, the phase ``<N>`` it highlights, whoever posted it (#257)."""
     return thread.get("phase") == phase
 
 
 def phase_waiting(threads, new, phase, retired=()):
     """How many threads `/ctrl-freaq:review --phase <phase>` will walk once ``new`` posts: the phase's threads
     already waiting, less any a new thread supersedes and any this run retires (``retired``, `flags`' entries or
-    their refs — the review that stamps them posts after this count is taken, #206), plus every new thread (each
-    stamped with the phase and `unreviewed` by construction)."""
+    their refs — the review that stamps them posts after this count is taken, #206), plus every new thread whose
+    effective phase is ``phase`` (each `unreviewed` by construction). A new entry's effective phase is its own
+    ``phase`` (a `highlight:<N>` thread's ``<N>``, #257), else the spec's, ``phase``: an earlier phase's highlight
+    successor this run re-cut is walked under that earlier phase, never this one."""
     superseded = {entry.get("supersedes") for entry in new}
     superseded |= {r.get("ref") if isinstance(r, dict) else r for r in retired}
     existing = [t for t in threads
                 if in_phase(t, phase) and is_waiting(t) and "F%s" % t.get("f") not in superseded]
-    return len(existing) + len(new)
+    counted = [entry for entry in new if (entry.get("phase") if entry.get("phase") is not None else phase) == phase]
+    return len(existing) + len(counted)
+
+
+def phase_changes(threads, shipped_phases):
+    """The earlier phases a person asked to change (#257, `facts.phase_changes`): ``[{"phase", "threads": [{"f",
+    "url", "path"}]}]`` in ascending phase order, one entry per phase in ``shipped_phases`` (the checked main tracker
+    rows) that has a pipeline thread stamped with that phase (:func:`in_phase`) in `changes-requested`, neither
+    `replaced` nor `retired`. A highlight thread is one of these, and so is any other thread that phase's review
+    posted. Pure: it reads state and never writes, so it never resolves a thread (contract §11)."""
+    shipped = sorted({p for p in shipped_phases or [] if _is_int(p) and p >= 1})
+    out = []
+    for phase in shipped:
+        hits = [{"f": t.get("f"), "url": t.get("url"), "path": t.get("path")}
+                for t in threads or []
+                if isinstance(t, dict) and t.get("origin") == "pipeline" and in_phase(t, phase)
+                and t.get("state") == "changes-requested" and not t.get("replaced") and not t.get("retired")]
+        if hits:
+            out.append({"phase": phase, "threads": hits})
+    return out
 
 
 def _no_spec(base, **extra):
     """The payload of a run that writes no spec: nothing new, matched, retired or exempt."""
-    return dict({"diff_available": False, "spec_path": None, "base": base, "new": [], "matched": [],
-                 "rejected": [], "overflow": [], "unanchored_security": [], "unanchored_design": [],
+    return dict({"diff_available": False, "spec_path": None, "base": base, "new": [], "highlights": [],
+                 "matched": [], "rejected": [], "overflow": [], "unanchored_security": [], "unanchored_design": [],
                  "uncovered_design": [], "retired": [], "exempt": [], "generated_read": None, "next_f": None},
                 **extra)
 
@@ -3768,7 +3901,7 @@ def fill_captures(new, staged_states, build_dir, verdict, target):
 
 def _out_of_plan_only(thread):
     """Whether ``thread`` is a pipeline thread with a non-empty flag list whose every key is `out-of-plan:` or
-    `routine:` — a per-file out-of-plan head or a batch head, which a review pause leaves to the evaluator (#218)."""
+    `routine:` — a per-file out-of-plan head or a batch head, which a phase review leaves to the evaluator (#218)."""
     keys = thread.get("flags") or [] if isinstance(thread, dict) else []
     return (isinstance(thread, dict) and thread.get("origin") == "pipeline" and bool(keys)
             and all(flag_key_parts(k)[0] in ("out-of-plan", "routine") for k in keys))
@@ -3778,7 +3911,7 @@ def run_flags(root, pr_body_path, assess_path, threads_path, base_ref, head, scr
               plan_threads=None, triage=None, splits=None, reasons_trusted=False, *, threads=None,
               anchor_base=None, out_of_plan=True, phase=None, rigor_level="full", design_verdict=None,
               design_sites=None, design_target=None, design_states=None, design_only=False, design_build=None,
-              design_explanations=None, design_classification=None):
+              design_explanations=None, design_classification=None, highlights=None):
     """The `flags` subcommand: read the inputs, run :func:`build_flags`, and write the `review-post`
     spec (`<scratch>/review-spec.json`) naming one body path per new thread and the review body, which
     the model then writes. Returns ``(payload, notices)``.
@@ -3791,8 +3924,16 @@ def run_flags(root, pr_body_path, assess_path, threads_path, base_ref, head, scr
     (:func:`narrow`), no out-of-plan, routine or rider flag, the raw out-of-plan list kept only as
     ``group_blockers`` so such a sensitive file keeps a per-file thread, and every pipeline head whose keys are all
     `out-of-plan:` or `routine:` left to the evaluator (it still reserves its `F` id) — and ``phase``, which goes
-    into the spec — and with which the spec is written even when nothing is new, since every pause posts its
+    into the spec — and with which the spec is written even when nothing is new, since every phase review posts its
     review. The `flags` CLI passes none of them.
+
+    ``highlights`` (#257, `--highlights`) is the file of `<N> <path>:<line>[-<line>] — <what to look at>` lines; omitted,
+    no highlight is gathered. With ``phase`` (the resolver's phase review) a line naming another phase or a path outside
+    the phase's shipped diff (the assess payload's ``changed_paths``) is ``rejected`` `not-in-phase`, and a phase with no
+    valid line anchors its highlight on the whole file of the first shipped path, sorted, in the PR's diff (never with
+    ``design_only``); without it (the evaluator) a line may name any phase and nothing falls back. Every new
+    `highlight:<N>` thread carries its own ``phase`` ``<N>`` in the spec, whatever the spec's ``phase``, so a highlight is
+    stamped with the phase it highlights; every other entry keeps the spec's.
 
     ``rigor_level`` (#198, ``facts.rigor.level``; ``full`` when not given) narrows the thread sources through
     :func:`filter_sources`, read against the assess payload's ``full_rules``; the stricter of it and the level the
@@ -3832,6 +3973,7 @@ def run_flags(root, pr_body_path, assess_path, threads_path, base_ref, head, scr
         sys.exit(EXIT_USAGE_ERROR)
     security_site_lines, plan_thread_lines = _read_lines(security_sites), _read_lines(plan_threads)
     split_lines = _read_lines(splits)
+    highlight_lines = _read_lines(highlights) if highlights else None
     # The merge base `assess` read the range at. Without it (its fetch or merge-base failed) no range can be
     # trusted to be the PR's: a two-dot diff against the branch tip would anchor on base-only commits.
     base = anchor_base or (payload.get("range") or {}).get("base")
@@ -3848,7 +3990,7 @@ def run_flags(root, pr_body_path, assess_path, threads_path, base_ref, head, scr
         narrowed, generated_read, narrow_notices = narrow(root, payload, head, scratch)
         notices.extend(narrow_notices)
     else:
-        # A review pause (#218) threads no out-of-plan file, so it reads no exemption.
+        # A phase review (#218) threads no out-of-plan file, so it reads no exemption.
         narrowed, generated_read = {"remaining": [], "exempt": []}, None
     design = _read_design(design_verdict, design_sites, design_target, design_states, notices)
     if design is not None:
@@ -3859,8 +4001,15 @@ def run_flags(root, pr_body_path, assess_path, threads_path, base_ref, head, scr
             pr_body=pr_body)
         design["explanations"], design["classification"] = explanations, classification
         design["settled"] = settled
+    shipped = None
+    if phase is not None and isinstance(payload, dict) and isinstance(payload.get("changed_paths"), list):
+        shipped = [p for p in payload["changed_paths"] if isinstance(p, str)]
     signals = gather_signals(pr_body, assess, security_site_lines, plan_thread_lines, narrowed=narrowed,
-                             triage=_read_triage(triage, notices), split_lines=split_lines, design=design)
+                             triage=_read_triage(triage, notices), split_lines=split_lines, design=design,
+                             highlight_lines=highlight_lines, highlight_phase=phase, shipped_paths=shipped)
+    if phase is not None and highlight_lines is not None:
+        # The phase review's fallback (#257): a highlighted phase posts its highlight even with no usable line.
+        signals["highlight_fallback"] = {"phase": phase, "paths": list(shipped or [])}
     if not out_of_plan:
         # The raw out-of-plan list still keeps a sensitive file out of a group at the pause, as the evaluator's
         # out-of-plan flag later does, so the evaluator matches the pause's per-file `sensitive:` thread instead of
@@ -3889,6 +4038,11 @@ def run_flags(root, pr_body_path, assess_path, threads_path, base_ref, head, scr
     )
     if design is not None and design_build is not None and signals.get("design_verdict") is not None:
         fill_captures(result["new"], design["staged"], design_build, signals["design_verdict"], design["target"])
+    # A highlight thread is stamped with the phase it highlights (#257), fresh, a successor or the evaluator's backstop.
+    for thread in result["new"]:
+        highlighted = highlight_key_phase(thread["flags"])
+        if highlighted is not None:
+            thread["phase"] = highlighted
     spec_path = None
     # The `F` ids this run retired (#206, R1.11): the review it posts stamps them, so every reader sees the
     # retirement. A head with no `F` (a URL ref) cannot be named in the stamp and is left out.
@@ -3910,7 +4064,9 @@ def run_flags(root, pr_body_path, assess_path, threads_path, base_ref, head, scr
                      # byte-identical to one written before it.
                      **({"captures": t["captures"]} if t.get("captures") is not None else {}),
                      # #241: only a design summary carries its hash, so every other spec is byte-identical.
-                     **({"summary": t["summary"]} if t.get("summary") is not None else {}))
+                     **({"summary": t["summary"]} if t.get("summary") is not None else {}),
+                     # #257: only a highlight thread carries its own phase, so every other spec is byte-identical.
+                     **({"phase": t["phase"]} if t.get("phase") is not None else {}))
                 for t in result["new"]
             ],
         }
@@ -3935,21 +4091,29 @@ def _pr_range(root, base_ref, head):
 def run_pause(root, repo, pr, head, base_ref, phase, assess_path, pr_body_path, scratch, reasons_trusted,
               security_sites=None, plan_threads=None, rigor_level="full", design_verdict=None, design_sites=None,
               design_target=None, design_states=None, design_only=False, design_build=None,
-              design_explanations=None, design_classification=None):
+              design_explanations=None, design_classification=None, highlights=None):
     """The `pause` subcommand (#170, `skills/resolver/references/phase-continuation.md` §2.2): the review a
-    resolver review pause posts. The threads are read here, at the pushed ``head`` — the resolver's prep read
-    them before the push, and a fresh first phase had no PR then. The signals are the phase's own (S5.2's
+    resolver phase review posts (the subcommand keeps its name, a contract token, #257). The threads are read here,
+    at the pushed ``head`` — the resolver's prep read them before the push, and a fresh first phase had no PR then. The signals are the phase's own (S5.2's
     shipped-diff ``assess``); the anchors are the PR's whole diff, from the merge base of ``origin/<base_ref>``
     and ``head``, so an earlier pause's thread whose code this phase moved gets a successor rather than
-    retiring `path-left-diff`. No out-of-plan signal (#218): the pause opens no out-of-plan, routine or rider
-    thread (a superseded head carrying another key beside its `out-of-plan:` ones still gets a successor keeping
+    retiring `path-left-diff`. The review body's first line, which the resolver writes, is
+    `Phase review — phase <N> @ <7-hex head>` (#257). No out-of-plan signal (#218): the pause opens no out-of-plan,
+    routine or rider thread (a superseded head carrying another key beside its `out-of-plan:` ones still gets a successor keeping
     every key), reads no exemption, and leaves every head whose keys are all `out-of-plan:` or `routine:` (a batch
     included) to the evaluator's S4.6 `flags`. With the read and the diff available, the spec is always written,
     carrying ``phase``, even when nothing anchors. A failed read writes no spec (`REVIEW_THREADS_UNAVAILABLE`):
     without every thread each flag would look new and reuse a live `F` id. Returns ``(payload, notices)``:
-    `flags`' payload plus ``threads_available``, ``phase`` and ``waiting`` (:func:`phase_waiting`), the count
-    behind the Review card's offer of the in-chat review, ``None`` when no spec was written, and
-    ``waiting_truncated``, true when a cut-short read makes that count only a floor.
+    `flags`' payload plus ``threads_available``, ``phase`` and ``waiting`` (:func:`phase_waiting`), the count the
+    phase-end announcement names beside its `/ctrl-freaq:review --phase` command, ``None`` when no spec was written,
+    ``waiting_truncated``, true when a cut-short read makes that count only a floor, and ``recut_highlights`` (#257),
+    ascending: the earlier phases whose `highlight:<N>` successor this run posts (an accepted highlight whose code this
+    phase moved gates again), ``[]`` when no spec was written.
+
+    ``highlights`` (#257) is `flags`' `--highlights` file, read at this phase: a line for another phase or a path
+    outside the phase's shipped diff is `not-in-phase`, and with no valid line the highlight anchors on the whole file of
+    the first shipped path, sorted, in the PR's diff, so every highlighted phase posts its highlight thread. Omitted, the
+    review posts no highlight.
 
     The design inputs (#206) are `flags`' own, ``design_build`` (#237) among them. ``design_only`` is the final pass's design review: only design flags
     are gathered, no batch or group is re-cut, and ``assess_path`` may be ``None`` (the final pass runs no
@@ -3966,6 +4130,7 @@ def run_pause(root, repo, pr, head, base_ref, phase, assess_path, pr_body_path, 
     _read_lines(security_sites)
     _read_lines(plan_threads)
     _read_lines(design_sites)
+    _read_lines(highlights)
     for path in (design_verdict, design_states, design_explanations, design_classification):
         if path:
             try:
@@ -3976,12 +4141,13 @@ def run_pause(root, repo, pr, head, base_ref, phase, assess_path, pr_body_path, 
     read, notices = read_threads(repo, pr, root, head, scratch)
     if not read.get("available"):
         return _no_spec(None, diff_available=None, threads_available=False, phase=phase, waiting=None,
-                        waiting_truncated=False), notices
+                        waiting_truncated=False, recut_highlights=[]), notices
     merge_base, _, error = _pr_range(root, base_ref, head)
     if merge_base is None:
         notices.append("REVIEW_THREADS_DIFF_UNAVAILABLE: the PR's diff origin/%s...%s could not be read (%s); "
-                       "nothing is posted at this pause" % (base_ref, head, error))
-        return _no_spec(None, threads_available=True, phase=phase, waiting=None, waiting_truncated=False), notices
+                       "nothing is posted at this phase review" % (base_ref, head, error))
+        return _no_spec(None, threads_available=True, phase=phase, waiting=None, waiting_truncated=False,
+                        recut_highlights=[]), notices
     threads = _read_json(read["threads_path"])
     result, flag_notices = run_flags(
         root, pr_body_path, assess_path, None, base_ref, head, scratch, security_sites=security_sites,
@@ -3989,7 +4155,7 @@ def run_pause(root, repo, pr, head, base_ref, phase, assess_path, pr_body_path, 
         out_of_plan=False, phase=phase, rigor_level=rigor_level, design_verdict=design_verdict,
         design_sites=design_sites, design_target=design_target, design_states=design_states,
         design_only=design_only, design_build=design_build, design_explanations=design_explanations,
-        design_classification=design_classification,
+        design_classification=design_classification, highlights=highlights,
     )
     notices.extend(flag_notices)
     result["threads_available"] = True
@@ -3997,6 +4163,9 @@ def run_pause(root, repo, pr, head, base_ref, phase, assess_path, pr_body_path, 
     result["waiting"] = (phase_waiting(threads, result["new"], phase, result.get("retired") or ())
                          if result.get("spec_path") else None)
     result["waiting_truncated"] = bool(read.get("truncated")) and result["waiting"] is not None
+    result["recut_highlights"] = sorted({t["phase"] for t in result["new"]
+                                         if t.get("supersedes") and highlight_key_phase(t["flags"]) is not None
+                                         and t.get("phase") != phase}) if result.get("spec_path") else []
     return result, notices
 
 
@@ -4280,6 +4449,9 @@ def main(argv):
     p_flags.add_argument("--triage",
                          help="the out-of-plan triage's verdict file (<facts.scratch>/out-of-plan-triage.md)")
     p_flags.add_argument("--splits", help="`F<m> <path>` lines: a member the operator split out of batch F<m>")
+    p_flags.add_argument("--highlights",
+                         help="#257: `<N> <path>:<line>[-<line>] — <what to look at>` lines, one per site a highlighted "
+                              "phase <N> that has no highlight thread asks the operator to look at")
     p_flags.add_argument("--reasons-trusted", required=True, choices=("true", "false"),
                          help="facts.out_of_plan.reasons_trusted, verbatim")
     p_flags.add_argument("--rigor", choices=rigor.LEVELS, default="full",
@@ -4287,7 +4459,7 @@ def main(argv):
                               "full_rules holds (the stricter of this and the payload's own `rigor` applies); "
                               "default `full`, every source")
     _design_arguments(p_flags)
-    p_pause = sub.add_parser("pause", help="the review a resolver review pause posts (#170)")
+    p_pause = sub.add_parser("pause", help="the review a resolver phase review posts (#170, #257)")
     p_pause.add_argument("root", help="the resolver's workspace, at the pushed head (facts.workspace.path)")
     p_pause.add_argument("--repo", required=True)
     p_pause.add_argument("--pr", required=True, type=_positive_int)
@@ -4302,6 +4474,9 @@ def main(argv):
                          help="facts.out_of_plan.reasons_trusted (true on a fresh first phase)")
     p_pause.add_argument("--security-sites", help="`SEC-<n> <path>:<line>[-<line>]` lines")
     p_pause.add_argument("--plan-threads", help="`<path>:<line>[-<line>] — <deviation>` lines")
+    p_pause.add_argument("--highlights",
+                         help="#257: `<N> <path>:<line>[-<line>] — <what to look at>` lines for this phase; given, the "
+                              "phase posts its highlight thread, falling back to its first shipped file")
     p_pause.add_argument("--rigor", choices=rigor.LEVELS, default="full",
                          help="facts.rigor.level (#198): narrows the thread sources unless the assess payload's "
                               "full_rules holds (the stricter of this and the payload's own `rigor` applies); "
@@ -4411,6 +4586,7 @@ def main(argv):
             design_sites=args.design_sites, design_target=args.design_target, design_states=args.design_states,
             design_only=args.design_only, design_build=args.design_build,
             design_explanations=args.design_explanations, design_classification=args.design_classification,
+            highlights=args.highlights,
         )
     elif args.subcommand == "narrow":
         payload, notices = run_narrow(args.root, args.assess, args.head, args.pr_body,
@@ -4423,6 +4599,7 @@ def main(argv):
             design_verdict=args.design_verdict, design_sites=args.design_sites, design_target=args.design_target,
             design_states=args.design_states, design_build=args.design_build,
             design_explanations=args.design_explanations, design_classification=args.design_classification,
+            highlights=args.highlights,
         )
     emit_ok(payload=payload, notices=notices)
     sys.exit(EXIT_OK)

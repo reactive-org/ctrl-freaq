@@ -3059,6 +3059,304 @@ class PauseThreadLifecycleTests(unittest.TestCase):
         self.assertEqual(rt.derive_state(comments, "pipeline", False, _never)[0], "changes-requested")
 
 
+# ---------------------------------------------------------------------------
+# #257: the highlight kind
+# ---------------------------------------------------------------------------
+
+
+class HighlightFlagsTests(unittest.TestCase):
+    """`highlight:<N>` threads in `build_flags`, pure: key, matching, the cap exemption, the fallback (#257)."""
+
+    FILES = {"a.py": {"hunks": [(10, 5)]}, "b.py": {"hunks": [(1, 2)]}}
+
+    def flags(self, signals, threads=(), files=None, next_f=1):
+        return rt.build_flags(files or self.FILES, list(threads), signals, _identity, next_f)
+
+    def test_a_highlight_takes_its_own_thread_keyed_by_phase(self):
+        out = self.flags(_signals(highlights=[(2, "a.py", [11, 12], "the retry loop")]))
+        self.assertEqual([(t["flags"], t["subject"], t["start_line"], t["line"]) for t in out["new"]],
+                         [(["highlight:2"], "line", 11, 12)])
+        self.assertEqual(out["highlights"], [{"phase": 2, "f": 1, "path": "a.py", "subject": "line", "start_line": 11,
+                                              "line": 12, "supersedes": None, "fallback": False,
+                                              "texts": ["a.py:11-12 — the retry loop"]}])
+
+    def test_the_phases_first_anchoring_site_anchors_and_every_anchored_site_is_named(self):
+        out = self.flags(_signals(highlights=[(2, "gone.py", [1, 1], "outside"), (2, "b.py", [1, 1], "the guard"),
+                                              (2, "a.py", [11, 11], "the loop")]))
+        self.assertEqual([(t["path"], t["flags"]) for t in out["new"]], [("b.py", ["highlight:2"])])
+        self.assertEqual(out["highlights"][0]["texts"], ["b.py:1 — the guard", "a.py:11 — the loop"])
+        self.assertEqual([(r["source"], r["reason"]) for r in out["rejected"]], [("highlights", "not-in-diff")])
+
+    def test_a_highlight_never_shares_a_hunk_with_another_flag(self):
+        out = self.flags(_signals(judgment=[("contract", "a.py", [11, 11])],
+                                  highlights=[(2, "a.py", [11, 11], "the loop")]))
+        self.assertEqual(sorted(t["flags"][0].split(":")[0] for t in out["new"]), ["highlight", "judgment"])
+        self.assertTrue(all(len(t["flags"]) == 1 for t in out["new"]))
+
+    def test_a_live_head_anywhere_matches_and_a_rerun_posts_nothing(self):
+        # Identity is the key alone: a live `highlight:2` head on a.py matches a site on b.py.
+        for state in ("unreviewed", "accepted", "changes-requested"):
+            head = _pthread(1, "a.py", [10, 11], ["highlight:2"], state=state)
+            out = self.flags(_signals(highlights=[(2, "b.py", [1, 1], "the guard")]), threads=[head], next_f=2)
+            self.assertEqual(out["new"], [], state)
+            self.assertEqual(out["matched"], [{"key": "highlight:2", "thread": "F1"}], state)
+        # The positive control: another phase's key is no match, so phase 3 posts.
+        out = self.flags(_signals(highlights=[(3, "b.py", [1, 1], "the guard")]),
+                         threads=[_pthread(1, "a.py", [10, 11], ["highlight:2"])], next_f=2)
+        self.assertEqual([t["flags"] for t in out["new"]], [["highlight:3"]])
+
+    def test_a_superseded_head_gets_one_successor(self):
+        old = _pthread(1, "b.py", [1, 1], ["highlight:2"], state="superseded")
+        for signals in (_signals(highlights=[(2, "b.py", [1, 1], "the guard")]), _signals()):
+            out = self.flags(signals, threads=[old], next_f=2)
+            self.assertEqual([(t["f"], t["supersedes"], t["flags"]) for t in out["new"]], [(2, "F1", ["highlight:2"])])
+            self.assertEqual(out["highlights"][0]["supersedes"], "F1")
+
+    def test_a_highlight_is_exempt_from_the_cap(self):
+        files = {"f%d.py" % i: {"hunks": [(1, 1)]} for i in range(10)}
+        sig = _signals(judgment=[("seam", "f%d.py" % i, [1, 1]) for i in range(9)],
+                       highlights=[(2, "f9.py", [1, 1], "look here")])
+        out = self.flags(sig, files=files)
+        self.assertEqual(len(out["new"]), rt.THREAD_CAP + 1)
+        self.assertEqual(out["new"][-1]["flags"], ["highlight:2"])
+        self.assertEqual(len(out["overflow"]), 1)  # the positive control: the ninth judgment flag overflowed
+
+    def test_the_fallback_anchors_on_the_first_shipped_path_in_the_diff(self):
+        sig = _signals(highlights=[], highlight_fallback={"phase": 2, "paths": ["zz.py", "b.py", "a0.py"]})
+        out = self.flags(sig)
+        self.assertEqual([(t["path"], t["subject"], t["flags"]) for t in out["new"]],
+                         [("b.py", "file", ["highlight:2"])])
+        self.assertTrue(out["highlights"][0]["fallback"])
+        # A valid site wins over the fallback.
+        out = self.flags(dict(sig, highlights=[(2, "a.py", [11, 11], "the loop")]))
+        self.assertEqual([(t["path"], t["subject"]) for t in out["new"]], [("a.py", "line")])
+        self.assertFalse(out["highlights"][0]["fallback"])
+
+    def test_a_highlight_keeps_no_sensitive_file_out_of_its_group(self):
+        sig = _signals(sensitive=["a.py", "b.py"], sensitive_patterns={"a.py": "*.py", "b.py": "*.py"},
+                       highlights=[(2, "a.py", [11, 11], "the loop")])
+        out = self.flags(sig)
+        groups = [t for t in out["new"] if t["group"] == "sensitive"]
+        self.assertEqual([t["flags"] for t in groups], [["sensitive:a.py", "sensitive:b.py"]])
+
+    def test_the_hunk_check_reads_only_the_anchor_path(self):
+        self.assertEqual(rt.flag_key_parts("highlight:2"), ("highlight", None))
+        self.assertEqual(rt.file_check_paths("a.py", ["highlight:2"]), ["a.py"])
+
+    def test_closing_is_general(self):
+        self.assertEqual(rt.closing_kind(["highlight:2"]), "general")
+        self.assertEqual(rt.closing_kind(["security:SEC-1"]), "security")  # the positive control
+
+    def test_light_rigor_keeps_highlights_and_design_only_empties_them(self):
+        sig = _signals(highlights=[(2, "a.py", [11, 11], "x")], highlight_fallback={"phase": 2, "paths": ["a.py"]},
+                       security=[("SEC-1", "a.py", None, "a.py")])
+        for level in rigor.LEVELS:
+            self.assertEqual(rt.filter_sources(sig, level, False)["highlights"], sig["highlights"], level)
+        only = rt.design_only_signals(sig)
+        self.assertEqual((only["highlights"], only["highlight_fallback"]), ([], None))
+
+    def test_gather_signals_parses_and_rejects_the_lines(self):
+        lines = ["2 src/a.py:5-7 — the retry loop", "2 src/b.py:3 — the guard", "2 docs/x.md:1 — not shipped",
+                 "3 src/a.py:5 — another phase", "garbage", "2 src/a.py — no line"]
+        sig = rt.gather_signals("", {"payload": {}}, [], [], highlight_lines=lines, highlight_phase=2,
+                                shipped_paths=["src/a.py", "src/b.py"])
+        self.assertEqual(sig["highlights"], [(2, "src/a.py", [5, 7], "the retry loop"), (2, "src/b.py", [3, 3],
+                                                                                         "the guard")])
+        self.assertEqual([(r["line"], r["reason"]) for r in sig["rejected"]],
+                         [("2 docs/x.md:1 — not shipped", "not-in-phase"), ("3 src/a.py:5 — another phase",
+                                                                            "not-in-phase"),
+                          ("garbage", "bad-line"), ("2 src/a.py — no line", "bad-line")])
+        # The evaluator's call: any phase, no shipped-diff check.
+        sig = rt.gather_signals("", {"payload": {}}, [], [], highlight_lines=lines)
+        self.assertEqual([h[0] for h in sig["highlights"]], [2, 2, 2, 3])
+        self.assertEqual(rt.gather_signals("", {"payload": {}}, [], [])["highlights"], [])
+
+
+class PhaseChangesTests(unittest.TestCase):
+    """`phase_changes` (#257, `facts.phase_changes`): pure."""
+
+    def test_ascending_shipped_phases_with_a_changes_requested_stamped_thread(self):
+        threads = [
+            dict(_pthread(5, "e.py", None, ["highlight:3"], state="changes-requested"), phase=3),
+            dict(_pthread(1, "a.py", None, ["highlight:1"], state="changes-requested"), phase=1),
+            dict(_pthread(2, "b.py", None, ["plan:b.py"], state="changes-requested"), phase=1),
+            dict(_pthread(3, "c.py", None, ["highlight:2"], state="changes-requested"), phase=2, replaced=True),
+            dict(_pthread(4, "d.py", None, ["highlight:2"], state="changes-requested"), phase=2,
+                 retired={"review": "u", "head": HEAD}),
+            dict(_pthread(6, "f.py", None, ["highlight:4"], state="changes-requested"), phase=4),
+            _pthread(7, "g.py", None, ["sensitive:g.py"], state="changes-requested"),
+            dict(_pthread(8, "h.py", None, ["highlight:1"], state="accepted"), phase=1),
+            dict(_othread(1, "a.py", None, state="changes-requested"), phase=1),
+        ]
+        out = rt.phase_changes(threads, [4, 3, 2, 1][1:])  # phase 4 is not shipped
+        self.assertEqual([e["phase"] for e in out], [1, 3])
+        self.assertEqual([t["f"] for t in out[0]["threads"]], [1, 2])
+        self.assertEqual(out[0]["threads"][0], {"f": 1, "url": "https://github.com/o/r/pull/5#discussion_r1001",
+                                                "path": "a.py"})
+        # The positive control for phase 4: shipped, it is listed.
+        self.assertEqual([e["phase"] for e in rt.phase_changes(threads, [1, 3, 4])], [1, 3, 4])
+        self.assertEqual(rt.phase_changes(threads, []), [])
+
+
+class HighlightPauseTests(unittest.TestCase):
+    """`run_pause` and `run_flags` with `--highlights` (#257), on `PauseTests`' sandbox: phase 2 shipped b.py only."""
+
+    setUp = PauseTests.setUp
+    _git = PauseTests._git
+    _commit = PauseTests._commit
+    _read = PauseTests._read
+
+    def _assess(self, changed=("b.py",)):
+        path = self.scratch / "assess-hl.json"
+        path.write_text(json.dumps({"payload": {
+            "range": {"base": self.p1b}, "sensitive": {"matches": [], "error": None}, "out_of_plan": [],
+            "judgment": None, "changed_paths": list(changed)}}), encoding="utf-8")
+        return str(path)
+
+    def _lines(self, *lines):
+        path = self.scratch / "highlight-sites.txt"
+        path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+        return str(path)
+
+    def _pause(self, phase=2, highlights=None, assess=None):
+        return rt.run_pause(str(self.clone.path), "o/r", 5, self.head, "main", phase, assess or self._assess(),
+                            str(self.body), str(self.scratch / ("s%d" % phase)), True, highlights=highlights)
+
+    def _spec_thread(self, out, key):
+        spec = json.loads(Path(out["spec_path"]).read_text(encoding="utf-8"))
+        return spec, next(t for t in spec["threads"] if key in t["flags"])
+
+    def test_a_phase_review_posts_its_highlight_stamped_with_the_phase(self):
+        with self._read():
+            out, _ = self._pause(highlights=self._lines("2 b.py:1 — the new module"))
+        spec, thread = self._spec_thread(out, "highlight:2")
+        self.assertEqual((spec["phase"], thread["phase"], thread["path"], thread["subject"]), (2, 2, "b.py", "line"))
+        self.assertEqual(out["highlights"][0]["texts"], ["b.py:1 — the new module"])
+        root = rt.stamp_root(thread["f"], self.head, thread["path"], thread["subject"], thread["start_line"],
+                             thread["line"], thread["flags"], "b", phase=thread["phase"])
+        self.assertTrue(root.split("\n")[1].endswith(" · flags highlight:2 · phase 2 -->"))
+        # Only the highlight entry carries its own phase; the successor of F1 keeps the spec's.
+        self.assertEqual([t.get("phase") for t in spec["threads"] if "highlight:2" not in t["flags"]], [None])
+        self.assertEqual(out["waiting"], len(out["new"]))
+        self.assertEqual(out["recut_highlights"], [])
+
+    def test_without_highlights_no_highlight_posts(self):
+        with self._read():
+            out, _ = self._pause()
+        self.assertFalse(any(k.startswith("highlight:") for t in out["new"] for k in t["flags"]))
+        self.assertEqual(out["highlights"], [])
+        self.assertTrue(out["new"])  # the positive control: the run posted, F1's successor among it
+
+    def test_a_line_outside_the_shipped_diff_is_not_in_phase_and_the_fallback_anchors(self):
+        with self._read():
+            out, _ = self._pause(highlights=self._lines("2 a.py:5 — not this phase's", "3 b.py:1 — another phase"),
+                                 assess=self._assess(changed=("zz.py", "b.py")))
+        self.assertEqual([(r["source"], r["reason"]) for r in out["rejected"]],
+                         [("highlights", "not-in-phase"), ("highlights", "not-in-phase")])
+        _, thread = self._spec_thread(out, "highlight:2")
+        self.assertEqual((thread["path"], thread["subject"], thread["phase"]), ("b.py", "file", 2))
+        self.assertTrue(out["highlights"][0]["fallback"])
+
+    def test_design_only_posts_no_highlight_even_with_lines(self):
+        verdict = self.scratch / "verdict.md"
+        verdict.write_text("## Comparison\n- `loaded` · match\n", encoding="utf-8")
+        states = self.scratch / "states.json"
+        states.write_text(json.dumps({"payload": {"states": [{"id": "loaded"}], "fingerprint": FP}}), encoding="utf-8")
+        build = self.scratch / "build"
+        build.mkdir()
+        with self._read():
+            out, _ = rt.run_pause(str(self.clone.path), "o/r", 5, self.head, "main", 2, None, str(self.body),
+                                  str(self.scratch / "d"), True, design_only=True, design_verdict=str(verdict),
+                                  design_target=FP, design_states=str(states), design_build=str(build),
+                                  highlights=self._lines("2 b.py:1 — x"))
+        self.assertEqual(out["highlights"], [])
+        self.assertTrue(out["spec_path"])
+
+    def test_a_later_phase_recuts_an_earlier_highlight_under_its_own_phase(self):
+        # Phase 2's accepted highlight on a.py's line 5, rooted before phase 1's fix moved that line: superseded.
+        old = dict(_pthread(6, "a.py", [5, 5], ["highlight:2"], state="superseded", head=self.p1a), phase=2)
+        self.threads.append(old)
+        with self._read():
+            out, _ = self._pause(phase=4, highlights=self._lines("4 b.py:1 — the new module"))
+        spec, successor = self._spec_thread(out, "highlight:2")
+        self.assertEqual((successor["supersedes"], successor["phase"], spec["phase"]), ("F6", 2, 4))
+        self.assertEqual(out["recut_highlights"], [2])
+        # Phase 4's walk counts its own highlight and F1's successor, never phase 2's re-cut.
+        self.assertEqual(out["waiting"], len(out["new"]) - 1)
+        self.assertEqual(sum(1 for t in out["new"] if t.get("phase") == 2), 1)
+        # Read back, the successor is in phase 2's walk and not phase 4's.
+        root = rt.stamp_root(successor["f"], self.head, successor["path"], successor["subject"],
+                             successor["start_line"], successor["line"], successor["flags"], "b",
+                             supersedes=successor["supersedes"], phase=successor["phase"])
+        read_back = {"phase": rt.parse_stamp(root)["phase"]}
+        self.assertTrue(rt.in_phase(read_back, 2))
+        self.assertFalse(rt.in_phase(read_back, 4))
+        # A `changes` decision reply on it: `changes-requested`, which phase 2's changes round reads.
+        comments = [{"marked": True, "trusted": True, "decision": None},
+                    {"marked": True, "trusted": True, "decision": "changes"}]
+        state, _ = rt.derive_state(comments, "pipeline", False, _never)
+        thread = dict(_pthread(successor["f"], successor["path"], None, successor["flags"], state=state),
+                      phase=read_back["phase"])
+        self.assertEqual([e["phase"] for e in rt.phase_changes([thread], [1, 2, 3, 4])], [2])
+
+    def test_review_post_stamps_the_pause_spec_with_each_roots_own_phase(self):
+        # The seam end to end: the spec `pause` writes, stamped by `gh_persist.py review-post` with no read.
+        import argparse
+
+        import gh_persist
+
+        self.threads.append(dict(_pthread(6, "a.py", [5, 5], ["highlight:2"], state="superseded", head=self.p1a),
+                                 phase=2))
+        with self._read():
+            out, _ = self._pause(phase=4, highlights=self._lines("4 b.py:1 — the new module"))
+        spec = json.loads(Path(out["spec_path"]).read_text(encoding="utf-8"))
+        for path in [spec["review_body"]] + [t["body"] for t in spec["threads"]]:
+            Path(path).write_text("text\n", encoding="utf-8")
+        review, stamped = gh_persist._stamp_review_spec(spec, argparse.ArgumentParser(), "https://github.com/o/r/pull/5")
+        phases = {tuple(t["flags"]): rt.parse_stamp(Path(path).read_text(encoding="utf-8"))["phase"]
+                  for t, path in stamped}
+        self.assertEqual(phases, {("highlight:4",): 4, ("highlight:2",): 2, ("plan:a.py",): 4})
+        self.assertEqual(rt.parse_stamp(Path(review).read_text(encoding="utf-8"))["phase"], 4)
+
+    def test_an_empty_highlights_file_still_takes_the_fallback(self):
+        with self._read():
+            out, _ = self._pause(highlights=self._lines())
+        _, thread = self._spec_thread(out, "highlight:2")
+        self.assertEqual((thread["path"], thread["subject"]), ("b.py", "file"))
+        self.assertTrue(out["highlights"][0]["fallback"])
+
+    def test_the_evaluators_flags_stamp_a_highlight_with_its_own_phase(self):
+        threads = self.scratch / "threads.json"
+        threads.write_text("[]", encoding="utf-8")
+        out, _ = rt.run_flags(str(self.clone.path), str(self.body), self._assess(), str(threads), "main", self.head,
+                              str(self.scratch / "f"), highlights=self._lines("3 b.py:1 — the new module"))
+        spec, thread = self._spec_thread(out, "highlight:3")
+        self.assertNotIn("phase", spec)
+        self.assertEqual(thread["phase"], 3)
+        # No fallback on the evaluator's path: a line it cannot anchor posts nothing.
+        out, _ = rt.run_flags(str(self.clone.path), str(self.body), self._assess(), str(threads), "main", self.head,
+                              str(self.scratch / "g"), highlights=self._lines("3 nope.py:1 — gone"))
+        self.assertEqual(out["new"], [])
+        self.assertEqual([r["reason"] for r in out["rejected"]], ["not-in-diff"])
+
+    def test_the_cli_takes_highlights_on_flags_and_pause(self):
+        lines = self._lines("2 b.py:1 — the new module")
+        with self._read():
+            with mock.patch.object(rt, "emit_ok") as emit, self.assertRaises(SystemExit):
+                rt.main(["pause", str(self.clone.path), "--repo", "o/r", "--pr", "5", "--head", self.head,
+                         "--base-ref", "main", "--phase", "2", "--assess", self._assess(), "--pr-body", str(self.body),
+                         "--scratch", str(self.scratch / "cli"), "--reasons-trusted", "true", "--highlights", lines])
+        payload = emit.call_args.kwargs["payload"]
+        self.assertEqual([h["phase"] for h in payload["highlights"]], [2])
+        threads = self.scratch / "threads.json"
+        threads.write_text("[]", encoding="utf-8")
+        with mock.patch.object(rt, "emit_ok") as emit, self.assertRaises(SystemExit):
+            rt.main(["flags", str(self.clone.path), "--pr-body", str(self.body), "--assess", self._assess(),
+                     "--threads", str(threads), "--base-ref", "main", "--head", self.head,
+                     "--scratch", str(self.scratch / "cli-f"), "--reasons-trusted", "false", "--highlights", lines])
+        self.assertEqual([h["phase"] for h in emit.call_args.kwargs["payload"]["highlights"]], [2])
+
+
 
 
 # ---------------------------------------------------------------------------

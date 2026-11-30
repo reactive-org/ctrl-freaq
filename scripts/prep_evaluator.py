@@ -1432,6 +1432,80 @@ def _sensitive_paths_fact(gate_root, base_ref):
     }
 
 
+def build_highlights(plan_text, pr_body, is_draft, threads_fact):
+    """``facts.highlights`` (#257): the evaluator's backstop for a highlighted phase that shipped with no highlight
+    thread. ``{available, phases: [{phase, title, category, commit, thread, reviewed}]}``, one entry per plan phase
+    that is highlighted and shipped. Pure but for reading the conversation file ``threads_fact`` names.
+
+    - **Highlighted**: a `code-shipping` phase whose normalised ``checkpoint`` is `highlight` (a `highlight` or legacy
+      `pause` line, `parse.parse_phases`), or ``None`` (no key, read as `highlight`) on a phase that is not the last
+      code-shipping one, which ends the session rather than highlighting. An operator or decision-only phase ships no
+      code to look at, so it is never listed.
+    - **Shipped**: a checked main row of the PR body's `## Phase tracker`, or, on a ready PR, every phase.
+    - ``category`` is the phase's ``checkpoint_category``; ``commit`` its tracker row's commit, else ``None``.
+    - ``thread`` is the ref (`F<n>`, else the root URL) of the live `highlight:<P>` chain head — a pipeline thread
+      carrying that key that no successor names and no trusted review retired, a `superseded` one included, since
+      `flags` posts its successor — else ``None``.
+    - ``reviewed`` is whether a trusted, marked review stamped with phase ``<P>`` exists (a phase review, a pre-#257
+      review pause's included): such a phase already had the look a highlight asks for.
+
+    S4.6 writes a `--highlights` site for each phase with ``thread`` null and ``reviewed`` false; picking the site
+    is its judgment. ``available`` is false when the thread read failed or did not run, and every ``thread`` /
+    ``reviewed`` is then ``None`` / false, never evidence. No plan, an unreadable ``## Phases`` or none: ``phases``
+    is ``[]``."""
+    available = bool((threads_fact or {}).get("available"))
+    try:
+        phases = parse.parse_phases(plan_text or "") if plan_text else []
+    except parse._PhasesMalformed:  # noqa: SLF001
+        phases = []
+    code = [ph.get("number") for ph in phases if ph.get("kind") == "code-shipping"]
+    last_code = code[-1] if code else None
+    rows = {row["phase"]: row for row in parse.scan_phase_tracker(pr_body or "").get("rows") or []
+            if row.get("checked") and row.get("sub_label") is None}
+    threads = list((threads_fact or {}).get("threads") or []) if available else []
+    reviews = []
+    conversation_path = (threads_fact or {}).get("conversation_path") if available else None
+    if conversation_path:
+        try:
+            reviews = json.loads(Path(conversation_path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            reviews = []
+    reviewed_phases = {c.get("phase") for c in reviews if isinstance(c, dict) and c.get("kind") == "review"
+                       and c.get("marked") and c.get("phase") is not None}
+    out = []
+    for ph in phases:
+        number = ph.get("number")
+        if ph.get("kind") != "code-shipping":
+            continue
+        checkpoint = ph.get("checkpoint")
+        if not (checkpoint == "highlight" or (checkpoint is None and number != last_code)):
+            continue
+        if is_draft and number not in rows:
+            continue
+        key = "highlight:%d" % number
+        head = next((t for t in threads if t.get("origin") == "pipeline" and key in (t.get("flags") or [])
+                     and t.get("superseded_by") is None and not t.get("retired")), None)
+        out.append({
+            "phase": number,
+            "title": ph.get("title"),
+            "category": ph.get("checkpoint_category"),
+            "commit": (rows.get(number) or {}).get("commit_sha"),
+            "thread": ("F%d" % head["f"] if head.get("f") is not None else head.get("url")) if head else None,
+            "reviewed": number in reviewed_phases,
+        })
+    return {"available": available, "phases": out}
+
+
+def _highlights_plan(issues, plans_by_issue):
+    """The plan text ``facts.highlights`` reads: the first issue in ``issues`` (``_design_source``'s order, the branch
+    issue first) with a present, unambiguous plan; ``None`` with none."""
+    for issue in issues or []:
+        plan = plans_by_issue.get(str(issue.get("number"))) or {}
+        if plan.get("present") and not plan.get("ambiguous") and plan.get("body_path"):
+            return Path(plan["body_path"]).read_text(encoding="utf-8")
+    return None
+
+
 def _rigor_record_fact(scan, polish_entries, trusted):
     """The level the PR was built at (#198): its body's `Rigor:` line (`parse.scan_rigor`), and the `## Polish`
     entries whose phase's counted level (`parse.rigor_of_phase`: the lowest level any of its passes ran, a pass on
@@ -1946,6 +2020,7 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
     # A design thread accepted against the record it was compared with still gates:
     # `design_clearance` sets each design thread's `design.adopted`, which the gate reads.
     design_fact = None
+    highlights_plan = None
     if pr_type != "epic-integration":
         # The branch's issue first; with no closing reference, it falls back only on a non-default base (every story
         # PR, and one the operator opened onto another branch, which the resolver continues).
@@ -1957,6 +2032,7 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
             if _forward_decision(design_decision["decision"], notices=design_decision.get("notices")):
                 return None
         design_issues, design_plans, design_envelopes = source
+        highlights_plan = _highlights_plan(design_issues, design_plans)
         design_fact = _build_design_facts(
             design_issues, design_plans, design_envelopes, scratch_dir,
             workspace_envelope["path"] if workspace_envelope is not None else None, facts["notices"],
@@ -1973,6 +2049,10 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
         _clearance_fact(design_fact, branch_issue, plans_by_issue.get(str(branch_issue))),
     )
     facts["review_threads"] = review_threads_fact
+    # The highlighted phases still owed a highlight thread (#257): S4.6's backstop. An epic-integration PR has none of
+    # its own (each story PR carried its phases), so its list is empty.
+    facts["highlights"] = build_highlights(highlights_plan, pr_body, bool(pr_envelope.get("isDraft")),
+                                           review_threads_fact)
     # A thread-cited dismissal counts only when the thread it cites confirms it (#145,
     # skills/_shared/review-threads.md §9): each entry's `thread` is re-derived from the threads just read,
     # on --refresh too. A dismissal citing no thread keeps `dismissals_trusted` (#139).

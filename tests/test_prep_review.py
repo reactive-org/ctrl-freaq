@@ -126,6 +126,11 @@ class OrderTests(unittest.TestCase):
                           (7, None)])
         self.assertEqual([pr.rank(t) for t in ordered], [1, 1, 2, 2, 3, 4, 5, 5, 6])
 
+    def test_a_highlight_ranks_with_design_sensitive_and_judgment(self):
+        # #257: a highlighted phase's own request to look at its code.
+        self.assertEqual(pr.rank(_t("unreviewed", f=1, flags=["highlight:2"])), 2)
+        self.assertEqual(pr.rank(_t("unreviewed", f=2, flags=["plan:x.py:3 — renamed"])), 3)  # the positive control
+
     def test_member_paths_are_at_head_names_and_a_renamed_single_file_keeps_its_excerpt(self):
         # Cold read C3: a successor on a renamed file carries its predecessor's raw key; the review shows the file once.
         renamed = {"subject": "file", "path": "lib/new.py", "flags": ["plan:lib/old.py", "plan:lib/new.py"]}
@@ -777,7 +782,24 @@ class AttachTests(PrepSandboxTestCase):
         self.assertIsNone(payload)
         self.assertEqual((decision["code"], decision["context"]["reason"]), ("WORKSPACE_MISMATCH", reason))
 
-    def test_a_checkout_ahead_of_the_pr_head_is_stale(self):
+    def test_a_checkout_ahead_of_the_pr_head_passes_and_judges_at_the_pr_head(self):
+        # #257: the review shares the worktree with a resolver that keeps building. A local commit past the PR head
+        # rewrites the anchored line before the prep runs; the excerpt still shows the code at `headRefOid`.
+        a = (self.worktree / "src/a.txt").read_text(encoding="utf-8").replace("line 41 rewritten", "line 41 LOCAL")
+        local = self._commit(self.worktree, {"src/a.txt": a})
+        self.threads = [_thread("T", [self._root(1, ["sensitive:src/a.txt"], rng=(41, 41))])]
+        payload, _, decision = self._build()
+        self.assertIsNone(decision)
+        self.assertEqual(payload["workspace"]["sha"], local)
+        self.assertEqual((payload["review"]["head"], payload["pr"]["head"]), (self.head, self.head))
+        self.assertEqual([i["key"] for i in payload["items"]], ["F1"])
+        text = Path(payload["items"][0]["excerpt"]["path"]).read_text(encoding="utf-8")
+        self.assertIn("+line 41 rewritten", text)
+        self.assertNotIn("LOCAL", text)
+
+    def test_a_checkout_behind_or_diverged_from_the_pr_head_is_still_stale(self):
+        self._git(self.worktree, "reset", "-q", "--hard", self.first)
+        self._mismatch(self._build(), "stale_checkout")
         self._commit(self.worktree, {"local.txt": "x\n"})
         self._mismatch(self._build(), "stale_checkout")
 

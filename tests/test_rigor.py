@@ -62,9 +62,9 @@ class StepsTests(unittest.TestCase):
             "fix_design": ("on", "precheck-only", "precheck-only"),
             "out_of_plan_triage": (True, True, False),
             "thread_sources": (
-                ["security", "design", "sensitive", "judgment", "out-of-plan", "routine", "plan"],
-                ["security", "design", "out-of-plan", "routine", "plan"],
-                ["security", "design"],
+                ["security", "design", "highlight", "sensitive", "judgment", "out-of-plan", "routine", "plan"],
+                ["security", "design", "highlight", "out-of-plan", "routine", "plan"],
+                ["security", "design", "highlight"],
             ),
             "pause_signals": ("all", "checkpoint-and-warning", "checkpoint-and-warning"),
         }
@@ -113,6 +113,16 @@ class StepsTests(unittest.TestCase):
 
     def test_full_thread_sources_are_every_flag_kind(self):
         self.assertEqual(set(rigor.STEPS["full"]["thread_sources"]), set(review_threads.FLAG_KINDS))
+
+    def test_the_source_list_is_the_flag_kinds_in_order(self):
+        # #257: the pinned pair — a kind added to one and not the other would be dropped at some level unseen.
+        self.assertEqual(rigor._ALL_THREAD_SOURCES, review_threads.FLAG_KINDS)
+
+    def test_every_level_keeps_highlight_threads(self):
+        # #257: a highlighted phase posts its highlight thread at every rigor level, `light` included.
+        for level in rigor.LEVELS:
+            with self.subTest(level=level):
+                self.assertIn("highlight", rigor.STEPS[level]["thread_sources"])
 
     def test_every_level_keeps_design_threads(self):
         # #206 [user decision 2026-11-14]: a design difference posts at every rigor level, so `--rigor` never

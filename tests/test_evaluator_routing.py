@@ -1460,7 +1460,7 @@ class DesignCheckTests(unittest.TestCase):
         self.assertIn("**The capture fails** (the tooling)", shared)
         self.assertIn("**The build does not reach a state** (the product)", shared)
         contract = " ".join((SKILL_DIR.parent / "_shared" / "review-threads.md").read_text(encoding="utf-8").split())
-        self.assertIn("Its `full` value holds all seven kinds", contract)
+        self.assertIn("Its `full` value holds all eight kinds", contract)
         self.assertIn("or has **withdrawn** the plan's design target", contract)
 
     def test_a_recheck_reruns_a_failed_comparison(self):

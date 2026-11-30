@@ -1,0 +1,14 @@
+[
+ {
+  "id": 7001,
+  "node_id": "IC_7001",
+  "user": {
+   "login": "alice"
+  },
+  "author_association": "MEMBER",
+  "body": "<!-- implementation-plan:v1 -->\n**Implementation plan** \u2014 #42 Widget flashes on cold start\n\n## Approach\n\nFix the widget in six phases.\n\n## Changes (file-level)\n\n- `widget.rb` \u2014 fixes the widget\n\n## Phases\n\n1. **Phase 1 \u2014 Data layer**\n   - kind: code-shipping\n   - ships: PR commits to the issue branch\n   - closes-dod: (none)\n   - deliverable: the data layer\n   - depends-on: (none)\n   - checkpoint: pause \u00b7 data\n2. **Phase 2 \u2014 Contract**\n   - kind: code-shipping\n   - ships: PR commits to the issue branch\n   - closes-dod: (none)\n   - deliverable: the contract\n   - depends-on: 1\n   - checkpoint: pause \u00b7 contract\n3. **Phase 3 \u2014 Plumbing**\n   - kind: code-shipping\n   - ships: PR commits to the issue branch\n   - closes-dod: (none)\n   - deliverable: the plumbing\n   - depends-on: 2\n   - checkpoint: continue\n4. **Phase 4 \u2014 Login**\n   - kind: code-shipping\n   - ships: PR commits to the issue branch\n   - closes-dod: (none)\n   - deliverable: the login\n   - depends-on: 3\n5. **Phase 5 \u2014 Billing**\n   - kind: code-shipping\n   - ships: PR commits to the issue branch\n   - closes-dod: (none)\n   - deliverable: billing\n   - depends-on: 4\n   - checkpoint: highlight \u00b7 money\n6. **Phase 6 \u2014 Proof**\n   - kind: code-shipping\n   - ships: PR commits to the issue branch\n   - closes-dod: (none)\n   - deliverable: the end-to-end proof\n   - depends-on: 5\n",
+  "created_at": "2026-01-03T00:00:00Z",
+  "updated_at": "2026-01-03T00:00:00Z",
+  "html_url": "https://github.com/o/r/issues/42#issuecomment-7001"
+ }
+]
