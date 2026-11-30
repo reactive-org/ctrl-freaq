@@ -513,6 +513,15 @@ class RenderCliTests(unittest.TestCase):
             self.assertTrue(parsed["full_rules"])
             self.assertEqual(parsed["blocks"]["blast-radius-judgment"], "## Judgment\nverdict: hold\n")
 
+    def test_a_failed_write_is_a_hard_failure_not_a_usage_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "no-such-dir" / "record.md"
+            result = self._run(["render", "--head", HEAD_A, "--verdict", "APPROVE", "--rigor", "full",
+                                "--inputs", "none", "--out", str(out)])
+            self.assertEqual(result.returncode, 1, msg=result.stdout + result.stderr)
+            self.assertEqual(result.stdout.strip(), "")
+            self.assertIn("cannot write", result.stderr)
+
     def test_a_malformed_argument_is_a_usage_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = str(Path(tmp) / "record.md")

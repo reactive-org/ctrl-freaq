@@ -41,7 +41,7 @@ Usage::
                             [--triage <path>] [--plan-threads <path>] --out <path>
 
 ``render`` is always ``ok``; a malformed argument or an unreadable block file is a usage error
-(exit 2, no envelope).
+(exit 2, no envelope), and a failed write of ``--out`` a hard failure (exit 1, stderr, no envelope).
 """
 
 import argparse
@@ -607,7 +607,9 @@ def main(argv):
     try:
         atomic.write_text(args.out, body, prefix=".verdict-record-")
     except OSError as exc:
-        parser.error("cannot write %s: %s" % (args.out, exc))
+        # A failed write is a hard failure (architecture.md §3), not a malformed invocation: exit 1, no envelope.
+        sys.stderr.write("carry_forward.py render: cannot write %s: %s\n" % (args.out, exc))
+        sys.exit(1)
     data = body.encode("utf-8")
     emit_ok(payload={
         "op": "render",

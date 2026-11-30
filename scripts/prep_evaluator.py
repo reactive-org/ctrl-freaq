@@ -1602,14 +1602,16 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
     #     workspace assertion below, whose WORKSPACE_MISMATCH says so; an empty rollup reads `pending`
     #     with CI_NOT_REGISTERED at step 6.
     ci_registered = True
+    head_reported = True
     if after_push is not None:
-        pr_envelope, pr_notices, pr_decision, _matched = _reread_until(
+        pr_envelope, pr_notices, pr_decision, head_reported = _reread_until(
             read_pr, pr_envelope, pr_notices, lambda env: env.get("headRefOid") == after_push,
             AFTER_PUSH_TRIES, AFTER_PUSH_DELAY,
         )
         if _forward_decision(pr_decision, notices=trust.untrusted_notices(pr_notices)):
             return None
-    if expect_ci:
+    # A head GitHub never reported is refused by the workspace assertion next, so its checks are not waited for.
+    if expect_ci and head_reported:
         pr_envelope, pr_notices, pr_decision, ci_registered = _reread_until(
             read_pr, pr_envelope, pr_notices, lambda env: bool(env.get("statusCheckRollup")),
             EXPECT_CI_TRIES, EXPECT_CI_DELAY,
@@ -2146,6 +2148,10 @@ def main(argv):
         parser.error(
             "--after-push takes the pushed head's full 40-character SHA, got %r" % args.after_push
         )
+    # Only the full run asserts the checkout, which is what reports a give-up (WORKSPACE_MISMATCH); a refresh
+    # would go on silently with the head GitHub still reports.
+    if args.after_push is not None and args.refresh:
+        parser.error("--after-push is the full run's (a base update's re-prep), never --refresh's")
     # The guard compares by exact string equality, so a short or empty SHA would read every head as
     # moved, or (empty) slip past the pin — refuse it as a usage error, before any gh call.
     if args.gated_head is not None and not re.fullmatch(r"[0-9a-f]{40}", args.gated_head):

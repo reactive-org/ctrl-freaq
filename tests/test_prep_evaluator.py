@@ -2586,9 +2586,13 @@ class BoundedRereadTests(PrepEvaluatorSandboxTestCase):
     """#255: `--after-push` and `--expect-ci` re-read the PR, bounded, with their delays patched to 0."""
 
     def _in_process(self, fixtures, wt, **kwargs):
+        # In-process, every `gh` the prep spawns resolves through this process's own PATH, so the shim-first
+        # environment the subprocess tests pass is installed here too: hermetic under `tests/run.py` and under a
+        # bare `python3 -m unittest`, which rewires nothing.
+        env = shimenv.intercepted_env(base_env=os.environ, extra={"GH_SHIM_FIXTURES": str(fixtures)})
         reads = mock.Mock(wraps=prep_evaluator.gh_pr_gather.build_pr_facts)
         out = io.StringIO()
-        with mock.patch.dict(os.environ, {"GH_SHIM_FIXTURES": str(fixtures)}), \
+        with mock.patch.dict(os.environ, env, clear=True), \
                 mock.patch.object(prep_evaluator.gh_pr_gather, "build_pr_facts", reads), \
                 mock.patch.object(prep_evaluator, "AFTER_PUSH_DELAY", 0), \
                 mock.patch.object(prep_evaluator, "EXPECT_CI_DELAY", 0), \
@@ -2624,6 +2628,23 @@ class BoundedRereadTests(PrepEvaluatorSandboxTestCase):
         envelope = _parse_one_envelope(stdout)
         self.assertEqual(envelope["status"], "needs_decision")
         self.assertEqual(envelope["decision"]["code"], "WORKSPACE_MISMATCH")
+
+    def test_an_after_push_give_up_waits_for_no_checks(self):
+        # The head GitHub never reported is refused next anyway, so `--expect-ci` adds no re-read on top. The fixture's
+        # rollup is empty (and its head the canned OID, never this checkout's), so a wait would re-read it every time.
+        wt = self._mk_ambient("88-fix-widget")
+        pushed = _git(["rev-parse", "HEAD"], wt)
+        fixtures = shimenv.fixture_case_dir("prep_evaluator_ci_none")
+        facts, stdout, reads = self._in_process(fixtures, wt, after_push=pushed, expect_ci=True)
+        self.assertIsNone(facts)
+        self.assertEqual(reads, 1 + prep_evaluator.AFTER_PUSH_TRIES)
+        self.assertEqual(_parse_one_envelope(stdout)["decision"]["code"], "WORKSPACE_MISMATCH")
+
+    def test_after_push_with_refresh_is_a_usage_error(self):
+        result = self._run(["88", "octo/widgets", "--refresh", "--after-push", "a" * 40])
+        self.assertEqual(result.returncode, 2, msg=result.stdout + result.stderr)
+        self.assertEqual(result.stdout.strip(), "")
+        self.assertIn("--after-push", result.stderr)
 
     def test_after_push_reads_once_when_github_already_reports_the_head(self):
         wt = self._mk_ambient("88-fix-widget")
