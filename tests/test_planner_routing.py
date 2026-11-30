@@ -2209,7 +2209,7 @@ class CheckpointPhaseKeyTests(unittest.TestCase):
             "Exactly `highlight · <category>`, `highlight` or `continue`",
             "a bare `highlight` reads as a highlight with no category",
             "Any other value is `PHASES_MALFORMED`",
-            "`pause · <category>` and a bare `pause` — the words every plan posted before #257 used — parse as `highlight` with the same category (or none)",
+            "`pause · <category>` and a bare `pause` — the words every plan posted before #257 used, a bare `pause` being how every plan authored before #219 reads — parse as `highlight` with the same category (or none)",
             "never write them",
             "An **absent** key means `highlight`",
             "When unsure, `highlight`",

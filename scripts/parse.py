@@ -974,7 +974,7 @@ _PHASE_SUB_ISSUE_RE = re.compile(r"^#(\d+)$")
 # `checkpoint:` values (plan-schema.md, "The `checkpoint:` phase key"): whether the resolver highlights
 # the phase for the operator's review once it ships — a merge-gating highlight thread, the session
 # building on (#257) — or just continues. `pause` is the legacy word for `highlight` (every plan posted
-# before #257) and reports as `highlight`, so no reader carries a `pause` branch. An absent line is
+# before #257) and reports as `highlight`, so no script reading this value carries a `pause` branch. An absent line is
 # `None`, which every reader treats as `highlight` — the stricter reading, as it was when it meant `pause`.
 _PHASE_CHECKPOINT_HIGHLIGHT = "highlight"
 _PHASE_CHECKPOINT_CONTINUE = "continue"
