@@ -240,7 +240,10 @@ class DesignRuleLanguageTests(unittest.TestCase):
         # #250: milestone updates follow the shared voice; their parsed first line and context tail keep their form.
         flat = " ".join(brief.split())
         self.assertIn("Write each update per <<voice_path>>; a first line another rule parses (`review requested:` / "
-                      "`review owed:`) and a resolver's `context:` tail keep their form.", flat)
+                      "`highlight:`) and a resolver's `context:` tail keep their form.", flat)
+        # #257: the resolver's two-line update is `highlight:`; `review owed:` is retired.
+        self.assertIn("one line each (a resolver's `highlight:` or an evaluator's `review requested:` update is two)", flat)
+        self.assertNotIn("review owed:", flat)
         # #245: the stage brief renders the contract: the brief prints before the card, its compact core in the question.
         self.assertIn('every card prints its brief before it and carries its compact core in its question, which opens '
                       'with "<<stage>> · #<<number>> · <step>"', brief)
@@ -287,17 +290,20 @@ class ContractTokenGateTests(unittest.TestCase):
 
 
 class ResolverReviewTests(unittest.TestCase):
-    """#155: a multi-phase resolver session stops at a review the operator does not continue past, or
-    where its own context rule ends it; the coordinator shows the resolver's context figure and never acts
-    on it, and the stage brief restates the thresholds `phase_review.py` owns."""
+    """#155, #257: a multi-phase resolver session keeps building past a highlighted phase and stops only
+    where its own context rule ends it, before an operator phase, or on `--pause`; the coordinator shows the
+    resolver's context figure and never acts on it, and the stage brief restates the thresholds
+    `phase_review.py` owns."""
 
-    def test_single_playbook_states_the_review_and_context_endings(self):
+    def test_single_playbook_states_the_highlight_and_context_endings(self):
         flat = " ".join((PLAYBOOKS_DIR / "single.md").read_text(encoding="utf-8").split())
         self.assertNotIn("stops at each `checkpoint: pause`", flat)
         self.assertNotIn("raises a look", flat)
-        self.assertIn("stops where it raises a review the operator does not continue past, where its context usage "
-                      "leaves no room for another phase", flat)
+        self.assertNotIn("does not continue past", flat)
+        self.assertIn("keeps building past a highlighted phase", flat)
+        self.assertIn("It stops where its context usage leaves no room for another phase", flat)
         self.assertIn("or after every phase with `--pause`", flat)
+        self.assertNotIn("ends at a checkpoint", flat)
 
     def test_the_brief_restates_the_thresholds_phase_review_owns(self):
         import phase_review
@@ -307,7 +313,9 @@ class ResolverReviewTests(unittest.TestCase):
         self.assertIn("`context: <share>% of auto-compact`", brief)
         self.assertIn("`context: no reading`", brief)
         self.assertNotIn("at a look", brief)
-        self.assertIn("at a review, the summary and provisional handoff printed with the Review card", brief)
+        # #257: no Review card, so no provisional handoff rides the card mirror.
+        self.assertNotIn("Review card", brief)
+        self.assertNotIn("provisional handoff", brief)
 
     def test_the_coordinator_never_acts_on_the_context_figure(self):
         spine = " ".join((PLAYBOOKS_DIR / SPINE).read_text(encoding="utf-8").split())
@@ -316,7 +324,8 @@ class ResolverReviewTests(unittest.TestCase):
 
 
 class ReviewSessionTests(unittest.TestCase):
-    """#172: a resolver's Review with Claude asks for a review session, which the coordinator starts on a button."""
+    """#172, #257: a resolver's `highlight:` update or an evaluator's `review requested:` asks for a review
+    session, which the coordinator starts on a button."""
 
     def setUp(self):
         self.router = _flat(ROUTER.read_text(encoding="utf-8"))
@@ -331,12 +340,23 @@ class ReviewSessionTests(unittest.TestCase):
             self.assertNotIn("disable-model-invocation", head, skill)
 
     def test_the_request_is_a_button_never_a_start_on_the_wake(self):
-        self.assertIn("a milestone update whose first line is `review requested: /ctrl-freaq:review #<N>[ --phase <P>] "
-                      "in <folder>` is relayed in one line and ends the turn with the button `Start review #<N>"
-                      "[ --phase <P>] in <routes.review>`", self.spine)
+        self.assertIn("an evaluator's update whose first line is `review requested: /ctrl-freaq:review #<N> in <folder>`, "
+                      "sent from its `Threads` card. Relay it in one line and end the turn with the button `Start review "
+                      "#<N> in <routes.review>`", self.spine)
         self.assertIn("never a start on that wake (router §3)", self.spine)
         self.assertIn("Act once per request — the card mirror carries the same line, never a second button", self.spine)
-        self.assertIn("starts the same way, on the button a resolver's or evaluator's `review requested:` update raises", self.router)
+        self.assertIn("starts the same way, on the button an evaluator's `review requested:` update raises, or a "
+                      "resolver's `highlight:` update raises beside the still-building resolver", self.router)
+
+    def test_a_highlight_is_a_non_blocking_button(self):
+        # #257: the resolver keeps building; each `highlight:` update gets its own button, none is held.
+        self.assertIn("a resolver's update whose first line is `highlight: /ctrl-freaq:review #<N> --phase <P> in "
+                      "<folder>` names a phase it highlighted and kept building past. Relay it in one line and end that "
+                      "wake's turn with the button `Start review #<N> --phase <P> in <routes.review>`", self.spine)
+        self.assertIn("It is non-blocking: the resolver never waits for it, each update gets its own button, and none "
+                      "is held for a later turn", self.spine)
+        self.assertIn("Nor does it hold a later stage: when the resolver ends, §4 offers the next step whether or not "
+                      "the review has run", self.spine)
 
     def test_a_review_sessions_start_report_sends_the_operator_there(self):
         # #245: the walk happens in the review session, so its one-line start report says to open it; no card.
@@ -348,34 +368,27 @@ class ReviewSessionTests(unittest.TestCase):
         self.assertIn("a review session: a Sonnet model at `medium`, since the review skill's own pin lasts only its turn",
                       self.spine)
 
-    def test_an_owed_review_is_held_for_the_next_step_and_never_runs_beside_the_resolver(self):
-        self.assertIn("A first line `review owed: /ctrl-freaq:review #<N> --phase <P> in <folder>` means the resolver is "
-                      "ending with that review unanswered", self.spine)
-        self.assertIn("raise no button on that wake, since the handoff follows", self.spine)
-        self.assertIn("It is spent once its review starts or the operator skips it", self.spine)
+    def test_the_owed_review_is_retired(self):
+        # #257: `review owed:`, its hold, its first-button rule and its spending retire with the Review card.
+        for text in (self.spine, self.router, self.brief):
+            self.assertNotIn("review owed:", text)
+            self.assertNotIn("skipping the review", text)
+        # The evaluator's request still holds every stage while its review runs.
         self.assertIn("While that review runs, start no stage for that issue; its end re-runs prep and takes §4", self.spine)
-        self.assertIn("the first button is `Start review #<N> --phase <P> in <routes.review>` and the second this step's "
-                      "own start, adding `, skipping the review`", self.spine)
-        self.assertIn("A held `review owed:` (§6) takes the place of that story's resolver start", self.spine)
-        self.assertIn("Each names a held `review owed:` (§6) and its command and folder, which spends it", self.spine)
-        self.assertIn("for an owed review (§6) no card waits, so `Done` and `Skip the review` each spend it and take §4",
-                      self.spine)
-        self.assertIn("on a `review owed:` `no stage waits on you: the coordinator offers resolver #<N> when you finish, and "
-                      "that run reads the decisions you record on the threads`", self.brief)
 
     def test_the_folder_is_the_script_fact(self):
         self.assertIn("(a story: its entry's `worktree.path`;", self.spine)
         self.assertIn("a folder the line names that differs from the fact is said so, and the fact wins", self.spine)
 
     def test_the_run_stage_fallback_never_stops_the_run_under_a_waiting_stage(self):
-        self.assertIn("for a review session (§6), `Done` (say the review ran, re-run prep, the waiting stage's card still "
-                      "waits) / `Skip the review` (say none started; the card still waits), never `Stop the run`",
+        self.assertIn("for a review session (§6), `Done` (say the review ran, re-run prep; an evaluator's card still "
+                      "waits, a resolver keeps building) / `Skip the review` (say none started), never `Stop the run`",
                       self.spine)
 
     def test_it_is_no_stage_and_counts_for_the_close_guard_and_the_archive_point(self):
         self.assertIn("It is no stage: `stage` and `next` do not change", self.spine)
-        self.assertIn("a review session beside the resolver or evaluator waiting at its card is no stage, so it falls outside "
-                      "this", self.router)
+        self.assertIn("a review session beside the resolver that keeps building, or the evaluator waiting at its card, is "
+                      "no stage, so it falls outside this", self.router)
         self.assertIn("at `stories` it joins that turn's one button, §4", self.spine)
         self.assertIn("is still running in that worktree (a review session this run started counts too)", self.router)
         self.assertIn("its review sessions included, by their start names", self.router)
@@ -391,9 +404,10 @@ class ReviewSessionTests(unittest.TestCase):
         self.assertIn("never answer a stage's card", self.brief)
         self.assertIn("The coordinator's address is the sender of the first message you receive", self.brief)
         self.assertIn("`<<number>>` its issue `<N>`", self.brief)
-        self.assertIn("`resolver #<N> waits at its phase-<P> Review card while you run, and reads the decisions you record "
-                      "on the threads` on a `review requested:` with `--phase`, without it `the evaluator of #<N> waits "
-                      "at its Threads card while you run", self.brief)
+        self.assertIn("`resolver #<N> keeps building while you run; its next pass reads the decisions you record on "
+                      "phase <P>'s threads and runs any change you ask for before it builds further` on a `highlight:`, "
+                      "and `the evaluator of #<N> waits at its Threads card while you run", self.brief)
+        self.assertNotIn("Review card", self.brief)
         self.assertIn("its end wakes no §2–§3 check: it writes no handoff", self.spine)
 
 

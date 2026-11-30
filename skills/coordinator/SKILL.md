@@ -57,7 +57,7 @@ The closed `stage` set, and what each asks for:
 | `needs-slicing` | start the slicer (an epic with no stories) |
 | `needs-plan` | start the planner — a story's in the epic worktree, after the sync when `next.sync_first` |
 | `needs-workspace` | the open, folded into the next stage's go-ahead → `--open <next.issue>` |
-| `resolving` | start the resolver (no PR yet, a draft: a session that ended at a checkpoint or a revision, or a ready PR whose base moved — `next.base_moved`) |
+| `resolving` | start the resolver (no PR yet, a draft: a session that ended before the last phase — `--pause`, its context, an operator phase — or a revision, or a ready PR whose base moved — `next.base_moved`) |
 | `pr-ready` | start the evaluator on `next.command`'s PR |
 | `merged-needs-close` | routine close, announced, once no stage runs in it → `--close <next.branch>` |
 | `stories` | act on every `epic.stories[]` entry's own `next`, as its gates allow (`epic.md` §2, spine §4) |
@@ -69,7 +69,7 @@ The closed `stage` set, and what each asks for:
 - **A stage session starts only on the operator's word, in this chat.** End the turn offering every
   start in one one-click button whose message carries the command **and** the absolute folder of
   each ("Start resolver #152 in /…/.worktrees/152-sort-by-date"; past its cap, spine §4) — or, when an open comes first, the
-  open that creates the folder (spine §4); the click is the go-ahead, each start a fresh session. A review session (`/ctrl-freaq:review`, the standalone tool, never a stage) starts the same way, on the button a resolver's or evaluator's `review requested:` update raises, or a resolver's `review owed:` update leads to (spine §4, §6).
+  open that creates the folder (spine §4); the click is the go-ahead, each start a fresh session. A review session (`/ctrl-freaq:review`, the standalone tool, never a stage) starts the same way, on the button an evaluator's `review requested:` update raises, or a resolver's `highlight:` update raises beside the still-building resolver (spine §6).
   Never start one on a turn a stage's message woke you for (its end or an update) — the host refuses
   it, and a standing instruction ("keep going through #155") can't stand in for the click; say so if
   asked for autopilot.
@@ -104,7 +104,7 @@ The closed `stage` set, and what each asks for:
   what the gates offer, or a reconciliation the evidence settles, is announced in one line. A
   judgment gate left with one credible option is announced, not asked; every card prints its brief before it and carries its compact core in its question.
 - **Holds nothing only in chat.** What a later stage needs is on GitHub, or the coordinator asks its owning stage to record it.
-- **One stage session at a time per issue** — a review session beside the resolver or evaluator waiting at its card is no stage, so it falls outside this; the coordinator writes no tracked file, runs no `git`
+- **One stage session at a time per issue** — a review session beside the resolver that keeps building, or the evaluator waiting at its card, is no stage, so it falls outside this; the coordinator writes no tracked file, runs no `git`
   on a work workspace, makes no GitHub write of its own but the target's `rigor:*` label (`gh_persist.py edit-labels`, on the operator's answer, to a level in `facts.rigor_offer.levels` — [`references/rigor.md`](references/rigor.md)), and never answers a stage's mirrored card.
 - **Faithful reporting.** Say which stage ran, what it claimed, what GitHub shows and every `attention`
   line, in one or two lines per wake; one asking the operator to act renders per the operator-task

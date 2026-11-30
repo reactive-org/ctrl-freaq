@@ -28,9 +28,9 @@ Background
   whose head lacks the base tip. Any other stage: drop this line>>.
 
 How to report — a coordinator session is driving this run, and the operator is watching it there
-- Send milestone updates to the coordinator as you go, one line each (a resolver's `review requested:` or `review owed:` update is two): when your prep finishes, at
+- Send milestone updates to the coordinator as you go, one line each (a resolver's `highlight:` or an evaluator's `review requested:` update is two): when your prep finishes, at
   each phase or review-loop milestone, and before any long-running step. Write each update per
-  <<voice_path>>; a first line another rule parses (`review requested:` / `review owed:`) and a resolver's
+  <<voice_path>>; a first line another rule parses (`review requested:` / `highlight:`) and a resolver's
   `context:` tail keep their form. A resolver ends each one
   with `context: <share>% of auto-compact`, its latest context-usage reading, or `context: no
   reading` on a host whose usage tool reports none; its context rule
@@ -45,9 +45,7 @@ How to report — a coordinator session is driving this run, and the operator is
 - Send your human-readable summaries to the coordinator too, each verbatim as its own message, as
   you produce each — skip any that isn't your stage's: the planner's `## Plan summary` once the plan is
   posted, before the `## Handoff`; the resolver's `## Plan summary` at session start, its Polish
-  digest alongside the `Polish` card, and its `## Session summary` before the `## Handoff` — at a
-  review, the summary and provisional handoff printed with the Review card reach you through the mirror,
-  so neither is sent again, and the handoff is sent on its own only if the session ends at the review; the
+  digest alongside the `Polish` card, and its `## Session summary` before the `## Handoff`; the
   evaluator's verdict and merge plan, before it merges or asks to.
 - Anything the operator must do themselves (a command to run, a manual step) goes on a card, never
   only in running output.
@@ -63,14 +61,14 @@ Scope
 
 ## The review brief
 
-A **Review with Claude** answer asks for a review session (`coordinate-spine.md` §6): the standalone review
-tool, run beside the stage waiting at its card. It is no stage, so it gets this brief instead, with
-`<<command>>` the `/ctrl-freaq:review #<N>[ --phase <P>]` the request named, `<<number>>` its issue `<N>`,
-`<<folder>>` the `routes.review` fact, and `<<waiting>>` `resolver #<N> waits at its phase-<P> Review card while you run, and reads the decisions you record on the threads` on a
-`review requested:` with `--phase`, without it `the evaluator of #<N> waits at its Threads card while you run, and reads the decisions you record on the threads`, and on a `review owed:` `no stage waits on you: the coordinator offers resolver #<N> when you finish, and that run reads the decisions you record on the threads`.
+A resolver's `highlight:` update, or an evaluator's **Review with Claude** answer on its `Threads` card, asks
+for a review session (`coordinate-spine.md` §6): the standalone review tool, run beside that stage. It is no stage,
+so it gets this brief instead, with `<<command>>` the `/ctrl-freaq:review #<N>[ --phase <P>]` the update named,
+`<<number>>` its issue `<N>`, `<<folder>>` the `routes.review` fact, and `<<waiting>>` `resolver #<N> keeps building while you run; its next pass reads the decisions you record on phase <P>'s threads and runs any change you ask for before it builds further` on a
+`highlight:`, and `the evaluator of #<N> waits at its Threads card while you run, and reads the decisions you record on the threads` on a `review requested:`.
 
 ```
-You are the in-chat review a stage's card asked for, in a coordinated pipeline run. Run
+You are the in-chat review a stage asked for, in a coordinated pipeline run. Run
 `<<command>>` — exactly that skill and argument — in this folder: <<folder>>
 
 Background

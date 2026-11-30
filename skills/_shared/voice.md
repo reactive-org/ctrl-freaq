@@ -46,7 +46,7 @@ Every operator-facing output follows these, whatever the persona:
 Some outputs carry tokens another rule, script or reader depends on: ids (`SEC-<n>`, `F<n>`, `P<phase>.<seq>`,
 `#<N>`), `file:line` evidence, verbatim quotes, and parsed lines — the handoff `**Why:**` line's evidence (a
 locked decision quoted verbatim, its `file:line`), a milestone update's parsed first line (`review requested:` /
-`review owed:`), the resolver's `context:` tail, every closed-set marker in
+`highlight:`), the resolver's `context:` tail, every closed-set marker in
 [`handoff-format.md`](handoff-format.md), and the announced-choice form `Did X because Y; say if you'd rather Z`.
 There the output's own contract wins: the token appears exactly as that contract spells it, and the voice
 governs only the words around it. An id an output's contract requires (`SEC-<n>`, `F<n>`, `P<phase>.<seq>`)
@@ -54,7 +54,7 @@ appears exactly as that contract spells it, with its name in the words around it
 marker or contract token is never altered to carry a name. "Keep internals out of prose" never drops an id, a
 `file:line` or a parsed line a contract requires. A reference an output's own template writes as a placeholder,
 on a line the operator reads and nothing parses, is not such a token: the session writes the pair there, on the
-same line — `phase <N>` on the `Review` card's `Decide:` and `Human review required` lines, a thread's `<key>` on
+same line — `phase <N>` on the resolver's phase-end line, a thread's `<key>` on
 the `Thread` card's `<key> · <seq> of <of> · <path>` line. A card's own definition fixes which lines it has and
 their order, never a bare reference. A card's `header`, capped by its card shape, and a command's arguments (`--phase <N>`) stay as their
 contract spells them. So does a relayed card's identity line ([`asking-the-user.md`](asking-the-user.md) "Relayed

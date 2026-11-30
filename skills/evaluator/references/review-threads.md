@@ -114,8 +114,9 @@ threads (`../../_shared/review-threads.md` §7).
 
 ## 2. Which code gets a thread
 
-`facts.review_threads` includes the resolver's pause threads (`phase` set, #170), which `flags` matches like its
-own: a live one gets no duplicate, a superseded one its one successor.
+`facts.review_threads` includes the resolver's phase-review threads (`phase` set, #170) and its highlight threads
+(`highlight:<N>`, #257), which `flags` matches like its own: a live one gets no duplicate, a superseded one its one
+successor, and a highlight matches on its key alone, wherever it is anchored.
 
 Run this step only on an `available` `facts.review_threads` read: without every thread, each flag looks
 new, and posting would duplicate live threads and reuse their `F` ids. A failed read
@@ -133,11 +134,22 @@ Write the model inputs, one line each, to files in `facts.scratch`:
   Leave out a deviation you match to a `facts.decided_deviations` entry when `facts.decided_deviations.trusted`
   holds — the operator decided it on a resolver card ([`../../_shared/review-threads.md`](../../_shared/review-threads.md)
   §12) — and list it in the review body instead (when no review posts, §5's PR summary carries it). Untrusted,
-  it keeps its line. Write it at every level, as the resolver's pause does: `flags --rigor` is the one filter
+  it keeps its line. Write it at every level, as the resolver's phase review does: `flags --rigor` is the one filter
   (`../../_shared/review-threads.md` §7, "Which kinds post"). A line whose path no `plan:<path>` key in `flags`' `new`,
   `matched` or `overflow` carries, and which `rejected` does not list, is one `--rigor` dropped: name each such line
   in S4 item 5's assessment in the verdict review (spine S5's body, which posts on every verdict), so nothing named
   goes unsaid.
+- `highlight-sites.txt` (#257) — the backstop for a highlighted phase that shipped with no highlight thread (a
+  resolver session that crashed or ran out of context before its phase review posted one). Only on an `available`
+  `facts.highlights`: for each `phases[]` entry whose `thread` is `null` and `reviewed` false, one line
+  `<phase> <path>:<line>[-<line>] — <what to look at>`, the site a line in the gated diff among the files that phase's
+  `## Changes (file-level)` entries name (any changed file of the phase when the plan names none in the diff), and
+  the text what the phase's category (`category`, a `null` one naming none) asks the operator to look at there. An
+  entry with `reviewed` true already had the look its pre-#257 pause review gave it and gets no line; one with a
+  `thread` is matched by `flags`. `flags` has no fallback site: a line it `rejected` is fixed and the call re-run,
+  never dropped. **Its file left the diff:** when `flags` `retired` a head `path-left-diff` whose ref is a
+  `facts.highlights` entry's `thread`, that phase is left with no highlight; add its line now, as for a `null`
+  `thread`, and run `flags` again — the second run's payload is the one §3 and §4 use.
 - `splits.txt` — for each batch chain head (every flag key `routine:`, `superseded_by` null), one `F<m> <path>`
   line per member its trusted human comments ask to split out, read from **every** such comment in that
   thread's `comments` in `facts.review_threads.threads_path` — never from `reply_reason` alone, which resets once
@@ -159,6 +171,7 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/review_threads.py flags "<facts.workspace.path>" \
   --reasons-trusted <facts.out_of_plan.reasons_trusted> --rigor <facts.rigor.level, or full on facts.rigor.full_rules> \
   [--security-sites "<facts.scratch>/security-sites.txt"] [--plan-threads "<facts.scratch>/plan-threads.txt"] \
   [--triage "<facts.scratch>/out-of-plan-triage.md"] [--splits "<facts.scratch>/splits.txt"] \
+  [--highlights "<facts.scratch>/highlight-sites.txt"] \
   [--design-verdict "<facts.scratch>/design-comparison.md" --design-sites "<facts.scratch>/design-sites.txt" \
    --design-target <facts.design.record.fingerprint> --design-states "<facts.scratch>/design-states.json" \
    --design-build "<facts.scratch>/design-build" \
@@ -202,7 +215,9 @@ posted or retired, and the run must not approve. Otherwise:
   reason}]`, `reason` only when the reasons are trusted; `null` on any other thread), `advisory` (a batch of
   tests and fixtures only, #181), `group` and `pattern` on a sensitive group, `riders` (`[{path, subject, reason}]`, the
   tests riding this thread, `reason` only when the reasons are trusted), `target`, `summary` and `design` on a design
-  thread, group or summary (#206, #241), and `body`, the path you write.
+  thread, group or summary (#206, #241), and `body`, the path you write. A highlight thread (`highlight:<N>` key,
+  #257) is exempt from the cap and stamped with its own phase `<N>`; the payload's `highlights` lists each one posted,
+  with every site's text.
 - `matched` — flags an existing chain head already covers; nothing posts for them.
 - `exempt` — out-of-plan files that get no thread, each `{path, rule: basename | generated}`; nothing posts for
   them. `generated_read: "failed"` (`OUT_OF_PLAN_GENERATED_UNREAD`) exempted nothing as generated this run, and
@@ -266,6 +281,10 @@ answer. Write no diff link and no closing instruction of your own (a successor's
   review walk shows this text, not an excerpt. **What to decide** is whether each listed departure is right for the
   product: one approval clears every difference listed, whatever the record's revision, and a reply naming a
   difference asks for it to be fixed instead. Captures are not shown on a summary.
+- **A highlight** (a `highlight:<N>` key, #257): say the plan highlighted phase `<N>` (its title and category, from
+  `facts.highlights`) and that it shipped with no highlight thread, then each place to look from the payload's
+  `highlights` entry for it (`texts`), and what you checked there at the gated head. **What to decide** is whether
+  phase `<N>`'s code is right as built: accept it, or ask for a change.
 - **A successor**: link the predecessor (`predecessor.url`) and say its code changed after it was posted,
   replied to or accepted (resolved, or by the operator's decision reply — contract §4, #169), or —
   for a batch re-cut while unresolved — which members joined or left it; for a human-opened one, quote
