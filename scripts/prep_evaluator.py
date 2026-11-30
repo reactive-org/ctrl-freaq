@@ -56,6 +56,13 @@ external processes any script may spawn are git/gh")::
                                              or any `unparsed` line: a typoed entry, a block
                                              outside the repo) forces `ask` too, never a hard
                                              exit or a decision code
+    carry_forward.build_carry_forward     -- `facts.carry_forward` (#255), on the full run with an
+                                             open PR: this account's `<!-- evaluator-verdict:v1 -->`
+                                             record from the PR thread already read, and whether
+                                             every commit since its head is a clean base-only
+                                             merge (git in the asserted worktree, no fetch) with
+                                             the judged issues, plans and rigor unchanged — a
+                                             script fact, since the evaluator made that merge
 
 Every executor exposes a **pure, non-emitting core** — ``build_*(...) -> (payload, notices,
 decision|None)`` — as of the S8 pattern lock (docs/specs/baseline.md §5): ``gh_pr_gather``,
@@ -70,7 +77,7 @@ retro's rule for S9+).
 Usage::
 
     prep_evaluator.py <pr-number> <owner/repo> [--root PATH] [--scratch-dir DIR] [--refresh]
-                      [--gated-head <40-char SHA>]
+                      [--gated-head <40-char SHA>] [--after-push <40-char SHA>] [--expect-ci]
 
 ``--root`` defaults to ``.`` and is normalized to the MAIN checkout via
 ``workspace._resolve_main_root`` — under v3 the session (and therefore the ambient cwd) sits
@@ -83,6 +90,14 @@ architecture.md §4: "prep supports --refresh and is re-run at the points where 
 ``--gated-head`` is the opening run's ``pr.headRefOid``, passed back on every later refresh so
 ``merge_guard.head_moved`` says whether the head changed since it was gated; absent, the gated
 head is this run's own head (never pass a refresh's head — that would disable the pin).
+``--after-push`` (#255) is the head a base update just pushed: the PR is re-read, a bounded
+``AFTER_PUSH_TRIES`` times ``AFTER_PUSH_DELAY`` seconds apart, until GitHub reports it as
+``headRefOid`` (GitHub can lag a push); on give-up the run goes on with what it read, and the
+workspace assertion's ``WORKSPACE_MISMATCH`` says so. ``--expect-ci`` (#255, full run or
+``--refresh``) is passed on a head just pushed whose checks may not have registered yet: while the
+rollup is empty the PR is re-read, ``EXPECT_CI_TRIES`` times ``EXPECT_CI_DELAY`` seconds apart, and
+an empty rollup after the last read is ``ci.class: pending`` with the ``CI_NOT_REGISTERED`` notice,
+never ``none``. These are the only timed waits in a prep, and both are bounded.
 
 Exit codes (architecture.md §3): 0 with the facts-block envelope present (``status`` is ``"ok"``
 or ``"needs_decision"``); 2 on a usage error (no envelope). Any other non-zero is an unclassified
@@ -93,12 +108,14 @@ import argparse
 import json
 import re
 import sys
+import time
 import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import branching  # noqa: E402  (the `<N>-<slug>` branch grammar — a story PR's story)
+import carry_forward  # noqa: E402  (the verdict record and the base-only-update fact, #255)
 import config_block  # noqa: E402  (import after sys.path setup, by necessity; in-process composition)
 import design_record  # noqa: E402  (the design record, the plan's citation and the build check, #206)
 import doc_catalogue  # noqa: E402  (the consuming repo's declared grounding docs)
@@ -174,6 +191,21 @@ _EPIC_BRANCH_RE = re.compile(r"^epic/\d+-.+$")
 # Same pattern with the epic number captured — a story PR names its epic in its own base ref, so the
 # epic is derivable without a search.
 _EPIC_BRANCH_NUMBER_RE = re.compile(r"^epic/(\d+)-.+$")
+
+# The bounded re-reads after a base update pushed a new head (#255). Module constants so the suite can
+# patch them; the delays are seconds before each re-read. `--after-push`: GitHub can lag a push, and a
+# stale `headRefOid` would make the workspace assertion refuse the checkout. `--expect-ci`: checks on a
+# just-pushed head may not have registered, and an empty rollup would read `none` and send the session
+# to the local gate. Five tries two seconds apart cover the push lag; ten fifteen seconds apart (about
+# 150 s) cover a slow CI provider's registration.
+AFTER_PUSH_TRIES = 5
+AFTER_PUSH_DELAY = 2
+EXPECT_CI_TRIES = 10
+EXPECT_CI_DELAY = 15
+
+# The notice an `--expect-ci` run carries when no check registered on the head after its last read: the
+# rollup reads `pending`, not `none`, and the evaluator's base-update procedure decides what follows.
+CI_NOT_REGISTERED = "CI_NOT_REGISTERED"
 
 
 
@@ -333,7 +365,9 @@ def _classify_ci_rollup(status_check_rollup):
     CLASSIFICATION only; prep never blocks/watches a pending rollup to settle it (v1's own rule:
     "Do NOT route this through the executor sub-agent ... run it from the main loop" — the v2 analogue is
     "not synchronously inside a one-shot prep script"; the evaluator playbook is what decides
-    whether/how to wait, using this fact as its starting point).
+    whether/how to wait, using this fact as its starting point). The one wait prep does make is
+    narrower (#255): with ``--expect-ci`` it re-reads the PR, bounded (``EXPECT_CI_TRIES``), until any
+    check has registered on a just-pushed head — never until one finishes.
     """
     if not status_check_rollup:
         return "none", []
@@ -1481,7 +1515,50 @@ def _sensitive_paths_attention(fact):
 # ---------------------------------------------------------------------------
 
 
-def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=None, gated_head=None):
+def _reread_until(read, pr_envelope, pr_notices, satisfied, tries, delay):
+    """``(pr_envelope, pr_notices, decision, satisfied)`` — re-read the PR with ``read()`` (a
+    ``gh_pr_gather.build_pr_facts`` call) while ``satisfied(pr_envelope)`` is false, at most ``tries``
+    times, sleeping ``delay`` seconds before each re-read (#255). A re-read's decision stops the loop and
+    is returned for the caller to forward. Never raises past ``read``."""
+    for _ in range(tries):
+        if satisfied(pr_envelope):
+            return pr_envelope, pr_notices, None, True
+        time.sleep(delay)
+        pr_envelope, pr_notices, decision = read()
+        if decision is not None:
+            return None, pr_notices, decision, False
+    return pr_envelope, pr_notices, None, satisfied(pr_envelope)
+
+
+def _issue_body(envelope):
+    """An issue gather envelope's body text, inline or spilled; ``""`` when absent."""
+    body = envelope.get("issue_body")
+    if body is None and envelope.get("issue_body_mode") == "path":
+        body = Path(envelope["issue_body_path"]).read_text(encoding="utf-8")
+    return body or ""
+
+
+def _carry_forward_issues(issues, plans_by_issue, issue_envelopes):
+    """The judged issues for the inputs digest (#255): ``[{number, body, plan_body}]`` over
+    ``_design_source``'s issue set — the closing issues, or with none on a non-default base the branch's
+    own issue — from the envelopes and plans already read. ``plan_body`` is the assembled plan, ``None``
+    when it is absent or ambiguous. An issue whose envelope was not read is left out."""
+    out = []
+    for issue in issues or []:
+        number = issue.get("number")
+        envelope = issue_envelopes.get(number)
+        if number is None or envelope is None:
+            continue
+        plan = plans_by_issue.get(str(number)) or {}
+        plan_body = None
+        if plan.get("present") and not plan.get("ambiguous") and plan.get("body_path"):
+            plan_body = Path(plan["body_path"]).read_text(encoding="utf-8")
+        out.append({"number": number, "body": _issue_body(envelope), "plan_body": plan_body})
+    return out
+
+
+def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=None, gated_head=None,
+                after_push=None, expect_ci=False):
     """Assemble the evaluator's complete facts block and return the envelope dict WITHOUT
     printing it (the testable core, mirroring gh_gather.run's split — main() does the printing).
     ``refresh`` re-derives PR state + CI classification + health-cache hit/miss + ``merge_guard``
@@ -1508,15 +1585,37 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
 
     # 1) PR facts (+ thread + the health-cache marker) — compose gh_pr_gather's pure core
     #    directly; its returned decision (AUTH_REQUIRED / MARKER_AMBIGUOUS) becomes prep's own.
-    pr_envelope, pr_notices, pr_decision = gh_pr_gather.build_pr_facts(
-        pr_number,
-        repo,
-        marker=HEALTH_CACHE_MARKER,
-        scratch_dir=scratch_dir,
-        cwd=cwd,
-    )
+    def read_pr():
+        return gh_pr_gather.build_pr_facts(
+            pr_number,
+            repo,
+            marker=HEALTH_CACHE_MARKER,
+            scratch_dir=scratch_dir,
+            cwd=cwd,
+        )
+
+    pr_envelope, pr_notices, pr_decision = read_pr()
     if _forward_decision(pr_decision, notices=trust.untrusted_notices(pr_notices)):
         return None  # already emitted — main() reads EXIT_OK regardless (needs_decision is exit 0)
+    # 1b) After a base update (#255): wait, bounded, for GitHub to report the pushed head, then for any
+    #     check to register on it. Neither wait gives up loudly: a head still behind reaches the
+    #     workspace assertion below, whose WORKSPACE_MISMATCH says so; an empty rollup reads `pending`
+    #     with CI_NOT_REGISTERED at step 6.
+    ci_registered = True
+    if after_push is not None:
+        pr_envelope, pr_notices, pr_decision, _matched = _reread_until(
+            read_pr, pr_envelope, pr_notices, lambda env: env.get("headRefOid") == after_push,
+            AFTER_PUSH_TRIES, AFTER_PUSH_DELAY,
+        )
+        if _forward_decision(pr_decision, notices=trust.untrusted_notices(pr_notices)):
+            return None
+    if expect_ci:
+        pr_envelope, pr_notices, pr_decision, ci_registered = _reread_until(
+            read_pr, pr_envelope, pr_notices, lambda env: bool(env.get("statusCheckRollup")),
+            EXPECT_CI_TRIES, EXPECT_CI_DELAY,
+        )
+        if _forward_decision(pr_decision, notices=trust.untrusted_notices(pr_notices)):
+            return None
 
     # 2) Workspace ASSERTION on the PR head branch (v3) — the operator opened the worktree
     #    (workspace-open) and started this session inside it; prep verifies the ambient checkout
@@ -1675,6 +1774,15 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
 
     # 6) CI rollup classification, PR-type detection, health-cache SHA compare.
     ci_class, ci_fail_checks = _classify_ci_rollup(pr_envelope.get("statusCheckRollup"))
+    ci_notices = []
+    if not ci_registered:
+        # `--expect-ci` and still no check after the last read (#255): `pending`, never `none`, so a head
+        # whose checks have not registered yet never sends the session to the local gate.
+        ci_class = "pending"
+        ci_notices.append(
+            "%s: no CI check registered on %s after %d re-reads; the rollup reads `pending`, not `none`"
+            % (CI_NOT_REGISTERED, pr_envelope.get("headRefOid"), EXPECT_CI_TRIES)
+        )
     # `root_branch` came from the repo API fetched above — never `workspace.default_branch`, which
     # would spawn git on the --refresh path whose contract is "never requires a root".
     pr_type = _detect_pr_type(
@@ -1797,7 +1905,8 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
         + _catalogue_attention(grounding_docs, DOC_CATALOGUE_ABSENT in catalogue_notices)
         + _catalogue_check_attention(catalogue_check)
         + epic_attention,
-        "notices": list(config_notices) + list(issue_gather_notices) + catalogue_notices + rigor_notices,
+        "notices": list(config_notices) + list(issue_gather_notices) + catalogue_notices + rigor_notices
+        + ci_notices,
     }
     if epic_facts is not None:
         facts["epic"] = epic_facts
@@ -1946,6 +2055,7 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
     # A design thread accepted against the record it was compared with still gates:
     # `design_clearance` sets each design thread's `design.adopted`, which the gate reads.
     design_fact = None
+    judged_issues = []
     if pr_type != "epic-integration":
         # The branch's issue first; with no closing reference, it falls back only on a non-default base (every story
         # PR, and one the operator opened onto another branch, which the resolver continues).
@@ -1961,7 +2071,21 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
             design_issues, design_plans, design_envelopes, scratch_dir,
             workspace_envelope["path"] if workspace_envelope is not None else None, facts["notices"],
         )
+        judged_issues = _carry_forward_issues(design_issues, design_plans, design_envelopes)
     facts["design"] = design_fact
+    # The base-only-update fact (#255): on the full run of an open PR only — `--refresh` reads no checkout,
+    # and any other state has no merge to gate. Its issue set is the design read's (the closing issues, or
+    # with none on a non-default base the branch's own issue: every story PR), so there is no second read.
+    # An epic-integration PR still has its record looked up, with no git call, so it can be replaced.
+    carry_fact = None
+    if pr_open and workspace_envelope is not None:
+        carry_fact, carry_notices = carry_forward.build_carry_forward(
+            workspace_envelope["path"], pr_envelope["baseRefName"], pr_envelope.get("headRefOid"), pr_type,
+            pr_envelope["number"], _load_thread(pr_envelope), current_user, judged_issues,
+            carry_forward.binding_paths_from(grounding_docs), rigor_fact, security, self_review, scratch_dir,
+        )
+        facts["notices"].extend(carry_notices)
+    facts["carry_forward"] = carry_fact
     # Every PR annotates its threads, so `threads[].design` is always present; `None` (no planned issue) adopts nothing.
     # When the branch names an issue the clearance reads that issue's fact: design threads are that issue's (the
     # resolver compared it), so a fact read for another closing issue — whose plan may cite no target, which reads as
@@ -2004,8 +2128,24 @@ def main(argv):
         help="the opening run's full 40-character pr.headRefOid; merge_guard.head_moved compares the "
         "current head to it",
     )
+    parser.add_argument(
+        "--after-push",
+        default=None,
+        help="the full 40-character head a base update just pushed (#255): re-read the PR, bounded, "
+        "until GitHub reports it",
+    )
+    parser.add_argument(
+        "--expect-ci",
+        action="store_true",
+        help="checks should register on this head (#255): re-read an empty rollup, bounded, and read "
+        "one still empty as `pending` with CI_NOT_REGISTERED",
+    )
     parser.add_argument("--cwd", default=None, help="explicit cwd for the repo-merge-config/user gh calls")
     args = parser.parse_args(argv)
+    if args.after_push is not None and not re.fullmatch(r"[0-9a-f]{40}", args.after_push):
+        parser.error(
+            "--after-push takes the pushed head's full 40-character SHA, got %r" % args.after_push
+        )
     # The guard compares by exact string equality, so a short or empty SHA would read every head as
     # moved, or (empty) slip past the pin — refuse it as a usage error, before any gh call.
     if args.gated_head is not None and not re.fullmatch(r"[0-9a-f]{40}", args.gated_head):
@@ -2022,6 +2162,8 @@ def main(argv):
         refresh=args.refresh,
         cwd=args.cwd,
         gated_head=args.gated_head,
+        after_push=args.after_push,
+        expect_ci=args.expect_ci,
     )
     if facts is None:
         # A needs_decision envelope was already emitted by build_facts (via a composed executor's

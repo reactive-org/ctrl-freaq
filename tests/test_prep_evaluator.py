@@ -33,6 +33,8 @@ Coverage matrix (S6 DoD):
 - Single-invocation budget: the shim's call count for one prep run is bounded (prd.md §9.2).
 """
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -41,6 +43,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / "scripts"
@@ -48,6 +51,7 @@ SCRIPT = SCRIPTS_DIR / "prep_evaluator.py"
 
 sys.path.insert(0, str(SCRIPTS_DIR))
 
+import carry_forward  # noqa: E402  (#255: the verdict record the carry-forward fixtures carry)
 import prep_evaluator  # noqa: E402  (import after sys.path setup, by necessity)
 import rigor  # noqa: E402  (the rigor label query the #198 fixtures answer)
 import review_threads  # noqa: E402  (#206: the design clearance the evaluator's fact feeds)
@@ -1808,6 +1812,8 @@ class RefreshModeTests(unittest.TestCase):
         # No checkout read, so no catalogue read — "we didn't look" is not "the repo declared none".
         self.assertEqual(envelope["grounding_docs"], [])
         self.assertEqual([item for item in envelope["attention"] if "catalogue" in item], [])
+        # #255: the base-only-update fact reads the checkout's history, so a refresh never computes it.
+        self.assertIsNone(envelope["carry_forward"])
 
     def test_refresh_still_re_derives_ci_and_health_cache(self):
         result = self._run(
@@ -2461,6 +2467,193 @@ class RigorFactTests(PrepEvaluatorSandboxTestCase):
         self.assertEqual(envelope["epic"]["residue"]["undecided_polish"],
                          [{"pr": 96, "id": "P1.1", "disposition": "unasked"}])
         self.assertTrue(any("undecided polish" in a for a in envelope["attention"]))
+
+
+class CarryForwardFactTests(PrepEvaluatorSandboxTestCase):
+    """#255: `facts.carry_forward` — this account's verdict record and whether the commits since its head
+    are a clean base-only update — composed on the full run of an open PR, with the judged issue set read
+    through `_design_source` (the branch's own issue on a story PR, which GitHub gives no closing reference)."""
+
+    VIEWER = "reviewer-bot"  # the fixtures' `api user`
+
+    def _run_mutated(self, fixture_case, mutate=None, extra_args=()):
+        wt = self._mk_ambient(self._head_branch_from_fixture(fixture_case))
+        fixtures = self._stamped_fixture(fixture_case, _git(["rev-parse", "HEAD"], wt))
+        if mutate is not None:
+            mutate(fixtures)
+        result = self._run(
+            ["88", "octo/widgets", "--root", str(self.root), "--scratch-dir", self.scratch] + list(extra_args),
+            extra_env={"GH_SHIM_FIXTURES": str(fixtures)}, cwd=str(wt),
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        envelope = _parse_one_envelope(result.stdout)
+        envelope_asserts.assert_full_envelope_conformance(envelope)
+        return envelope
+
+    @staticmethod
+    def _edit_json(path, change):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        change(data)
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def _add_record(self, head, inputs, association="MEMBER"):
+        body = carry_forward.render_record(head, "APPROVE", "full", False, inputs)
+
+        def mutate(fixtures):
+            self._edit_json(fixtures / "view_88.json", lambda view: view["comments"].append({
+                "id": "IC_node", "author": {"login": self.VIEWER}, "authorAssociation": association,
+                "body": body, "createdAt": "2026-12-01T00:00:00Z",
+                "url": "https://github.com/octo/widgets/pull/88#issuecomment-555",
+            }))
+        return mutate
+
+    def _story_branch(self):
+        _git(["fetch", "origin"], self.root)
+        _git(["branch", "epic/42-journal", "origin/main"], self.root)
+        _git(["push", "origin", "epic/42-journal"], self.root)
+
+    def test_a_base_only_update_holds_end_to_end(self):
+        wt = self._mk_ambient("88-fix-widget")
+        _write(wt / "app.py", "the PR's change\n")
+        _git(["add", "app.py"], wt)
+        _git(["commit", "-m", "the PR's change"], wt)
+        recorded = _git(["rev-parse", "HEAD"], wt)
+        _write(self.root / "other.txt", "a base commit\n")
+        _git(["add", "other.txt"], self.root)
+        _git(["commit", "-m", "base moves"], self.root)
+        _git(["push", "origin", "HEAD:main"], self.root)
+        _git(["fetch", "origin"], wt)
+        _git(["merge", "--no-ff", "--no-edit", _git(["rev-parse", "refs/remotes/origin/main"], wt)], wt)
+        head = _git(["rev-parse", "HEAD"], wt)
+
+        first = self._run_mutated("prep_evaluator_happy_standard")
+        fact = first["carry_forward"]
+        self.assertEqual(fact["reason"], "no-record")
+        self.assertEqual(fact["inputs_issues"], [42])
+        self.assertRegex(fact["inputs"], r"^[0-9a-f]{64}$")
+
+        second = self._run_mutated("prep_evaluator_happy_standard", self._add_record(recorded, fact["inputs"]))
+        fact = second["carry_forward"]
+        self.assertTrue(fact["holds"], fact)
+        self.assertEqual(fact["recorded_head"], recorded)
+        self.assertEqual([step["merge"] for step in fact["chain"]], [head])
+        self.assertEqual(fact["record"]["comment_id"], 555)
+        self.assertFalse(fact["security_skip"])  # no security record at the recorded head
+
+    def test_an_untrusted_record_is_skipped_with_a_notice(self):
+        envelope = self._run_mutated("prep_evaluator_happy_standard", self._add_record("a" * 40, "none", "NONE"))
+        fact = envelope["carry_forward"]
+        self.assertEqual((fact["reason"], fact["untrusted"]), ("no-record", 1))
+        self.assertTrue(any(n.startswith("MARKER_UNTRUSTED:") and "evaluator-verdict" in n
+                            for n in envelope["notices"]))
+
+    def test_a_story_pr_takes_the_branch_issue_and_its_edits_change_the_inputs(self):
+        self._story_branch()
+        base = self._run_mutated("prep_evaluator_story_no_closing")["carry_forward"]
+        self.assertEqual(base["inputs_issues"], [43])
+        self.assertRegex(base["inputs"], r"^[0-9a-f]{64}$")
+
+        def edit_body(fixtures):
+            self._edit_json(fixtures / "issue_43_view.json", lambda view: view.update(body=view["body"] + "\nmore"))
+
+        def edit_plan(fixtures):
+            def change(comments):
+                # A locked decision revised: the main comment's own section, which the assembled plan keeps (text
+                # appended after the `## Changes` stub would be replaced by the build part on assembly).
+                (plan,) = [c for c in comments if c["body"].startswith("<!-- implementation-plan:v1 -->")]
+                self.assertIn("- One service.", plan["body"])
+                plan["body"] = plan["body"].replace("- One service.", "- Two services.")
+            self._edit_json(fixtures / "issue_43_comments.json", change)
+
+        for name, mutate in (("body", edit_body), ("plan", edit_plan)):
+            with self.subTest(name):
+                edited = self._run_mutated("prep_evaluator_story_no_closing", mutate)["carry_forward"]
+                self.assertEqual(edited["inputs_issues"], [43])
+                self.assertNotEqual(edited["inputs"], base["inputs"])
+
+    def test_a_default_base_pr_with_no_closing_reference_reads_no_inputs(self):
+        envelope = self._run_mutated("prep_evaluator_default_base_no_closing", self._add_record("a" * 40, "f" * 64))
+        fact = envelope["carry_forward"]
+        self.assertEqual((fact["reason"], fact["inputs"], fact["inputs_issues"]), ("no-inputs", "none", []))
+
+    def test_a_short_after_push_sha_is_a_usage_error(self):
+        result = self._run(["88", "octo/widgets", "--after-push", "abc1234"])
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout.strip(), "")
+
+
+class BoundedRereadTests(PrepEvaluatorSandboxTestCase):
+    """#255: `--after-push` and `--expect-ci` re-read the PR, bounded, with their delays patched to 0."""
+
+    def _in_process(self, fixtures, wt, **kwargs):
+        reads = mock.Mock(wraps=prep_evaluator.gh_pr_gather.build_pr_facts)
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"GH_SHIM_FIXTURES": str(fixtures)}), \
+                mock.patch.object(prep_evaluator.gh_pr_gather, "build_pr_facts", reads), \
+                mock.patch.object(prep_evaluator, "AFTER_PUSH_DELAY", 0), \
+                mock.patch.object(prep_evaluator, "EXPECT_CI_DELAY", 0), \
+                contextlib.redirect_stdout(out):
+            facts = prep_evaluator.build_facts("88", "octo/widgets", root=str(self.root),
+                                               scratch_dir=self.scratch, cwd=str(wt), **kwargs)
+        return facts, out.getvalue(), reads.call_count
+
+    def test_reread_until_stops_at_the_first_satisfying_read(self):
+        reads = iter([({"headRefOid": "old"}, [], None), ({"headRefOid": "new"}, ["n"], None)])
+        with mock.patch.object(prep_evaluator.time, "sleep") as sleep:
+            env, notices, decision, ok = prep_evaluator._reread_until(
+                lambda: next(reads), {"headRefOid": "old"}, [], lambda e: e["headRefOid"] == "new", 5, 2)
+        self.assertEqual((env, notices, decision, ok), ({"headRefOid": "new"}, ["n"], None, True))
+        self.assertEqual(sleep.call_count, 2)
+        sleep.assert_called_with(2)
+
+    def test_reread_until_returns_a_reads_decision(self):
+        decision = {"code": "AUTH_REQUIRED"}
+        with mock.patch.object(prep_evaluator.time, "sleep"):
+            env, _notices, got, ok = prep_evaluator._reread_until(
+                lambda: (None, [], decision), {"statusCheckRollup": []}, [], lambda e: False, 3, 0)
+        self.assertEqual((env, got, ok), (None, decision, False))
+
+    def test_after_push_gives_up_into_the_workspace_mismatch(self):
+        # GitHub still reports the old head (the canned OID) while the checkout holds the pushed one.
+        wt = self._mk_ambient("88-fix-widget")
+        pushed = _git(["rev-parse", "HEAD"], wt)
+        fixtures = shimenv.fixture_case_dir("prep_evaluator_happy_standard")
+        facts, stdout, reads = self._in_process(fixtures, wt, after_push=pushed)
+        self.assertIsNone(facts)
+        self.assertEqual(reads, 1 + prep_evaluator.AFTER_PUSH_TRIES)
+        envelope = _parse_one_envelope(stdout)
+        self.assertEqual(envelope["status"], "needs_decision")
+        self.assertEqual(envelope["decision"]["code"], "WORKSPACE_MISMATCH")
+
+    def test_after_push_reads_once_when_github_already_reports_the_head(self):
+        wt = self._mk_ambient("88-fix-widget")
+        head = _git(["rev-parse", "HEAD"], wt)
+        facts, _stdout, reads = self._in_process(
+            self._stamped_fixture("prep_evaluator_happy_standard", head), wt, after_push=head)
+        self.assertEqual(reads, 1)
+        self.assertEqual(facts["pr"]["headRefOid"], head)
+
+    def test_expect_ci_reports_pending_after_the_last_empty_read(self):
+        wt = self._mk_ambient("88-fix-widget")
+        fixtures = self._stamped_fixture("prep_evaluator_ci_none", _git(["rev-parse", "HEAD"], wt))
+        facts, _stdout, reads = self._in_process(fixtures, wt, expect_ci=True)
+        self.assertEqual(reads, 1 + prep_evaluator.EXPECT_CI_TRIES)
+        self.assertEqual(facts["ci"]["class"], "pending")
+        self.assertTrue(any(n.startswith("CI_NOT_REGISTERED:") for n in facts["notices"]))
+
+    def test_without_expect_ci_an_empty_rollup_is_none_and_read_once(self):
+        wt = self._mk_ambient("88-fix-widget")
+        fixtures = self._stamped_fixture("prep_evaluator_ci_none", _git(["rev-parse", "HEAD"], wt))
+        facts, _stdout, reads = self._in_process(fixtures, wt)
+        self.assertEqual((reads, facts["ci"]["class"]), (1, "none"))
+        self.assertFalse(any(n.startswith("CI_NOT_REGISTERED:") for n in facts["notices"]))
+
+    def test_expect_ci_leaves_a_non_empty_first_read_alone(self):
+        wt = self._mk_ambient("88-fix-widget")
+        fixtures = self._stamped_fixture("prep_evaluator_happy_standard", _git(["rev-parse", "HEAD"], wt))
+        facts, _stdout, reads = self._in_process(fixtures, wt, expect_ci=True)
+        self.assertEqual((reads, facts["ci"]["class"]), (1, "green"))
+        self.assertFalse(any(n.startswith("CI_NOT_REGISTERED:") for n in facts["notices"]))
 
 
 if __name__ == "__main__":
