@@ -2227,6 +2227,19 @@ class PhaseContinuationTests(unittest.TestCase):
         # R3.1: prep keeps only the latest `Interrupted:` record, so a wrap-up carries held notes in its build record.
         self.assertIn("`…; notes held for phase <P>: <notes comment url>`", self.flat)
         self.assertIn("A `note` naming `notes held for phase <P>: <url>` holds those notes again", self.flat)
+        # Cold read (phase 3): a terminating answer posts no phase review, so it never records `; highlighted:`.
+        self.assertIn("a terminating answer never does, since no phase review posts on one", self.flat)
+        record = " ".join((REPO_ROOT / "skills" / "_shared" / "review-loop-record.md").read_text(encoding="utf-8").split())
+        self.assertIn("all but a terminating answer add `; highlighted: <trigger>`", record)
+        # A revision run with a changes-requested thread is not a changes round at S1 either.
+        self.assertIn("or, with a phase still unshipped, a non-empty `facts.phase_changes`", spine)
+        # §5 and §4 of review-level know a changes round makes no shipped-diff call.
+        self.assertIn("— a changes round excepted ([`phase-continuation.md`](phase-continuation.md) §4.1 step 5", level)
+        self.assertIn("(a changes round makes none:", level)
+        self.assertNotIn("changes-required pass", level)
+        # Notes held for several phases survive the one-latest-record rule; the round names the cursor's next phase.
+        self.assertIn("the lowest phase notes are held for, when there are several", self.flat)
+        self.assertIn("naming the tracker cursor's next phase (§1), never `<P>+1`", self.flat)
         # R3.7: a GitHub-triggered round announces itself when S4 selects it.
         self.assertIn("`**Reworking Phase <P> — <title>** · changes asked on <F ids>[ · notes <url>]`", self.flat)
         self.assertNotIn("a terminating answer, the 90% wrap-up) → post the pending-round record", self.flat)

@@ -145,7 +145,8 @@ them.
 - **`## How to revert`**: the revert of the merge, plus every step a revert alone does not undo, such as a migration
   or data change, a config or flag, or a published artifact. When there is none, say so.
 
-Write both at S5.2, from the §2 call and, on a non-final pass, the §5 call, which runs before the PR-body write, so
+Write both at S5.2, from the §2 call and, on a non-final pass, the §5 call, which runs before the PR-body write (a changes round makes none:
+[`phase-continuation.md`](phase-continuation.md) §4.1 step 5, so its refresh reads its loop-entry §2 payload), so
 they cite every path the phase shipped, its fix rounds' commits included. Fresh mode writes them into the staged
 `pr.md` before `create-pr` (`resolve-spine.md` S5 lists the sections). Each later phase rewrites both with the PR-body
 write it already makes, so they describe the whole PR as it stands, not only the latest phase.
@@ -167,7 +168,7 @@ Rigor: <level>[ · phase <N> <passes>[, phase <M> <passes>…]]
 - **A phase's list renders** only when one of its passes is not a plain pass at the head level, so a PR whose every pass
   ran at one level carries `Rigor: <level>` alone.
 
-Every pass's S5.2 PR-body write (fresh mode: the staged `pr.md`; the epic integration PR, whose body is `epic.md`'s own and always `full`, carries none) refreshes it, a changes-required pass and a revision
+Every pass's S5.2 PR-body write (fresh mode: the staged `pr.md`; the epic integration PR, whose body is `epic.md`'s own and always `full`, carries none) refreshes it, a changes round and a revision
 run included, by running over the body it has just staged, last, before the write:
 
 ```bash
@@ -205,7 +206,7 @@ its own.
 
 The highlight decision reads the same signals over what the phase actually shipped: the pass's review range plus
 everything its fix rounds committed. After S5.2's push, and before its PR-body write and the loop comment, a **non-final** pass
-runs the §2 call again with **the same range flag this pass's S5.1 call used** (`--since <sha>`, or
+— a changes round excepted ([`phase-continuation.md`](phase-continuation.md) §4.1 step 5: it takes no checkpoint) — runs the §2 call again with **the same range flag this pass's S5.1 call used** (`--since <sha>`, or
 `--base-ref <facts.workspace.base_ref>` when that base was the branch).
 
 The judgment follows §2's **Order**, read from the pass's `steps.judgment`. When it is true (the `full` value) and

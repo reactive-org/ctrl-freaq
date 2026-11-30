@@ -23,7 +23,7 @@ an advisory batch, which holds no approval). Every notice follows (`REVIEW_THREA
 `REVIEW_EXCERPTS_UNAVAILABLE`, `THREAD_PERMISSION_UNAVAILABLE`, `MARKER_UNTRUSTED`, `PAUSE_REVIEW_NOT_FOUND`,
 `REVIEW_CAPTURE_UNSTAGED`, `REVIEW_COMPARE_PAGE_UNWRITTEN`), since each qualifies what follows. In **phase mode**
 (`facts.phase` set) the phase review's bodies come next, each verbatim under the heading `Phase review — phase <P>`:
-context that asks for no decision and gets no card. A resolver may still be building beside this session (#257): its later pushes change nothing this review shows or records, which is all judged at `<head>`. Then the **agenda**,
+context that asks for no decision and gets no card. A resolver may still be building beside this session (#257): its later pushes change nothing this review records or what prep staged, all judged at `<head>`, but discussion reads the shared checkout (§2 step 4), which may already hold the resolver's later work: when an answer turns on code the PR head may not carry, say so. Then the **agenda**,
 one line per item, `<seq>. <key> · <path> — <its kind>`, the kind from its rank in plain words: a security finding · a design difference (the build shows a recorded state differently from the approved design) · a design summary (the departures from the approved design the build declared, or the plan or the operator agreed, to approve at once) · a review-level raise (a sensitive path, or the blast-radius judgment) · a plan deviation · a file the plan never named · a thread no pipeline flag names (your own, answered, or the pipeline's re-post of one) · the routine batch.
 
 ## 2. Each item

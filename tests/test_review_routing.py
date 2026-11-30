@@ -262,7 +262,7 @@ class PhaseModeTests(unittest.TestCase):
             self.assertNotIn(retired, self.flow, retired)
             self.assertNotIn(retired, self.router, retired)
         # A resolver building beside the review pushes: that changes nothing already recorded.
-        self.assertIn("its later pushes change nothing this review shows or records", self.flow)
+        self.assertIn("but discussion reads the shared checkout (§2 step 4), which may already hold the resolver's later work", self.flow)
         self.assertIn("it changes nothing already recorded, and a `changes` answer stays `changes-requested` until "
                       "the resolver's round replies", self.flow)
         self.assertIn("a checkout ahead of it — a resolver's unpushed commits — passes", self.router)

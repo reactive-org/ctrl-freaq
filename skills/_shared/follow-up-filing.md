@@ -171,7 +171,7 @@ design-check Review card), are where an operator reacts to a user interface. A
   one item and one checkable bullet. Type hint `incomplete-feature`: the doc exists, or should, and lacks
   the convention.
 - **The item.** The operator's words, quoted; where they said it — `design session` or
-  `phase <N> review` (the review tool, on a phase walk or a design item of phase `<N>`; `PR review` outside one); and the target doc. The target is the first `role: ui-design` entry of the repo's
+  `phase <N> review` (the review tool, on a `--phase <N>` walk; `PR review` outside one); and the target doc. The target is the first `role: ui-design` entry of the repo's
   `<!-- doc-catalogue -->` in declaration order (a `kind: dir` entry names the directory, and the
   follow-up's own plan picks the member file) — the designer and the review tool read it from `facts.ui_design`. An entry the catalogue declares but the repo has not committed (`present:
   false`) still names its declared path, which the follow-up's PR creates. With no such entry, the item says the repo declares none, and that its PR

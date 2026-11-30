@@ -140,8 +140,9 @@ Checkpoint: phase <N> · <continue|highlight|end|changes> — <why>
 authored before #219) or `no checkpoint key` (the key absent) — each warning sign (the card's header, the record's
 heading, `budget` for that exit, or `left open: <R ids>` for a defect the pass left open), and the S5.2 call's `why`
 when it raised. `end` names which ending: `--pause`, the terminating answer, §1's operator-phase hard stop, or
-`context` (with the reading's share), each with `; highlighted: <trigger>` when a trigger also held, so the record
-shows the phase review §2.2 posted. A changes round records `changes — <F ids>[; notes <url>]` under its own phase
+`context` (with the reading's share). A `--pause`, operator-phase or `context` end adds `; highlighted: <trigger>`
+when a trigger also held, so the record shows the phase review §2.2 posted; a terminating answer never does, since
+no phase review posts on one. A changes round records `changes — <F ids>[; notes <url>]` under its own phase
 (§4.1). The shape is
 [`../../_shared/review-loop-record.md`](../../_shared/review-loop-record.md)'s, whose reader skips the line.
 
@@ -410,7 +411,8 @@ its notes as `reply_reason`), or chat notes named `<P>` (§4.4). It never stops 
    `Checkpoint: phase <P> · changes — <F ids>[; notes <url>]`, the threads get their replies (which re-base them,
    the contract's §6), and S6 re-projects `<P>`'s tracker row and DoD ticks onto the new head.
 6. **After the push**, print `**Phase <P> — <title> changes pushed** · <link from the round's base to the new head> ·
-   answered: <F ids>[ · notes <url>]` and the continuation clause (§4), and the `end` reading decides: `under` with
+   answered: <F ids>[ · notes <url>]` and the continuation clause (§4), naming the tracker cursor's next phase (§1),
+   never `<P>+1`, and the `end` reading decides: `under` with
    no crossing projection → §5, whose next prep may find another changes round; `finish`, `wrap` or a crossing
    projection → a `context` end (§4's `end` shape: the summary, the handoff). The push has happened, so this is a
    normal `context` end, never an interruption.
@@ -519,7 +521,8 @@ retire a record by its closed PR or report `head_contains`.
 - `kind: build`, not `facts.revision.active`, not `head_contains` (the local commits are gone) → rebuild the
   phase from `facts.workspace.upstream_sha`, and say so in one line.
 - `kind: changes` → the changes round (§4.1 steps 3–6): its change set the notes from the comment the record's
-  `note` links (or `threads only`) and `facts.phase_changes`' threads for that phase, `facts.interrupted.entry` as
+  `note` links (or `threads only`) and `facts.phase_changes`' threads for that phase (a `notes held for phase <Q>: <url>`
+  clause in the note holds those notes again for `<Q>`, §4.4), `facts.interrupted.entry` as
   step 5's base and step 6's link base. With `head_contains`, step 5 continues from the local wip commits; otherwise
   it starts from `facts.workspace.upstream_sha`, said in one line — the same rule as `build`. Steps 3 and 4 run no
   loop, so before an empty change set's one line (nothing asked for any more) or step 4's re-route, post the
@@ -554,7 +557,9 @@ request becomes changes-required notes:
   changes round at the next pass's start (§4.1), the pass after the current phase ships. Never run `<P>`'s round
   inline mid-phase — its fix would land inside the current phase's review scope.
 - **The session ends before the held round runs** at a pushed phase (a `context` end, `--pause`, a hard stop, a
-  terminating answer) → post the pending-round record for `<P>` on the PR: the marker, `## Review loop — phase <P>`,
+  terminating answer) → post the pending-round record for `<P>` — the lowest phase notes are held for, when there are
+  several, its note naming every other held notes comment's URL (`…; notes held for phase <Q>: <url>`), which the
+  resumed round holds again, since prep keeps only the latest record — on the PR: the marker, `## Review loop — phase <P>`,
   `Interrupted: phase <P> @ <40-hex pushed head> · changes from <40-hex pushed head> — <notes comment url>` and
   `Review runs: phase <P> · 0 · interrupted`, through `gh_persist.py comment` as §4.2 step 3 does, then delete the
   file. The next session's `facts.interrupted` resumes it (§4.3). It is the existing `changes` record; no other
@@ -562,7 +567,7 @@ request becomes changes-required notes:
 - **A 90% wrap-up** with notes held → post no pending-round record: prep keeps only the latest `Interrupted:` record
   (the last one wins), and the wrap-up's own `build` record must survive, since its unpushed commits are the current
   phase's work. Name the notes in that record's `<where it stopped>` instead — `…; notes held for phase <P>: <notes
-  comment url>` — and §4.3's build resume holds them again for `<P>`'s round once the current phase ships.
+  comment url>`, one such clause per held phase — and §4.3's build resume holds them again for `<P>`'s round once the current phase ships.
 
 ### The `## Session summary` block
 
