@@ -365,7 +365,7 @@ def _classify_ci_rollup(status_check_rollup):
     CLASSIFICATION only; prep never blocks/watches a pending rollup to settle it (v1's own rule:
     "Do NOT route this through the executor sub-agent ... run it from the main loop" — the v2 analogue is
     "not synchronously inside a one-shot prep script"; the evaluator playbook is what decides
-    whether/how to wait, using this fact as its starting point). The one wait prep does make is
+    whether/how to wait, using this fact as its starting point). The one CI wait prep does make is
     narrower (#255): with ``--expect-ci`` it re-reads the PR, bounded (``EXPECT_CI_TRIES``), until any
     check has registered on a just-pushed head — never until one finishes.
     """
@@ -802,10 +802,7 @@ def _story_set_facts(epic_number, envelope):
     two-tier read — shared by the story route and the epic-integration route. `stories_source` reads
     the checklist half as every filed bullet, and an epic with no stories as `checklist`."""
     sub_issues = envelope.get("sub_issues") or []
-    epic_body = envelope.get("issue_body")
-    if epic_body is None and envelope.get("issue_body_mode") == "path":
-        epic_body = Path(envelope["issue_body_path"]).read_text(encoding="utf-8")
-    read, _decision = story_set.read(sub_issues, epic_body or "")
+    read, _decision = story_set.read(sub_issues, _issue_body(envelope))
     stories = story_set.closed_view(read)
     stories_source = (
         story_set.source(read["native"], story_set.filed(read["checklist_raw"]))
@@ -1716,10 +1713,7 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
             sys.exit(1)
         issue_gather_notices.extend(issue_envelope.get("notices") or [])
         issue_envelopes[issue_number] = issue_envelope
-        issue_body = issue_envelope.get("issue_body")
-        if issue_body is None and issue_envelope.get("issue_body_mode") == "path":
-            issue_body = Path(issue_envelope["issue_body_path"]).read_text(encoding="utf-8")
-        dod_list, dod_decision = _parse_closing_issue_dod(issue_body or "", issue_number)
+        dod_list, dod_decision = _parse_closing_issue_dod(_issue_body(issue_envelope), issue_number)
         if dod_decision is not None:
             emit_needs_decision(dod_decision)
             return None
@@ -2081,10 +2075,13 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
     # An epic-integration PR still has its record looked up, with no git call, so it can be replaced.
     carry_fact = None
     if pr_open and workspace_envelope is not None:
+        binding_paths = carry_forward.binding_paths_from(
+            grounding_docs, doc_catalogue.catalogue_hosts(workspace_envelope["path"])
+        )
         carry_fact, carry_notices = carry_forward.build_carry_forward(
             workspace_envelope["path"], pr_envelope["baseRefName"], pr_envelope.get("headRefOid"), pr_type,
             pr_envelope["number"], _load_thread(pr_envelope), current_user, judged_issues,
-            carry_forward.binding_paths_from(grounding_docs), rigor_fact, security, self_review, scratch_dir,
+            binding_paths, rigor_fact, security, self_review, scratch_dir,
         )
         facts["notices"].extend(carry_notices)
     facts["carry_forward"] = carry_fact
@@ -2152,6 +2149,10 @@ def main(argv):
     # would go on silently with the head GitHub still reports.
     if args.after_push is not None and args.refresh:
         parser.error("--after-push is the full run's (a base update's re-prep), never --refresh's")
+    # The re-prep after a base update is the new opening run, so its own head is the gated head: an old pin passed
+    # with it would read every head as moved.
+    if args.after_push is not None and args.gated_head is not None:
+        parser.error("--after-push is the new opening run's: pass no --gated-head with it")
     # The guard compares by exact string equality, so a short or empty SHA would read every head as
     # moved, or (empty) slip past the pin — refuse it as a usage error, before any gh call.
     if args.gated_head is not None and not re.fullmatch(r"[0-9a-f]{40}", args.gated_head):

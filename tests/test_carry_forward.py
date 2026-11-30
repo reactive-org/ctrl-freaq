@@ -181,15 +181,36 @@ class InputsDigestTests(unittest.TestCase):
 
 
 class BindingPathsTests(unittest.TestCase):
-    def test_binding_files_dir_members_and_the_catalogue_file(self):
+    def test_binding_entries_normalized_and_the_catalogue_file(self):
         entries = [
-            {"path": "docs/prd.md", "authority": "binding", "kind": "file"},
-            {"path": "docs/arch", "authority": "binding", "kind": "dir", "members": ["docs/arch/a.md"]},
+            {"path": "./docs/prd.md", "authority": "binding", "kind": "file"},
+            {"path": "docs/arch/", "authority": "binding", "kind": "dir", "members": ["docs/arch/a.md"]},
+            {"path": "docs/gone", "authority": "binding", "kind": None},  # removed: no kind at the new head
             {"path": "docs/notes.md", "authority": "informative", "kind": "file"},
         ]
         self.assertEqual(carry_forward.binding_paths_from(entries),
-                         {"docs/README.md", "docs/prd.md", "docs/arch/", "docs/arch/a.md"})
+                         {"docs/README.md", "docs/prd.md", "docs/arch", "docs/gone"})
         self.assertEqual(carry_forward.binding_paths_from(None), {"docs/README.md"})
+
+    def test_the_hosts_replace_the_catalogue_file_default(self):
+        self.assertEqual(carry_forward.binding_paths_from(None, ["docs/README.md", "./docs/cat.md", "/abs.md"]),
+                         {"docs/README.md", "docs/cat.md"})
+
+
+class CatalogueHostsTests(unittest.TestCase):
+    def _hosts(self, files):
+        with tempfile.TemporaryDirectory() as tmp:
+            for path, text in files.items():
+                (Path(tmp) / path).parent.mkdir(parents=True, exist_ok=True)
+                (Path(tmp) / path).write_text(text, encoding="utf-8")
+            return carry_forward.doc_catalogue.catalogue_hosts(tmp)
+
+    def test_every_include_candidate_counts_normalized_and_in_root(self):
+        hosts = self._hosts({"docs/README.md": "See @./docs/cat.md and @docs/other.md and @/etc/abs.md\n"})
+        self.assertEqual(hosts, ["docs/README.md", "docs/cat.md", "docs/other.md"])
+
+    def test_no_readme_is_the_catalogue_file_alone(self):
+        self.assertEqual(self._hosts({}), ["docs/README.md"])
 
 
 class _Sandbox(unittest.TestCase):
@@ -210,6 +231,8 @@ class _Sandbox(unittest.TestCase):
         self.write("docs/prd.md", "# PRD\n")
         self.write("docs/README.md", "# Docs\n")
         self.write("docs/notes.md", "notes\n")
+        self.write("docs/arch/a.md", "spoke\n")
+        self.write("docs/cat.md", "catalogue block lives here\n")
         self.commit("seed")
         self.git("push", "origin", "HEAD:main")
         self.git("checkout", "-b", "pr")
@@ -369,6 +392,46 @@ class BuildCarryForwardTests(_Sandbox):
         self.advance_base("docs/README.md", "# Docs v2\n")
         self.merge_base()
         self.assertEqual(self.fact()[0]["reason"], "base-touches-grounding-doc")
+
+    def test_a_base_commit_removing_a_binding_dir_is_refused(self):
+        self.advance_base(None, None, edit=lambda: self.git("rm", "-q", "-r", "docs/arch"))
+        self.merge_base()
+        binding = carry_forward.binding_paths_from([{"path": "docs/arch", "authority": "binding", "kind": None}])
+        self.assertEqual(self.fact(binding=binding)[0]["reason"], "base-touches-grounding-doc")
+
+    def test_a_base_edit_to_a_binding_doc_written_dot_slash_is_refused(self):
+        self.advance_base("docs/prd.md", "# PRD v2\n")
+        self.merge_base()
+        binding = carry_forward.binding_paths_from([{"path": "./docs/prd.md", "authority": "binding"}])
+        self.assertEqual(self.fact(binding=binding)[0]["reason"], "base-touches-grounding-doc")
+
+    def test_a_base_edit_to_an_included_catalogue_host_is_refused(self):
+        self.advance_base("docs/cat.md", "a binding entry added here\n")
+        self.merge_base()
+        binding = carry_forward.binding_paths_from(None, ["docs/README.md", "docs/cat.md"])
+        self.assertEqual(self.fact(binding=binding)[0]["reason"], "base-touches-grounding-doc")
+
+    def test_the_pr_paths_are_read_at_the_head_sha_not_the_checkouts_head(self):
+        head = self.merge_base()
+        # The checkout's HEAD moves to a commit that changes the base's own file: read by name, `other.txt`
+        # would be a PR path and the base side would touch it.
+        self.git("checkout", "-q", "--detach", self.rev("refs/remotes/origin/main~1"))
+        self.write("other.txt", "elsewhere\n")
+        self.commit("not the PR head")
+        fact, _ = self.fact(head=head)
+        self.assertTrue(fact["holds"], fact)
+
+    def test_a_base_cherry_pick_of_a_pr_change_plus_a_further_edit_is_refused(self):
+        # The base repeats the PR's change to line 1 of app.py and edits line 10: the merge is clean and app.py
+        # drops out of the new head's diff, but the base still changed a file the PR changed.
+        def edit():
+            self.edit_line("app.py", 0, "line 1 (pr)\n")
+            self.edit_line("app.py", 9, "line 10 (base)\n")
+        self.advance_base(None, None, edit=edit)
+        self.merge_base()
+        changed = self.git("diff", "--name-only", "refs/remotes/origin/main", "HEAD").split()
+        self.assertNotIn("app.py", changed)  # the new head's own set no longer names it
+        self.assertEqual(self.fact()[0]["reason"], "base-touches-pr-file")
 
     def test_a_base_commit_touching_only_an_informative_doc_still_holds(self):
         self.advance_base("docs/notes.md", "notes v2\n")

@@ -55,6 +55,7 @@ wrapper.
 """
 
 import argparse
+import posixpath
 import re
 import sys
 from pathlib import Path
@@ -224,6 +225,55 @@ def read_catalogue(vantage_path):
         entry["members"] = _dir_members(doc_path, entry["path"]) if kind == "dir" else None
         entry["abs_path"] = str(doc_path) if kind is not None else None
     return entries, []
+
+
+def normal_repo_path(path):
+    """``path`` normalized to git's repo-relative POSIX form (``posixpath.normpath``), or ``None`` when it is
+    empty, absolute or leaves the root — the rule ``sensitive_paths._repo_relative`` applies to its own hosts."""
+    if not path or posixpath.isabs(path):
+        return None
+    normal = posixpath.normpath(path)
+    if normal == ".." or normal.startswith("../"):
+        return None
+    return normal
+
+
+def catalogue_hosts(vantage_path):
+    """Every in-repo file whose edit can change which catalogue block :func:`read_catalogue` reads at
+    ``vantage_path`` (#255): every discovery candidate — ``CATALOGUE_FILE`` and each file it ``@``-includes,
+    one level — not only the one whose block won, since the read is first-well-formed-wins (a block added to an
+    earlier candidate, or the winner's removed, changes the catalogue without touching the winner). Each is
+    repo-relative and normalized; an in-repo symlink also adds the file it resolves to, while it stays in the
+    root; an absolute or ``..`` candidate is left out, as no in-repo commit can change it. ``CATALOGUE_FILE`` is
+    always first. Never raises: an unreadable candidate list is ``[CATALOGUE_FILE]``."""
+    root = Path(vantage_path)
+
+    def reader(path):
+        target = Path(path) if Path(path).is_absolute() else root / path
+        try:
+            return target.read_text(encoding="utf-8") if target.is_file() else None
+        except (OSError, UnicodeDecodeError):
+            return None
+
+    hosts = [CATALOGUE_FILE]
+    try:
+        candidates = config_block.candidate_paths_with(reader, candidate_filenames=(CATALOGUE_FILE,))
+        resolved_root = root.resolve()
+        for candidate in candidates:
+            rel = normal_repo_path(candidate)
+            if rel is None:
+                continue
+            found = [rel]
+            link = root / rel
+            if link.is_symlink():
+                try:
+                    found.append(normal_repo_path(link.resolve().relative_to(resolved_root).as_posix()))
+                except (OSError, ValueError):
+                    pass
+            hosts.extend(path for path in found if path and path not in hosts)
+    except (OSError, UnicodeDecodeError):
+        return [CATALOGUE_FILE]
+    return hosts
 
 
 def _dir_members(dir_path, rel_path):

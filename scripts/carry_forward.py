@@ -16,8 +16,8 @@ Two things live here:
   files the next evaluation needs again (:data:`CARRIED_BLOCKS`), each verbatim in a fence.
 - **The fact** — :func:`build_carry_forward`, composed by ``prep_evaluator.py`` into
   ``facts.carry_forward``. It ``holds`` only when every commit between the recorded head and the
-  current head is a clean merge of base commits that touch none of the PR's files, no binding
-  grounding doc and not the doc catalogue, and the record's inputs and rigor still match. Otherwise
+  current head is a clean merge of base commits that touch none of the PR's files (at the recorded head
+  or the current one), no binding grounding doc and none of the doc catalogue's host files, and the record's inputs and rigor still match. Otherwise
   ``reason`` names the first failing member of :data:`CARRY_REASONS`, in that order.
 
 **Whose record counts.** Only one this account wrote (``author.login == viewer``) whose author
@@ -135,7 +135,8 @@ def _fence_for(text):
 def render_record(head, verdict, rigor, full_rules, inputs, carried_from=None, blocks=None):
     """The record body (str). ``blocks`` maps a :data:`CARRIED_BLOCKS` name to its file's text; each is
     written verbatim inside its own fence, in :data:`CARRIED_BLOCKS` order. A block that does not end in
-    a newline gains one, the only change the round trip makes to it. Raises ``ValueError`` on a value
+    a newline gains one; that, and :func:`parse_record` reading CRLF line endings as LF, are the only changes
+    the round trip makes to it. Raises ``ValueError`` on a value
     outside its grammar, so a record that would not parse is never rendered."""
     if not _SHA_RE.match(head or ""):
         raise ValueError("head must be a 40-character lowercase hex SHA, got %r" % head)
@@ -176,8 +177,11 @@ def render_record(head, verdict, rigor, full_rules, inputs, carried_from=None, b
 
 
 def parse_record(body):
-    """The record's fields, or ``None`` when ``body`` is not a record this module would render. Never
-    raises. ``None`` reads as ``no-record``, so an edited or truncated record can never be carried.
+    """The record's fields, or ``None`` when its marker line, a field or a block's fences do not parse: an
+    unknown, duplicated or malformed field, a missing required field, or an unknown, duplicated or unclosed block.
+    Never raises. ``None`` reads as ``no-record``. It checks grammar, not provenance: prose lines between the fields
+    are ignored, and an edit that keeps the grammar (another valid SHA, a block removed) still parses — only this
+    account's own comment counts as a record (:func:`find_record`), which is what keeps a stranger's edit out.
 
     Returns ``{head, verdict, rigor, full_rules, inputs, carried_from, blocks}``: ``full_rules`` a bool,
     ``carried_from`` ``None`` when absent, ``blocks`` a dict of the blocks present (name -> text)."""
@@ -264,8 +268,9 @@ def find_record(comments, viewer):
     Only comments whose body starts with :data:`VERDICT_MARKER` are considered. One by an untrusted
     association is counted in ``untrusted_count``; a trusted one by another login in
     ``other_account_count``; neither is ever parsed. Of the rest (this account's, trusted), the newest
-    by ``createdAt`` is the record — two survive only when this account's own delete failed, and the
-    newer is the later verdict. ``record`` is the parsed record plus ``comment_id`` and ``url``, or
+    by ``createdAt`` is the record — a second survives when this account's own delete failed, or when a later APPROVE
+    posted without deleting one it could not read or address (unparseable, or no ``#issuecomment-`` id), and the
+    newer is the later verdict either way. ``record`` is the parsed record plus ``comment_id`` and ``url``, or
     ``None`` when there is no such comment or the newest one does not parse. Never raises."""
     counted = []
     untrusted = 0
@@ -365,18 +370,26 @@ def _tree(git_dir, sha):
     return _git(git_dir, ["rev-parse", "--verify", "%s^{tree}" % sha]).strip()
 
 
-def _base_side_paths(git_dir, p1, p2):
-    """The paths the base side of the merge ``p1`` + ``p2`` changed: ``p2`` against their merge base."""
+def _merge_sides(git_dir, p1, p2):
+    """``(pr_side, base_side)`` of the merge ``p1`` + ``p2``: the paths each parent changed against their one
+    merge base — ``p1``'s the PR's at that step's head, ``p2``'s the base commits the merge brought in."""
     merge_base = _git(git_dir, ["merge-base", p1, p2]).strip()
-    out = _git(git_dir, ["diff", "--name-only", "--no-renames", "-z", merge_base, p2])
-    return {path for path in out.split("\0") if path}
+
+    def changed(tip):
+        out = _git(git_dir, ["diff", "--name-only", "--no-renames", "-z", merge_base, tip])
+        return {path for path in out.split("\0") if path}
+
+    return changed(p1), changed(p2)
 
 
 def _touches(paths, targets):
-    """Whether any of ``paths`` is one of ``targets``: an exact path, or a ``dir/`` entry it sits under."""
-    for path in paths:
-        for target in targets:
-            if path == target or (target.endswith("/") and path.startswith(target)):
+    """Whether any of ``paths`` equals one of ``targets`` or sits under it (``targets`` are repo-relative, a
+    trailing ``/`` ignored; ``.`` is the whole repo). A directory target therefore covers its files whether or
+    not it is still a directory at the new head."""
+    for target in targets:
+        target = target.rstrip("/")
+        for path in paths:
+            if target in ("", ".") or path == target or path.startswith(target + "/"):
                 return True
     return False
 
@@ -444,34 +457,38 @@ def _chain_reason(git_dir, base_ref, head_sha, recorded_head, binding_paths):
         expected = _clean_merge_tree(git_dir, parents[0], parents[1])
         if expected is None or expected != _tree(git_dir, commit):
             return "resolved-conflict", chain
-    pr_paths, _merge_base, error = sensitive_paths.changed_paths_since(git_dir, base_tip)
+    pr_paths, _merge_base, error = sensitive_paths.changed_paths_since(git_dir, base_tip, head=head_sha)
     if error is not None:
         raise _GitFailure(error)
-    base_sides = [_base_side_paths(git_dir, parents[0], parents[1]) for _commit, parents in walk]
-    if any(_touches(paths, set(pr_paths)) for paths in base_sides):
+    sides = [_merge_sides(git_dir, parents[0], parents[1]) for _commit, parents in walk]
+    # The PR's files at the new head, and at the recorded head and every head between: a base commit that
+    # repeats the PR's change to a file (a cherry-pick) merges clean and drops that file out of the new head's
+    # set, so the new head alone would let the base's further edits to it through.
+    pr_files = set(pr_paths)
+    for pr_side, _base_side in sides:
+        pr_files |= pr_side
+    base_sides = [base_side for _pr_side, base_side in sides]
+    if any(_touches(paths, pr_files) for paths in base_sides):
         return "base-touches-pr-file", chain
     if any(_touches(paths, binding_paths) for paths in base_sides):
         return "base-touches-grounding-doc", chain
     return None, chain
 
 
-def binding_paths_from(grounding_docs):
-    """The paths a base update must not touch for a verdict to carry: every ``binding`` catalogue entry
-    (a ``kind: dir`` entry as its ``dir/`` prefix and each listed member), plus the catalogue file
-    itself, whose edit can make a document binding. ``grounding_docs`` is ``doc_catalogue``'s entry
-    list (``None`` reads as no entries)."""
-    paths = {doc_catalogue.CATALOGUE_FILE}
+def binding_paths_from(grounding_docs, hosts=(doc_catalogue.CATALOGUE_FILE,)):
+    """The paths a base update must not touch for a verdict to carry, in git's repo-relative form: every
+    ``binding`` catalogue entry's path, normalized — matched as the path and everything under it, so a
+    ``kind: dir`` entry's members are covered, and so is a directory the base removed (``kind`` is read at the
+    new head) — plus the catalogue's host files (``doc_catalogue.catalogue_hosts``), whose edit can make a
+    document binding. ``grounding_docs`` is ``doc_catalogue``'s entry list (``None`` reads as no entries);
+    ``hosts`` defaults to ``CATALOGUE_FILE`` alone."""
+    paths = {path for path in map(doc_catalogue.normal_repo_path, hosts or ()) if path}
     for entry in grounding_docs or []:
-        if entry.get("authority") != doc_catalogue.AUTHORITY_BINDING or not entry.get("path"):
+        if entry.get("authority") != doc_catalogue.AUTHORITY_BINDING:
             continue
-        if entry.get("kind") == "dir":
-            paths.add(entry["path"].rstrip("/") + "/")
-            for member in entry.get("members") or []:
-                member_path = member.get("path") if isinstance(member, dict) else member
-                if member_path:
-                    paths.add(member_path)
-        else:
-            paths.add(entry["path"])
+        path = doc_catalogue.normal_repo_path(entry.get("path"))
+        if path:
+            paths.add(path)
     return paths
 
 

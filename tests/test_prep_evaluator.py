@@ -2640,6 +2640,12 @@ class BoundedRereadTests(PrepEvaluatorSandboxTestCase):
         self.assertEqual(reads, 1 + prep_evaluator.AFTER_PUSH_TRIES)
         self.assertEqual(_parse_one_envelope(stdout)["decision"]["code"], "WORKSPACE_MISMATCH")
 
+    def test_after_push_with_a_gated_head_is_a_usage_error(self):
+        result = self._run(["88", "octo/widgets", "--after-push", "a" * 40, "--gated-head", "b" * 40])
+        self.assertEqual(result.returncode, 2, msg=result.stdout + result.stderr)
+        self.assertEqual(result.stdout.strip(), "")
+        self.assertIn("--gated-head", result.stderr)
+
     def test_after_push_with_refresh_is_a_usage_error(self):
         result = self._run(["88", "octo/widgets", "--refresh", "--after-push", "a" * 40])
         self.assertEqual(result.returncode, 2, msg=result.stdout + result.stderr)
