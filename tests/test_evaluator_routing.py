@@ -1076,6 +1076,8 @@ class BaseUpdateTests(unittest.TestCase):
     def test_each_outcome_routes_by_kind(self):
         update = self._section("## §2 The update", "## §3 The full prep")
         self.assertIn("| `merged` and `pushed` | §3", update)
+        # A no-op update re-reads the guard rather than falling into a `base-moved` skip (#255 R3.6).
+        self.assertIn("still `base-moved` → run the update again, each run counting toward the bound", update)
         self.assertIn("Today's `DIRTY` route", update)
         self.assertIn("At the opening and S3.2 points this ends the session before any evaluation runs", update)
         # The AMBIGUOUS-card exit.

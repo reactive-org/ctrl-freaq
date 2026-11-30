@@ -49,11 +49,11 @@ evaluator's one commit, made in its own asserted workspace. Route its outcome by
 
 | Outcome | Route |
 |---|---|
-| `sync_base.already_current` (the base tip was already in the head) | Go on at the same head, from where the check fired. |
+| `sync_base.already_current` (the base tip was already in the head — GitHub's compare lagging the fetch) | Re-run `prep_evaluator.py --refresh --gated-head <gated head>` and read its `merge_guard` again: no skip reason → go on at the same head, from where the check fired; still `base-moved` → run the update again, each run counting toward the bound, so a lag that never clears ends past the bound. |
 | `merged` and `pushed` | §3: the full prep at the new head. |
 | `conflict` set (the merge was aborted; nothing pushed; the worktree as it was) | Today's `DIRTY` route: S7-skip as `DIRTY`, the re-gate handoff, `conflict.files` named in `Why:`. At the opening and S3.2 points this ends the session before any evaluation runs. |
 | A `needs_decision` envelope, `AMBIGUOUS` (a base that is not a branch name, no worktree, a dirty worktree, or a head ahead of, behind or diverged from its remote tip) | Its card under the router's universal rule. An answer that does not re-run the update — **leave the base as it is**, or any answer that leaves the worktree off the PR head — ends the session on the re-gate handoff, `merge: skipped (base-moved)`. |
-| `pushed: false` (the push was rejected; the script put the worktree back at the PR head) | `prep_evaluator.py --refresh --gated-head <the unchanged gated head>`: `merge_guard.head_moved` → today's `head-moved` route (someone else pushed the PR branch). The head did not move (a rejecting `pre-push` hook, or a push that did not land) → the hard-exit route below, `push_error` quoted in `Why:`. |
+| `pushed: false` (the push was rejected; the script put the worktree back at the PR head) | `prep_evaluator.py --refresh --gated-head <the unchanged gated head>`: `merge_guard.head_moved` → today's `head-moved` route (someone else pushed the PR branch). The head did not move (a rejecting `pre-push` hook, or a push that did not land) → the hard-exit route (this table's last row), `push_error` quoted in `Why:`. |
 | A **hard exit** — exit 1, stderr, no envelope: a failed fetch, a git failure in the behind test, a merge failing with no conflicting files (a rejecting `pre-merge-commit` hook included), or a failed `merge --abort` / `reset --keep` | Show the stderr, stop without retrying, and end on the re-gate handoff, `merge: skipped (base-moved)`, the stderr quoted in `Why:`. A verdict record already written stays as it is. The next session's full prep checks the worktree through `attach`, which refuses one that is not at the PR head. |
 
 So `base-moved` ends a standard or story PR's session in exactly **four cases**: past the bound, an `AMBIGUOUS` card
@@ -121,7 +121,9 @@ that made no update evaluates in full, as before):
 - S3 — the health cache, the CI wait, or the local gate when `facts.ci.class` is `none`;
 - the live review-thread read and its gate — a failed or partial read still blocks APPROVE;
 - `blast_radius.py assess`, `review_threads.py narrow` and `review_threads.py flags`, fed the carried files (a `null`
-  one passed as nothing, as the recorded run passed it);
+  one passed as nothing, as the recorded run passed it) — except a step that now has input the recorded run lacked:
+  when the narrow call leaves files and no triage was carried (a base edit to `.gitattributes` can end an exemption),
+  the triage runs as `review-threads.md` §1 step 6 says;
 - the confirmation of every thread-cited security dismissal;
 - the design check with its `flags` pass, when `facts.design.check` is `run`;
 - the rigor read (`facts.rigor`, this run's), the sensitive-path forced ask, native `blocked by`, an unresolved
