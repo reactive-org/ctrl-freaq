@@ -209,6 +209,15 @@ class CatalogueHostsTests(unittest.TestCase):
         hosts = self._hosts({"docs/README.md": "See @./docs/cat.md and @docs/other.md and @/etc/abs.md\n"})
         self.assertEqual(hosts, ["docs/README.md", "docs/cat.md", "docs/other.md"])
 
+    def test_a_symlinked_parent_directory_adds_the_physical_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "shared-docs").mkdir()
+            (Path(tmp) / "shared-docs" / "README.md").write_text("@docs/cat.md\n", encoding="utf-8")
+            (Path(tmp) / "shared-docs" / "cat.md").write_text("block\n", encoding="utf-8")
+            (Path(tmp) / "docs").symlink_to("shared-docs")
+            hosts = carry_forward.doc_catalogue.catalogue_hosts(tmp)
+        self.assertEqual(hosts, ["docs/README.md", "shared-docs/README.md", "docs/cat.md", "shared-docs/cat.md"])
+
     def test_no_readme_is_the_catalogue_file_alone(self):
         self.assertEqual(self._hosts({}), ["docs/README.md"])
 

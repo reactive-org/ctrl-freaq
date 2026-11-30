@@ -243,8 +243,8 @@ def catalogue_hosts(vantage_path):
     ``vantage_path`` (#255): every discovery candidate — ``CATALOGUE_FILE`` and each file it ``@``-includes,
     one level — not only the one whose block won, since the read is first-well-formed-wins (a block added to an
     earlier candidate, or the winner's removed, changes the catalogue without touching the winner). Each is
-    repo-relative and normalized; an in-repo symlink also adds the file it resolves to, while it stays in the
-    root; an absolute or ``..`` candidate is left out, as no in-repo commit can change it. ``CATALOGUE_FILE`` is
+    repo-relative and normalized; a path through an in-repo symlink (the file itself or a parent directory) also
+    adds the file it resolves to, while that stays in the root; an absolute or ``..`` candidate is left out, as no in-repo commit can change it. ``CATALOGUE_FILE`` is
     always first. Never raises: an unreadable candidate list is ``[CATALOGUE_FILE]``."""
     root = Path(vantage_path)
 
@@ -264,12 +264,11 @@ def catalogue_hosts(vantage_path):
             if rel is None:
                 continue
             found = [rel]
-            link = root / rel
-            if link.is_symlink():
-                try:
-                    found.append(normal_repo_path(link.resolve().relative_to(resolved_root).as_posix()))
-                except (OSError, ValueError):
-                    pass
+            # The file git tracks: a symlink anywhere on the path (the leaf, or a parent directory) moves it.
+            try:
+                found.append(normal_repo_path((root / rel).resolve().relative_to(resolved_root).as_posix()))
+            except (OSError, ValueError):
+                pass
             hosts.extend(path for path in found if path and path not in hosts)
     except (OSError, UnicodeDecodeError):
         return [CATALOGUE_FILE]
