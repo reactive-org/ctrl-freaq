@@ -1052,6 +1052,14 @@ class BaseUpdateTests(unittest.TestCase):
         for start, end in (("**S3.2 CI class.**", "**S3.3"), ("**S7-gate**", "**S7-merge**"),
                            ("**S7-merge**", "**S7-skip**")):
             self.assertIn("base-update.md", self.spine[self.spine.index(start):self.spine.index(end)], start)
+        # An update at S7-merge never merges the new, ungated head in the same pass (#255 R3.2).
+        merge = self.spine[self.spine.index("**S7-merge**"):self.spine.index("**S7-skip**")]
+        self.assertIn("updates the base and goes on from S3 at the new head, never merging in this pass", merge)
+        # A skip at the opening point posted no review and ran no health gate (#255 R3.3).
+        row = next(line for line in self.RENDERINGS.read_text(encoding="utf-8").splitlines()
+                   if "**Re-gate → `/ctrl-freaq:evaluator" in line and "`head-moved`" in line)
+        self.assertIn("(the opening prep's base update, S3.2, or S7-gate step 1) carries `review: not run`", row)
+        self.assertIn("one found at the opening prep or S3.2 also `health: not run`", row)
 
     def test_the_bound_is_three_and_every_run_counts(self):
         when = self._section("## §1 When", "## §2 The update")
@@ -1097,6 +1105,9 @@ class BaseUpdateTests(unittest.TestCase):
         self.assertIn("A repo with no CI passes it never, and still reaches the local gate", re_prep)
         self.assertIn("Its `pr.headRefOid` is the **gated head**", re_prep)
         self.assertIn("re-run the same full prep once", re_prep)
+        # The spine's S3.2 pointer keeps the condition (#255 R3.4).
+        ci = self.spine[self.spine.index("**S3.2 CI class.**"):self.spine.index("**S3.3")]
+        self.assertIn("carries `--expect-ci` when the pre-update `facts.ci.class` was not `none`", ci)
 
     def test_three_ci_not_registered_reads_end_on_a_merge_not_run_re_gate(self):
         re_prep = self._section("## §3 The full prep", "## §4 Carry-forward")
@@ -1136,7 +1147,12 @@ class BaseUpdateTests(unittest.TestCase):
         # Validator 4's shape: every GitHub write goes through gh_persist.py.
         self.assertIn('gh_persist.py comment <owner/repo> pr <PR> "<facts.scratch>/verdict-record.md"', record)
         s5 = self.spine[self.spine.index("## S5 — Verdict"):self.spine.index("## S5.5 — Polish ledger")]
-        self.assertIn("After S5.5 and before S7's post timing, an APPROVE writes", s5)
+        # The S5.5 answers can still turn the verdict, so the record waits for them (#255 R3.5).
+        self.assertIn("Once S5.5's answers have settled the verdict, and before S7's post timing, an APPROVE writes", s5)
+        # A record too long for one comment is never carried: a carried S4 could not rebuild its plan-threads
+        # list (#255 R3.1).
+        self.assertIn("re-render with `--inputs none` and without the three block files", record)
+        self.assertIn("it can never be carried, so the next base update evaluates in full", record)
 
     def test_every_comment_with_a_counted_record_rewrites_it_in_place(self):
         record = self._section("## §5 The verdict record", "## §6 What the summary")

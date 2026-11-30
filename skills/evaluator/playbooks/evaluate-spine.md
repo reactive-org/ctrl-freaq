@@ -67,7 +67,7 @@ failing check names when red):
   it, re-invoke until it returns. Then re-run prep `--refresh --gated-head <gated head>` and re-read
   `facts.ci.class`. If `merge_guard.head_moved` is true the PR head advanced during the wait, to a
   commit this worktree does not hold: never cache or judge it — stop at S7-skip as `head-moved`, before
-  any verdict (no review posts; the handoff carries `review: not run` and `health: not run`). If it reads `base-moved` instead, a standard or story PR updates the base per [`base-update.md`](../references/base-update.md) §1–§3 (a refresh at a head a base update pushed carries `--expect-ci` per its §3).
+  any verdict (no review posts; the handoff carries `review: not run` and `health: not run`). If it reads `base-moved` instead, a standard or story PR updates the base per [`base-update.md`](../references/base-update.md) §1–§3 (a refresh at a head a base update pushed carries `--expect-ci` when the pre-update `facts.ci.class` was not `none`, its §3).
 
 **S3.3 Local gate config.** `facts.config` carries the gate blocks read from the asserted PR-head
 worktree (`facts.config.source`):
@@ -221,7 +221,7 @@ finding (S4.5), as APPROVE counts it, unless its dismiss proposal waits on its t
 convention; `--request-changes` only on explicit user ask). When `HEALTH_OK == null` (skipped), proceed with the
 dimension-only verdict and carry `HEALTH_BODY` verbatim at the top of the review body.
 
-After S5.5 and before S7's post timing, an APPROVE writes the `<!-- evaluator-verdict:v1 -->` verdict record and a COMMENT voids a counted one ([`base-update.md`](../references/base-update.md) §5). Compose the review body: `HEALTH_BODY`, the dimension-by-dimension assessment, then the `## DoD verification`
+Once S5.5's answers have settled the verdict, and before S7's post timing, an APPROVE writes the `<!-- evaluator-verdict:v1 -->` verdict record and a COMMENT voids a counted one ([`base-update.md`](../references/base-update.md) §5). Compose the review body: `HEALTH_BODY`, the dimension-by-dimension assessment, then the `## DoD verification`
 and `## Security review` fragments when [`review-comment.md`](../references/review-comment.md) includes them.
 
 **Other gates** in this dimension (ask only when genuine): unresolved `/code-review` issues (`header: "Open
@@ -329,7 +329,7 @@ canonical state). The self-approval downgrade is the exception: it stays ready f
 **S7-merge** (APPROVE). The **gated head** is the opening prep's `pr.headRefOid` — what the worktree was asserted
 at and the health gate keyed on; after a base update, the full prep's at the new head ([`base-update.md`](../references/base-update.md) §3). Immediately before merging — on the `ask` path too, since the operator may have sat
 on the card — run `--refresh --gated-head <gated head>`. Stop if `state` isn't `open` or a refreshed thread-cited
-`dismissed` entry's `thread.confirmed` is not `true` (name it); a `base-moved` on a standard or story PR updates the base first ([`base-update.md`](../references/base-update.md) §1–§3); go to S7-skip if `merge_guard.skip_reason` is set,
+`dismissed` entry's `thread.confirmed` is not `true` (name it); a `base-moved` on a standard or story PR updates the base and goes on from S3 at the new head, never merging in this pass ([`base-update.md`](../references/base-update.md) §1–§3); go to S7-skip if `merge_guard.skip_reason` is set,
 `mergeStateStatus` is DIRTY/BLOCKED, or the operator deferred the merge; a refresh that failed is a stop, never a
 merge. Print the command so it's visible in the transcript, then run it. This is the merge executor — there is no
 `gh_persist.py` merge op, so the merge runs as a direct `gh pr merge`, pinned so GitHub refuses any head but the gated one:

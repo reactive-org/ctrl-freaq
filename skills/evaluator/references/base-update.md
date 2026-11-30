@@ -107,9 +107,9 @@ that made no update evaluates in full, as before):
   `facts.carry_forward.carried` stages each as a path, or `null` when the record carries none. Copy each staged file to
   the path S4.6 would have written it — `<facts.scratch>/blast-radius-judgment.md`,
   `<facts.scratch>/out-of-plan-triage.md`, `<facts.scratch>/plan-threads.txt` — instead of dispatching or writing it
-  (`review-threads.md` §1–§2), so every later command reads it where it always does. For a `null` one, delete any
-  file at that path — the scratch dir outlives a session, and an earlier run's copy must not be read as carried — and
-  produce it at the new head ("Still run");
+  (`review-threads.md` §1–§2), so every later command reads it where it always does. A `null` one means the recorded run made
+  none: delete any file at that path — the scratch dir outlives a session, and an earlier run's copy must not be read
+  as carried — and pass nothing in its place, as the recorded run passed nothing;
 - the S5.5 polish decisions — the ledger's decided entries are not put to the `Polish` card again;
 - the S4.5 security pass, **only** when `facts.carry_forward.security_skip` (`covers_head`'s three conditions held at
   the recorded head: the record's `Reviewed:` SHA is that head, this account opened the PR, and the record is marked).
@@ -120,10 +120,8 @@ that made no update evaluates in full, as before):
 **Still run at the new head:**
 - S3 — the health cache, the CI wait, or the local gate when `facts.ci.class` is `none`;
 - the live review-thread read and its gate — a failed or partial read still blocks APPROVE;
-- `blast_radius.py assess`, `review_threads.py narrow` and `review_threads.py flags`, fed the carried files. A `null`
-  carried file means the record holds none — the recorded run made none, or its record left the blocks out for size
-  (§5) — so that step runs as `review-threads.md` §1–§2 say: one `facts.rigor.steps` turns on and that has input
-  dispatches, and one that does not passes nothing;
+- `blast_radius.py assess`, `review_threads.py narrow` and `review_threads.py flags`, fed the carried files (a `null`
+  one passed as nothing, as the recorded run passed it);
 - the confirmation of every thread-cited security dismissal;
 - the design check with its `flags` pass, when `facts.design.check` is `run`;
 - the rigor read (`facts.rigor`, this run's), the sensitive-path forced ask, native `blocked by`, an unresolved
@@ -160,8 +158,9 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py comment <owner/repo> pr <PR> "<facts
 - `--delete-marker-id` only when `facts.carry_forward.record` is set (its `comment_id` non-null): only this account's
   record is ever replaced. The receipt's `comment_id` is the new record's.
 - A `BODY_TOO_LONG` decision from `comment` — the blocks push the record past the per-comment cap — is handled here,
-  not on a card: re-render without the three block files and post that. The record still carries the verdict, and
-  the next base update finds its blocks `null` and produces them again (§4), at the cost of those dispatches.
+  not on a card: re-render with `--inputs none` and without the three block files, and post that. The record still
+  replaces the old one, but it can never be carried, so the next base update evaluates in full: a record missing its
+  blocks would carry an S4 whose plan-threads list no later run can rebuild.
 
 **A COMMENT voids the record** whenever one is counted — `facts.carry_forward.record`, or the record this session
 posted — whether the evaluator's own COMMENT verdict or the operator's **Needs Revision** / **Reject** at S7-gate.
