@@ -41,20 +41,9 @@ what the decision is, what you checked and what you found, and, on a card that r
     only for a finding no review thread can anchor, or to collect the reason a thread accepted without one
     lacks (resolved, or by an `accept` decision reply);
     dismissing by resolving a review thread is the human's act in GitHub, never a card.
-  - a resolver **review** after a non-final phase (`header: "Review"`) — a human review is required
-    before the next phase builds on this one, and only the operator's **Reviewed, continue** answer
-    continues the session past it, so it renders even when continuing looks like the only sensible
-    answer (`resolver/references/phase-continuation.md` §4). It recommends nothing — the card asks for
-    the operator's review — so its brief has no trade-off or clear/close-call line, and **Reviewed,
-    continue** is listed first as the card's order, never as a recommendation ("Honest options" does
-    not apply), and carries no `(Recommended)` suffix. Its four answers are **Reviewed, continue** / **Reviewed, changes required** / **Review with
-    Claude** / **End session**, the third only when the pause's review posted and threads wait on a person, labelled with their count: it prints the phase-scoped
-    `/ctrl-freaq:review` command and folder (in a coordinator run the coordinator starts that session on the
-    operator's click) and re-asks the card without it — not a "more" re-ask, since the options change — and it
-    stays off every re-raise until a new pause review posts.
   - the review tool's per-thread card (`header: "Thread"`, `review/playbooks/review-flow.md`) — each
-    answer is posted at once as the operator's decision in that thread. It recommends nothing, for the
-    resolver Review card's reason, so its brief has no trade-off or clear/close-call line; its options are
+    answer is posted at once as the operator's decision in that thread. It recommends nothing — the card asks
+    for the operator's own review — so its brief has no trade-off or clear/close-call line; its options are
     fixed per item kind (no **Accept** on a security finding), the first listed as order, with no
     `(Recommended)` suffix.
 
@@ -75,8 +64,7 @@ what the decision is, what you checked and what you found, and, on a card that r
 
 The brief prints in the message before the card, as formatted markdown: bold labels, links and
 a short paragraph a reader can skim. It does not go in the card. Only the card's supporting blocks ("Supporting
-blocks"), the evidence on "more" ("More context") and output the card's own definition prints in that message (the
-resolver `Review` card's session summary and handoff, `resolver/references/phase-continuation.md` §4 step 1) stand
+blocks"), the evidence on "more" ("More context") and output the card's own definition prints in that message stand
 between the brief and the card. The card's `question` renders as plain text
 only, so a brief there could not be formatted. #231 put the brief in the card because the dialog can hide text
 printed earlier in the turn; #245 moved it back out for the formatting. The card keeps a **compact core**
@@ -119,8 +107,7 @@ text, one line per element and a blank line between them, in this order:
 
 1. the identity line, in a session the coordinator started ("Relayed cards");
 2. `Decide: <what is being decided>`;
-3. any short plain-text line a card's own definition puts there (the `Review` card's `Human review required` line, trigger, phase
-   link, file paths and pause-review link with its status, the `Polish` card's proposal tally, the revise confirm's
+3. any short plain-text line a card's own definition puts there (the `Polish` card's proposal tally, the revise confirm's
    classification), and the name of each supporting block the card relies on ("the Polish digest above");
 4. the clear/close-call line, on a card whose brief has one;
 5. `Answer "more" in Other for the evidence.`
@@ -200,7 +187,7 @@ question: the brief was the summary, this is the detail behind it.
   option 1, and its `label` ends ` (Recommended)`; its `description` gives the reason — the brief's Trade-off
   line, cut to that option's own terms — so the card alone shows which way the skill leans and why.
   The suffix applies when this instance recommends: on a card offering two or more real actions, a reasoned
-  recommendation marks option 1 and gives its reason in that option's description; no recommendation, no suffix. A card that recommends nothing — the resolver's `Review` card, the
+  recommendation marks option 1 and gives its reason in that option's description; no recommendation, no suffix. A card that recommends nothing — the
   review tool's `Thread` card, setup's `Fidelity` card (how strictly builds are held to a design is the owner's
   preference, #241), setup's `Voice` card (the voice is the team's preference, #250), the retry ladder's equally weighted paths — has no Trade-off or
   clear/close-call line in its brief and lists its first option as order only, with no suffix. A consent card's fixed safe action (Cancel, Abort)
@@ -235,8 +222,8 @@ coordinator's chat. The operator may answer in either session, and the card bloc
 they do. The brief, its supporting blocks and the evidence for "more" print in the same message as the card ("The brief", "More context"), so the mirror carries them with it, and the card's compact core carries what answering it needs. Two things differ here:
 
 - **The identity line.** The `question` opens with `<stage> · #<N> · <step>` (e.g.
-  `resolver · #152 · finalisation`; in a review session the coordinator started for a resolver's Review
-  card, `review · #<N> · thread <key>`, or `review · #<N> · <step>` for a card no thread owns) on a line
+  `resolver · #152 · finalisation`; in a review session the coordinator started for a resolver's highlight
+  or an evaluator's `Threads` card, `review · #<N> · thread <key>`, or `review · #<N> · <step>` for a card no thread owns) on a line
   of its own, then a blank line, before the rest of the compact core: the operator there has not followed this session.
   Only a session the coordinator started carries it.
 - **An announced choice** (`Did X because Y; say if you'd rather Z`) raises no card, so nothing

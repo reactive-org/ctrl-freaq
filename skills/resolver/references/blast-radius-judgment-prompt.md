@@ -9,7 +9,7 @@ radius before the diff existed (its `## Review level` line); `blast_radius.py` a
 (a declared sensitive path, a failed sensitive read). Neither reads what the diff
 actually does. This `Explore`-type judgment sub-agent (architecture.md §8) does: it returns `raise` or `hold`, and
 the script folds a `raise` into the same one-step raise its fact signals feed. It judges; the script combines; it
-can never lower a level or remove a pause ([`review-level.md`](review-level.md) §6).
+can never lower a level or remove a highlight ([`review-level.md`](review-level.md) §6).
 
 The orchestrator fills the `<<...>>` placeholders before sending. **Do not include the review-loop history, prior
 `code-review` verdicts, prior round replies, prior judgment verdicts, the `blast_radius.py` envelope or any of its

@@ -61,7 +61,7 @@ class RouterStructureTests(unittest.TestCase):
         # and the key makes the host refuse the skill call that brief asks for. The description scopes it instead.
         self.assertNotIn("disable-model-invocation", head)
         self.assertIn("Use it only when the operator runs that command or a coordinator's brief names it", head)
-        self.assertIn("never from a resolver or evaluator session waiting at its own card", head)
+        self.assertIn("never from a resolver or evaluator session itself, which only prints the command", head)
         # The one pinned skill: it relays what the thread's poster wrote, and the walk must stay responsive.
         self.assertIn("model: sonnet\n", head)
         self.assertIn("effort: medium\n", head)
@@ -231,14 +231,15 @@ class PhaseModeTests(unittest.TestCase):
         self.assertIn("`--phase` is a value the one flow reads", self.router)
 
     def test_the_pause_bodies_print_as_context_after_the_orientation_or_before_the_empty_items_stop(self):
-        self.assertIn("under the heading `Review pause — phase <P>`", self.flow)
+        self.assertIn("under the heading `Phase review — phase <P>`", self.flow)
+        self.assertNotIn("Review pause — phase <P>", self.flow)
         self.assertIn("context that asks for no decision and gets no card", self.flow)
         # #245: with items waiting, the orientation opens the walk and the pause bodies follow it, before the agenda;
         # with none, the empty-items stop still prints them first.
         empty = self.flow.index("`facts.items` is empty → in phase mode first print each `facts.pause.reviews` body")
-        self.assertLess(empty, self.flow.index("Review pause — phase <P>"))
+        self.assertLess(empty, self.flow.index("Phase review — phase <P>"))
         orientation, pause, agenda = (self.flow.index("open with the **orientation**"),
-                                      self.flow.index("the pause's review bodies come next"),
+                                      self.flow.index("the phase review's bodies come next"),
                                       self.flow.index("Then the **agenda**"))
         self.assertLess(orientation, pause)
         self.assertLess(pause, agenda)
@@ -249,14 +250,22 @@ class PhaseModeTests(unittest.TestCase):
         self.assertIn("phase mode counts the `changes-requested` threads in `review.threads_path` (every thread's, not "
                       "`left_out`'s), leaving out a `replaced` or `retired` one", self.flow)
 
-    def test_the_phase_mode_summary_points_at_the_resolvers_card(self):
-        self.assertIn("`Answer **Reviewed, changes required** on the resolver's Review card for phase <P>.` and "
-                      "then the `Next:` line", self.flow)
-        self.assertIn("`Answer **Reviewed, continue** or **End session** on the resolver's Review card for phase <P>.`",
-                      self.flow)
+    def test_the_phase_mode_summary_points_at_the_resolvers_next_pass(self):
+        # #257: the Review card is retired; a change request goes to the thread the resolver's next pass reads.
+        self.assertIn("`The resolver's next pass reworks phase <P> before it builds further: it reads these change "
+                      "requests from the threads, whether that resolver is still running or starts fresh.` and then "
+                      "the `Next:` line", self.flow)
+        self.assertIn("`Phase <P>'s review is recorded: the resolver needs nothing more from it.`", self.flow)
         self.assertIn("in phase mode also `outside_phase`", self.flow)
-        self.assertIn("while `<PR>` is open (no longer open, it adds no line), each card line ending `(if that card is "
-                      "still open)`", self.flow)
+        self.assertIn("**Phase mode**, while `<PR>` is open (no longer open, it adds no line)", self.flow)
+        for retired in ("Reviewed, continue", "Reviewed, changes required", "Review card for phase"):
+            self.assertNotIn(retired, self.flow, retired)
+            self.assertNotIn(retired, self.router, retired)
+        # A resolver building beside the review pushes: that changes nothing already recorded.
+        self.assertIn("its later pushes change nothing this review shows or records", self.flow)
+        self.assertIn("it changes nothing already recorded, and a `changes` answer stays `changes-requested` until "
+                      "the resolver's round replies", self.flow)
+        self.assertIn("a checkout ahead of it — a resolver's unpushed commits — passes", self.router)
         self.assertIn("in a coordinator-started session take them from the card's notes field instead", self.flow)
 
     def test_the_reread_passes_phase_and_the_identity_line_is_the_reviews(self):

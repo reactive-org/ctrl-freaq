@@ -24,7 +24,12 @@ The target is the issue; the PR is the open PR whose head is the checkout's bran
     pause      {phase, reviews: [{url, created_at, head, body_path}]} | null — null without `--phase`, or when
                the threads were not read (no open PR, or `review.available` false)
     outside_phase  the count of listed threads not in phase `<P>` | null (the same three cases)
-    design     `design_record.design_fact` for the issue (#206), which a design thread's card reads
+    design     `design_record.design_fact` for the issue (#206), which a design thread's card reads, and whose
+               `check_phase` says which `--phase` walk is the build-check phase's (#257, convention capture)
+    ui_design  [{path, authority, summary, present, kind, members}] — the `role: ui-design` doc-catalogue entries at
+               the asserted checkout, in declaration order: a `Convention` card's target doc (#257,
+               `skills/_shared/follow-up-filing.md` "UX conventions"); `[]` with no catalogue (its
+               `DOC_CATALOGUE_ABSENT` notice is not forwarded — "none declared" says it) and on --refresh
     scratch
 
 **Facts by script, meaning by model** (CLAUDE.md). Which threads wait on a person, their order and the
@@ -123,6 +128,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import branching  # noqa: E402
 import compare_page  # noqa: E402  (a design item's comparison page, #237)
 import design_record  # noqa: E402  (a design thread's card: whether an `accept` clears it, #206)
+import doc_catalogue  # noqa: E402  (the `Convention` card's target doc, #257)
 import gh_gather  # noqa: E402
 import gh_pr_gather  # noqa: E402
 import plan_parts  # noqa: E402
@@ -763,8 +769,24 @@ def _plan_fact(envelope, issue, scratch):
     return {"present": True, "body_path": str(staged)}, notices, None
 
 
-def _pause_fact(conversation_path, phase, scratch):
-    """``(pause, notices)``: phase ``phase``'s pause reviews, each body staged after its marker and stamp."""
+UI_DESIGN_ROLE = "ui-design"
+
+
+def ui_design_fact(checkout):
+    """The ``role: ui-design`` doc-catalogue entries at ``checkout``, in declaration order (#257): the target doc a
+    `Convention` card names. The catalogue read's only notice, `DOC_CATALOGUE_ABSENT`, is dropped: an empty list
+    already says the repo declares none."""
+    entries, _notices = doc_catalogue.read_catalogue(checkout)
+    keys = ("path", "authority", "summary", "present", "kind", "members")
+    return [{key: entry.get(key) for key in keys} for entry in entries if entry.get("role") == UI_DESIGN_ROLE]
+
+
+def _pause_fact(conversation_path, phase, scratch, threads=(), truncated=False):
+    """``(pause, notices)``: phase ``phase``'s phase reviews (pause reviews before #257), each body staged after its
+    marker and stamp. ``threads`` are the phase's threads, ``truncated`` the thread read's flag: with no review found,
+    the `PAUSE_REVIEW_NOT_FOUND` notice names why when the threads say — a phase whose only thread is its
+    `highlight:<P>` thread posted outside a phase review (the evaluator's backstop, or a successor a later phase review
+    re-cut) has no phase review to find, which is no truncated read (#257)."""
     conversation = json.loads(Path(conversation_path).read_text(encoding="utf-8")) if conversation_path else []
     reviews = []
     for k, entry in enumerate(pause_reviews(conversation, phase), start=1):
@@ -775,9 +797,16 @@ def _pause_fact(conversation_path, phase, scratch):
                         "head": (review_threads.parse_stamp(body) or {}).get("head"), "body_path": str(staged)})
     notices = []
     if not reviews:
-        notices.append("%s: no review in this read of the PR carries phase %d's pause stamp (a truncated read or "
-                       "an author who can no longer mark drops one); the review shows no pause context"
-                       % (PAUSE_REVIEW_NOT_FOUND, phase))
+        highlighted = any(review_threads.highlight_key_phase(t.get("flags")) == phase for t in threads or ()
+                          if isinstance(t, dict))
+        if highlighted and not truncated:
+            notices.append("%s: no review in this read of the PR carries phase %d's stamp; its highlight thread was "
+                           "posted outside a phase review (the evaluator's backstop, or a later phase review's "
+                           "re-post), so there is no phase-review context to show" % (PAUSE_REVIEW_NOT_FOUND, phase))
+        else:
+            notices.append("%s: no review in this read of the PR carries phase %d's stamp (a truncated read or "
+                           "an author who can no longer mark drops one); the review shows no phase-review context"
+                           % (PAUSE_REVIEW_NOT_FOUND, phase))
     return {"phase": phase, "reviews": reviews}, notices
 
 
@@ -849,6 +878,7 @@ def build_review(issue, repo, scratch_dir, cwd=None, refresh=False, head=None, e
             record, design_record.read_block(ws["path"]) if not refresh else None, plan_body),
         "pause": None,
         "outside_phase": None,
+        "ui_design": ui_design_fact(ws["path"]) if not refresh else [],
         "scratch": str(scratch),
     }
     if found is None:
@@ -894,7 +924,8 @@ def build_review(issue, repo, scratch_dir, cwd=None, refresh=False, head=None, e
         kept = [(t, s) for t, s in pairs if in_phase(t, phase)]
         payload["outside_phase"] = len(pairs) - len(kept)
         threads, stored = [t for t, _ in kept], [s for _, s in kept]
-        payload["pause"], pause_notices = _pause_fact(threads_fact.get("conversation_path"), phase, scratch)
+        payload["pause"], pause_notices = _pause_fact(threads_fact.get("conversation_path"), phase, scratch,
+                                                      threads, bool(threads_fact.get("truncated")))
         notices.extend(pause_notices)
     _paths, merge_base, error = sensitive_paths.changed_paths(git_root, pr_facts["baseRefName"], head)
     if error is not None:

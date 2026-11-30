@@ -11,8 +11,8 @@ renders them. `<N>` is `facts.issue.number`, `<PR>` is `facts.pr.number`, `<head
 - `facts.review.available` is false → say the threads could not be read (quote the
   `REVIEW_THREADS_UNAVAILABLE` notice), and stop.
 - `facts.items` is empty → in phase mode first print each `facts.pause.reviews` body, verbatim, under the heading
-  `Review pause — phase <P>` — the pause's anchorless triggers, context that asks for no decision and gets no
-  card — so a pause that posted only its body still shows it. Then say nothing waits on a person, give `left_out` by why (the summary's last
+  `Phase review — phase <P>` — the phase review's anchorless triggers, context that asks for no decision and gets no
+  card — so a phase review that posted only its body still shows it. Then say nothing waits on a person, give `left_out` by why (the summary's last
   bullet, §4), end with §4's phase-mode lines in phase mode (the opening read deciding, as §4's fallback), and stop.
 
 Otherwise open with the **orientation**, one or two paragraphs in the router's voice ("Voice"): what is being
@@ -22,8 +22,8 @@ kinds, and which deserve the most attention (a security finding or design differ
 an advisory batch, which holds no approval). Every notice follows (`REVIEW_THREADS_TRUNCATED`,
 `REVIEW_EXCERPTS_UNAVAILABLE`, `THREAD_PERMISSION_UNAVAILABLE`, `MARKER_UNTRUSTED`, `PAUSE_REVIEW_NOT_FOUND`,
 `REVIEW_CAPTURE_UNSTAGED`, `REVIEW_COMPARE_PAGE_UNWRITTEN`), since each qualifies what follows. In **phase mode**
-(`facts.phase` set) the pause's review bodies come next, each verbatim under the heading `Review pause — phase <P>`:
-context that asks for no decision and gets no card. Then the **agenda**,
+(`facts.phase` set) the phase review's bodies come next, each verbatim under the heading `Phase review — phase <P>`:
+context that asks for no decision and gets no card. A resolver may still be building beside this session (#257): its later pushes change nothing this review shows or records, which is all judged at `<head>`. Then the **agenda**,
 one line per item, `<seq>. <key> · <path> — <its kind>`, the kind from its rank in plain words: a security finding · a design difference (the build shows a recorded state differently from the approved design) · a design summary (the departures from the approved design the build declared, or the plan or the operator agreed, to approve at once) · a review-level raise (a sensitive path, or the blast-radius judgment) · a plan deviation · a file the plan never named · a thread no pipeline flag names (your own, answered, or the pipeline's re-post of one) · the routine batch.
 
 ## 2. Each item
@@ -129,6 +129,10 @@ In `items` order, one item at a time. Hold a tally for the summary: each item's 
    follow-up's filing, a refusal or an item not recorded leaves the issue filed and no thread naming it: count
    it as refused or not recorded with that issue's URL.
 
+## 2a. Conventions
+
+When an item is a design item (a `design:` key, a design group or a design summary) or any item of a `--phase` walk whose `<P>` is `facts.design.check_phase` — the build-check phase, where the operator reacts to the interface the build shows — and its discussion, its **Changes required** notes or text typed in Other state a **reusable UX convention** ([`../../_shared/follow-up-filing.md`](../../_shared/follow-up-filing.md) "UX conventions": worded to hold beyond this issue), raise the `Convention` card per that section after the item's write (§2 step 6) and before the next item, since a review stopped part-way would otherwise lose it (#257: the resolver's design-check Review card did this before it retired). Its question opens `review · #<N> · conventions` in a coordinator-started session; its brief names the target doc, the first `facts.ui_design` entry, or says the repo declares none. Never offer a convention twice in a session. On **File as follow-up**, file the approved conventions as one group (split at five) through that file's drafter proxy, the parent reference the PR's URL, issue #<N> and its epic when it names one, each item saying where it was said (`phase <P> review`, or `PR review` outside phase mode); report each URL in one line and keep it for the summary. On **Don't file**, one line. A filing error is one line. The doc edit lands only through the follow-up's own PR: this session edits nothing.
+
 ## 3. The closing re-read
 
 After the last item, re-read the threads at the same head:
@@ -139,7 +143,7 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/prep_review.py <N> <owner/repo> --refresh --head "
 
 `--phase <P>` is passed when the opening run had it. `--cwd` names the worktree the opening prep asserted, because the shell's directory may have moved during §2 (a `cd` into `facts.scratch` to stage a reply), and run from outside the checkout the re-read fails.
 
-It keeps the branch check, skips the exact-head check, and judges at `<head>`, the commit every reply
+It keeps the branch check, skips the at-or-ahead-of-head check, and judges at `<head>`, the commit every reply
 recorded as its reference (`review-threads.md` §6): it shows whether each answer stands as recorded, and a
 push past `<head>` is never something it reads. It ends one of two ways.
 
@@ -160,13 +164,13 @@ push past `<head>` is never something it reads. It ends one of two ways.
 A re-read `pr` of `<PR>` whose `head` is not `<head>` means the PR moved during the review: say so, with its
 7 characters. The decisions still hold at `<head>`; an accepted one whose hunk the push changed reads
 `superseded` on the next read at the new head (the evaluator's), the conservative outcome
-(`review-threads.md` §6), never an error.
+(`review-threads.md` §6), never an error. A resolver building beside this review pushes as it goes, so a moved head is expected in phase mode: it changes nothing already recorded, and a `changes` answer stays `changes-requested` until the resolver's round replies.
 
 ## 4. Summary — plain, no `## Handoff`
 
 - The PR, `<head>`, and how many items the review covered; the PR's new head when it moved (§3).
 - Counts by answer: accepted, changes required, dismissed, filed as follow-up (each filed issue's URL),
-  skipped; then each refusal and each item not recorded, by key, with the URL of any issue it filed, since
+  skipped; then each convention filed (§2a), with its issue's URL; then each refusal and each item not recorded, by key, with the URL of any issue it filed, since
   no thread names that issue and a later review will offer the thread again: tell the operator to answer it
   then with **Accept** (on a security item, **Dismiss** with `Filed as #<M>.` as the reason), not with **File as
   follow-up**, which would file a second issue. Then each existing issue a follow-up filing edited instead
@@ -188,9 +192,4 @@ a re-read shows any thread reading `changes-requested`. When the threads were no
 Changes required answers and the opening read's `left_out` `changes-requested` count stand in for that,
 except when `<PR>` is no longer open (§3): no resolver run picks its threads up.
 
-**Phase mode** points at the Review card the resolver raised after phase <P> shipped, while `<PR>` is open (no
-longer open, it adds no line), each card line ending `(if that card is still open)`. When a change request waits, the last lines are
-`Answer **Reviewed, changes required** on the resolver's Review card for phase <P>.` and then the `Next:` line,
-the fallback once that card has closed. When none waits, the last line is
-`Answer **Reviewed, continue** or **End session** on the resolver's Review card for phase <P>.` Where the
-opening read stands in, phase mode counts the `changes-requested` threads in `review.threads_path` (every thread's, not `left_out`'s), leaving out a `replaced` or `retired` one, which waits on no one (#206).
+**Phase mode**, while `<PR>` is open (no longer open, it adds no line): when a change request waits, the last lines are `The resolver's next pass reworks phase <P> before it builds further: it reads these change requests from the threads, whether that resolver is still running or starts fresh.` and then the `Next:` line, for when no resolver session is running. When none waits, the last line is `Phase <P>'s review is recorded: the resolver needs nothing more from it.` Where the opening read stands in, phase mode counts the `changes-requested` threads in `review.threads_path` (every thread's, not `left_out`'s), leaving out a `replaced` or `retired` one, which waits on no one (#206).

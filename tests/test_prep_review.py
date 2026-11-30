@@ -747,6 +747,24 @@ class PhaseModeTests(PrepSandboxTestCase):
         self.assertEqual([i["key"] for i in payload["items"]], ["F1"])
         self.assertEqual([n for n in notices if n.startswith(pr.PAUSE_REVIEW_NOT_FOUND)], [notices[-1]])
 
+    def test_a_highlight_only_phase_is_named_not_blamed_on_a_truncated_read(self):
+        # #257 (R2.10): the evaluator's backstop posts a `highlight:<P>` thread with no phase review stamped <P>; the
+        # notice says so rather than blaming a truncated read.
+        self.threads = [_thread("H", [self._root(1, ["highlight:2"], phase=2)])]
+        self.reviews = [self._review(3, "b", "2026-10-03T00:00:00Z")]
+        payload, notices, _ = self._build(phase=2)
+        self.assertEqual(payload["pause"], {"phase": 2, "reviews": []})
+        found = [n for n in notices if n.startswith(pr.PAUSE_REVIEW_NOT_FOUND)]
+        self.assertEqual(len(found), 1, notices)
+        self.assertIn("its highlight thread was posted outside a phase review", found[0])
+        self.assertNotIn("truncated", found[0])
+        # Positive control: with no highlight thread the old reason stands.
+        self.entries = []
+        self.threads = [_thread("P", [self._root(1, ["sensitive:src/a.txt"], phase=2)])]
+        _, notices, _ = self._build(phase=2)
+        found = [n for n in notices if n.startswith(pr.PAUSE_REVIEW_NOT_FOUND)]
+        self.assertIn("a truncated read", found[0])
+
     def test_an_unread_thread_read_or_no_pr_leaves_pause_and_outside_phase_null(self):
         with mock.patch.object(pr.review_threads, "read_threads",
                                return_value=(rt._empty_payload(self.head), ["%s: x" % rt.REVIEW_THREADS_UNAVAILABLE])):
@@ -885,6 +903,31 @@ class AttachTests(PrepSandboxTestCase):
         other = self.clone.path / ".worktrees" / "172-other"
         self._git(self.clone.path, "worktree", "add", "-q", str(other), "172-other")
         self._mismatch(self._build(cwd=other), "branch_mismatch")
+
+
+class UiDesignFactTests(PrepSandboxTestCase):
+    """#257: the `Convention` card's target doc — the `role: ui-design` catalogue entries at the checkout."""
+
+    def test_no_catalogue_is_an_empty_list_and_no_notice(self):
+        payload, notices, _ = self._build()
+        self.assertEqual(payload["ui_design"], [])
+        self.assertFalse([n for n in notices if "DOC_CATALOGUE" in n], notices)
+
+    def test_the_ui_design_entries_in_declaration_order(self):
+        (self.worktree / "docs").mkdir(exist_ok=True)
+        (self.worktree / "docs" / "README.md").write_text(
+            "# Docs\n\n<!-- doc-catalogue -->\n"
+            "- `docs/ui-design.md` — ui-design — binding — how screens look\n"
+            "- `docs/prd.md` — prd — binding — the product\n"
+            "- `docs/brand/` — ui-design — informative — the brand set\n"
+            "<!-- /doc-catalogue -->\n", encoding="utf-8")
+        payload, _, _ = self._build()
+        self.assertEqual([e["path"] for e in payload["ui_design"]], ["docs/ui-design.md", "docs/brand/"])
+        self.assertFalse(payload["ui_design"][0]["present"])
+        # --refresh reads no checkout.
+        self.entries = []
+        payload, _, _ = self._build(refresh=True, head=self.head)
+        self.assertEqual(payload["ui_design"], [])
 
 
 class PrLookupTests(PrepSandboxTestCase):

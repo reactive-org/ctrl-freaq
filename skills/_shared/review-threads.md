@@ -856,9 +856,9 @@ which the evaluator never sees. One line per deviation:
   `reasons_trusted` value, on the same #144 terms: it is body text, and planted text would suppress a thread. A
   parsed entry is itself a trigger of the one association read, so a trusted author's PR whose only body
   record is this section still reads trusted. Untrusted, every deviation the check proposes gets its thread.
-- **Review pause.** The resolver leaves out of the pause's `plan-threads.txt` any deviation the PR body's
-  `## Decided deviations` already records, or the operator decided on a card this session, and lists it in the
-  pause review's body. The pause runs on this account's own PR, so no trust read applies.
+- **Phase review.** The resolver leaves out of its phase review's `plan-threads.txt` (#170; a review pause until
+  #257) any deviation the PR body's `## Decided deviations` already records, or the operator decided on a card this
+  session, and lists it in the phase review's body. The review runs on this account's own PR, so no trust read applies.
 
 Script-filtering `plan-threads.txt` by path was rejected: one file can carry a decided and an undecided deviation.
 
