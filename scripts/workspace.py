@@ -1297,8 +1297,8 @@ def _build_sync_work(root, branch):
         if _git(["merge-base", "--is-ancestor", "HEAD", remote_ref], path).returncode != 0:
             return None, [], needs_decision(
                 AMBIGUOUS,
-                summary="work worktree for branch %r has diverged from %s — refusing to sync"
-                % (branch, remote_ref),
+                summary="work worktree for branch %r has diverged from origin/%s — refusing to sync"
+                % (branch, branch),
                 context={"branch": branch, "path": path, "head_sha": before, "remote_sha": tip,
                          "diverged": True},
                 options=[
@@ -1424,24 +1424,26 @@ def _build_sync_base(root, branch, base):
         if contains_commit(path, tip) is True:
             relation = "ahead"
             summary = "has %s commit(s) %s lacks" % (
-                _git_stdout(["rev-list", "--count", "%s..HEAD" % remote_ref], path), remote_ref)
+                _git_stdout(["rev-list", "--count", "%s..HEAD" % remote_ref], path), "origin/%s" % branch)
         else:
             behind = _git(["merge-base", "--is-ancestor", "HEAD", remote_ref], path)
             if behind.returncode not in (0, 1):
                 _hard_fail(behind)
             if behind.returncode == 0:
                 relation = "behind"
-                summary = "is behind %s — the PR head moved remotely" % remote_ref
+                summary = "is behind origin/%s — the PR head moved remotely" % branch
             else:
                 relation = "diverged"
-                summary = "has diverged from %s" % remote_ref
+                summary = "has diverged from origin/%s" % branch
         return None, [], needs_decision(
             AMBIGUOUS,
             summary="work worktree for branch %r %s — refusing to merge the base" % (branch, summary),
             context={"branch": branch, "base": base, "path": path, "head_sha": before,
                      "remote_sha": tip, "relation": relation},
             options=[
-                "bring the worktree to %s yourself, then re-run" % remote_ref,
+                # The operator-facing name; the git calls keep the full ref, which a local branch
+                # literally named ``origin/<branch>`` cannot shadow.
+                "bring the worktree to origin/%s yourself, then re-run" % branch,
                 "leave the base as it is",
             ],
         )

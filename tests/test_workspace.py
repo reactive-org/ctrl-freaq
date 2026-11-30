@@ -1652,6 +1652,11 @@ class SyncBaseTests(WorkspaceGitSandboxTestCase):
         remote = self._commit_elsewhere(self.BRANCH, "pushed.txt", "the PR head moved remotely\n")
         envelope = self._envelope(["sync-base", "--work", self.BRANCH, "--base", "main"])
         self._assert_refused(envelope, wt, before, remote, relation="behind")
+        # The card names the short ref the operator types, never the full ref the git calls use.
+        decision = envelope["decision"]
+        self.assertIn("is behind origin/%s" % self.BRANCH, decision["summary"])
+        self.assertIn("bring the worktree to origin/%s yourself, then re-run" % self.BRANCH, decision["options"])
+        self.assertNotIn("refs/remotes/", decision["summary"] + " ".join(decision["options"]))
 
     def test_diverged_from_the_remote_branch_refuses_before_merging(self):
         wt = self._mk_pr_worktree()

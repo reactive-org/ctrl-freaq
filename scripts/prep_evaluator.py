@@ -1539,7 +1539,8 @@ def _carry_forward_issues(issues, plans_by_issue, issue_envelopes):
     """The judged issues for the inputs digest (#255): ``[{number, body, plan_body}]`` over
     ``_design_source``'s issue set — the closing issues, or with none on a non-default base the branch's
     own issue — from the envelopes and plans already read. ``plan_body`` is the assembled plan, ``None``
-    when it is absent or ambiguous. An issue whose envelope was not read is left out."""
+    when it is absent or ambiguous. An issue whose envelope was not read, or whose plan file cannot be read, is
+    left out, so the digest fails closed."""
     out = []
     for issue in issues or []:
         number = issue.get("number")
@@ -1549,7 +1550,12 @@ def _carry_forward_issues(issues, plans_by_issue, issue_envelopes):
         plan = plans_by_issue.get(str(number)) or {}
         plan_body = None
         if plan.get("present") and not plan.get("ambiguous") and plan.get("body_path"):
-            plan_body = Path(plan["body_path"]).read_text(encoding="utf-8")
+            try:
+                plan_body = Path(plan["body_path"]).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                # Unreadable: leave the issue out, so the digest cannot match a record judged with its plan
+                # and the fact fails closed (`inputs-changed`, or `no-inputs`), never the whole prep.
+                continue
         out.append({"number": number, "body": _issue_body(envelope), "plan_body": plan_body})
     return out
 

@@ -2469,6 +2469,22 @@ class RigorFactTests(PrepEvaluatorSandboxTestCase):
         self.assertTrue(any("undecided polish" in a for a in envelope["attention"]))
 
 
+class CarryForwardIssuesTests(unittest.TestCase):
+    """`_carry_forward_issues`: an issue whose staged plan file cannot be read is left out, so the inputs digest
+    fails closed rather than the prep raising (#255, R4.2)."""
+
+    def test_an_unreadable_plan_file_leaves_the_issue_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            readable = Path(tmp) / "plan-7.md"
+            readable.write_text("plan seven\n", encoding="utf-8")
+            issues = [{"number": 7}, {"number": 8}]
+            plans = {"7": {"present": True, "body_path": str(readable)},
+                     "8": {"present": True, "body_path": str(Path(tmp) / "missing.md")}}
+            envelopes = {7: {"issue_body": "seven"}, 8: {"issue_body": "eight"}}
+            out = prep_evaluator._carry_forward_issues(issues, plans, envelopes)
+        self.assertEqual(out, [{"number": 7, "body": "seven", "plan_body": "plan seven\n"}])
+
+
 class CarryForwardFactTests(PrepEvaluatorSandboxTestCase):
     """#255: `facts.carry_forward` — this account's verdict record and whether the commits since its head
     are a clean base-only update — composed on the full run of an open PR, with the judged issue set read
