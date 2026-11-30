@@ -1434,8 +1434,8 @@ def _sensitive_paths_fact(gate_root, base_ref):
 
 def build_highlights(plan_text, pr_body, is_draft, threads_fact):
     """``facts.highlights`` (#257): the evaluator's backstop for a highlighted phase that shipped with no highlight
-    thread. ``{available, phases: [{phase, title, category, commit, thread, reviewed}]}``, one entry per plan phase
-    that is highlighted and shipped. Pure but for reading the conversation file ``threads_fact`` names.
+    thread. ``{available, phases: [{phase, title, category, commit, thread, reviewed, retired}]}``, one entry per plan
+    phase that is highlighted and shipped. Pure but for reading the conversation file ``threads_fact`` names.
 
     - **Highlighted**: a `code-shipping` phase whose normalised ``checkpoint`` is `highlight` (a `highlight` or legacy
       `pause` line, `parse.parse_phases`), or ``None`` (no key, read as `highlight`) on a phase that is not the last
@@ -1451,10 +1451,14 @@ def build_highlights(plan_text, pr_body, is_draft, threads_fact):
       already had the look a highlight asks for, and a backstop would re-gate it. A post-#257 phase review stops no
       one, so it does not show a person looked; its highlight thread is what gates, and the resolver's phase review
       reports a highlight it could not post (`HIGHLIGHT_UNPOSTED`).
+    - ``retired`` is the ref of a `highlight:<P>` pipeline head a trusted review stamp retired, when ``thread`` is
+      ``None``, else ``None``. A highlight head retires only `path-left-diff` (its file left the PR's diff, a later
+      phase review or an earlier evaluator run retiring it), which leaves the phase owed a highlight whatever
+      ``reviewed`` reads: a retired highlight exists only on a post-#257 PR, so it re-gates no pre-#257 pause.
 
-    S4.6 writes a `--highlights` site for each phase with ``thread`` null and ``reviewed`` false; picking the site
-    is its judgment. ``available`` is false when the thread read failed or did not run, and every ``thread`` /
-    ``reviewed`` is then ``None`` / false, never evidence. No plan, an unreadable ``## Phases`` or none: ``phases``
+    S4.6 writes a `--highlights` site for each phase with ``thread`` null and either ``reviewed`` false or ``retired``
+    set; picking the site is its judgment. ``available`` is false when the thread read failed or did not run, and every ``thread`` /
+    ``reviewed`` / ``retired`` is then ``None`` / false / ``None``, never evidence. No plan, an unreadable ``## Phases`` or none: ``phases``
     is ``[]``."""
     available = bool((threads_fact or {}).get("available"))
     try:
@@ -1486,8 +1490,9 @@ def build_highlights(plan_text, pr_body, is_draft, threads_fact):
         if is_draft and number not in rows:
             continue
         key = "highlight:%d" % number
-        head = next((t for t in threads if t.get("origin") == "pipeline" and key in (t.get("flags") or [])
-                     and t.get("superseded_by") is None and not t.get("retired")), None)
+        carrying = [t for t in threads if t.get("origin") == "pipeline" and key in (t.get("flags") or [])]
+        head = next((t for t in carrying if t.get("superseded_by") is None and not t.get("retired")), None)
+        gone = None if head else next((t for t in carrying if t.get("retired")), None)
         out.append({
             "phase": number,
             "title": ph.get("title"),
@@ -1495,6 +1500,7 @@ def build_highlights(plan_text, pr_body, is_draft, threads_fact):
             "commit": (rows.get(number) or {}).get("commit_sha"),
             "thread": ("F%d" % head["f"] if head.get("f") is not None else head.get("url")) if head else None,
             "reviewed": number in reviewed_phases,
+            "retired": ("F%d" % gone["f"] if gone.get("f") is not None else gone.get("url")) if gone else None,
         })
     return {"available": available, "phases": out}
 

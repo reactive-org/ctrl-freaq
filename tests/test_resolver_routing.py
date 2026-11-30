@@ -3796,3 +3796,16 @@ class TestSelectionGateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetiredReviewCardTokenTests(unittest.TestCase):
+    """#257: the `Review` card and its stop retired with every artifact that encoded them. No skill under `skills/`
+    names its continue answer, the `review owed:` milestone line or the provisional handoff line it carried."""
+
+    RETIRED = ("Reviewed, continue", "review owed:", "(provisional: a review card is open)")
+
+    def test_no_skill_names_a_retired_review_card_token(self):
+        for path in sorted((REPO_ROOT / "skills").rglob("*.md")):
+            text = path.read_text(encoding="utf-8")
+            for token in self.RETIRED:
+                self.assertNotIn(token, text, "%s names %r" % (path.relative_to(REPO_ROOT), token))

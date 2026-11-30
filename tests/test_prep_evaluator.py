@@ -1067,10 +1067,11 @@ class HighlightsFactTests(PrepEvaluatorSandboxTestCase):
         self.assertTrue(highlights["available"])
         self.assertEqual(highlights["phases"], [
             {"phase": 1, "title": "Data layer", "category": "data", "commit": "abc1111", "thread": None,
-             "reviewed": False},
+             "reviewed": False, "retired": None},
             {"phase": 2, "title": "Contract", "category": "contract", "commit": "abc2222", "thread": None,
-             "reviewed": True},
-            {"phase": 4, "title": "Login", "category": None, "commit": "abc4444", "thread": "F1", "reviewed": False},
+             "reviewed": True, "retired": None},
+            {"phase": 4, "title": "Login", "category": None, "commit": "abc4444", "thread": "F1", "reviewed": False,
+             "retired": None},
         ])
 
     def test_a_ready_pr_counts_every_phase_shipped_and_the_last_ends(self):
@@ -1089,8 +1090,27 @@ class HighlightsFactTests(PrepEvaluatorSandboxTestCase):
         plan_text = json.loads(plan.read_text(encoding="utf-8"))[0]["body"]
         out = prep_evaluator.build_highlights(plan_text, "", False, {"present": True, "available": False})
         self.assertFalse(out["available"])
-        self.assertEqual({(p["thread"], p["reviewed"]) for p in out["phases"]}, {(None, False)})
+        self.assertEqual({(p["thread"], p["reviewed"], p["retired"]) for p in out["phases"]}, {(None, False, None)})
         self.assertEqual(prep_evaluator.build_highlights(None, "", False, {"available": True})["phases"], [])
+
+    def test_a_retired_highlight_is_reported_so_its_phase_is_owed_one_again(self):
+        # #257: a later phase review (or an earlier evaluator run) retired phase 1's highlight `path-left-diff`. The
+        # phase has a stamped phase review (`reviewed` true) but no live head: `retired` names the head, so S4.6 writes
+        # its line whatever `reviewed` reads. A live head beside a retired one is the phase's `thread`, never retired.
+        plan = Path(shimenv.fixture_case_dir(self.FIXTURE) / "issue_42_comments.json")
+        plan_text = json.loads(plan.read_text(encoding="utf-8"))[0]["body"]
+        conversation = Path(self.scratch) / "conversation-retired.json"
+        conversation.write_text(json.dumps([{"kind": "review", "marked": True, "phase": 1}]), encoding="utf-8")
+        retired = {"f": 7, "origin": "pipeline", "flags": ["highlight:1"], "superseded_by": None,
+                   "retired": {"review": "https://example.test/r", "head": "a" * 40}}
+        threads = {"available": True, "threads": [retired], "conversation_path": str(conversation)}
+        phase_1 = prep_evaluator.build_highlights(plan_text, "", False, threads)["phases"][0]
+        self.assertEqual((phase_1["phase"], phase_1["thread"], phase_1["reviewed"], phase_1["retired"]),
+                         (1, None, True, "F7"))
+        live = {"f": 8, "origin": "pipeline", "flags": ["highlight:1"], "superseded_by": None, "retired": None}
+        threads["threads"] = [retired, live]
+        phase_1 = prep_evaluator.build_highlights(plan_text, "", False, threads)["phases"][0]
+        self.assertEqual((phase_1["thread"], phase_1["retired"]), ("F8", None))
 
 
 class CiRollupClassificationTests(PrepEvaluatorSandboxTestCase):

@@ -385,11 +385,13 @@ reason. The shape, the states and the trust rule are
 `phase_changes` (#257, the resolver's) is `review_threads.phase_changes` over those threads and the PR's ticked
 `## Phase tracker` rows: each shipped phase with a pipeline thread stamped with it left `changes-requested`
 (neither replaced nor retired), with that thread's `F<n>`, URL and path, in ascending phase order — a non-empty list
-makes the pass a changes round on its lowest phase, after an active `interrupted` record. `[]` on a failed thread
+makes the pass a changes round on its lowest phase while a plan phase is still unshipped (a revision run runs none),
+after an active `interrupted` record. `[]` on a failed thread
 read, with a `PHASE_CHANGES_UNREAD` notice. `highlights` (#257, the evaluator's) is `{available, phases}`: each plan
 phase whose normalised `checkpoint` is `highlight` (or absent on a non-last code-shipping phase) that shipped, with
-the live `highlight:<P>` head's ref as `thread` (or `null`) and `reviewed`, whether a trusted review stamped with
-phase `<P>` exists — S4.6's backstop posts a highlight for each with neither. A phase review's highlight thread
+the live `highlight:<P>` head's ref as `thread` (or `null`), `reviewed`, whether a trusted review stamped with
+phase `<P>` exists, and `retired`, the ref of a highlight head a review retired when its file left the diff —
+S4.6's backstop posts a highlight for each with no `thread` and either no `reviewed` or a `retired` head. A phase review's highlight thread
 (#257) is written like any pipeline thread: its body names the phase, its category and each place to look.
 
 Rules: every fact is **re-derivable** — prep supports `--refresh` and is re-run at the points

@@ -748,7 +748,7 @@ per [architecture.md §7](docs/architecture.md)'s mapping table).
   `phase_changes(threads, shipped)` lists each shipped phase with a phase-stamped pipeline thread left
   `changes-requested`, which `prep_resolver` reports as `facts.phase_changes` (`PHASE_CHANGES_UNREAD` on a failed
   read), and `prep_evaluator`'s `facts.highlights` lists each highlighted shipped phase with its live highlight head
-  or none, the evaluator's backstop. No readable verdict
+  or none and any head a review retired when its file left the diff, the evaluator's backstop. No readable verdict
   (`OUT_OF_PLAN_TRIAGE_UNREAD`) batches nothing. Every root follows one **thread template** (#181,
   `skills/_shared/review-threads.md` §2): `stamp_root` writes the stamp and `**F<n>**`, a `file` thread's
   `[View the change](…)` link, one per file on a multi-file thread at its head name, up to `LINK_LINE_CAP` then one `LINK_REMAINDER` line to the Files view (`flags`' `link_paths`; `diff_link`, whose `diff_anchor` is the one formula `phase_review.build_links` also

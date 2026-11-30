@@ -141,15 +141,17 @@ Write the model inputs, one line each, to files in `facts.scratch`:
   goes unsaid.
 - `highlight-sites.txt` (#257) — the backstop for a highlighted phase that shipped with no highlight thread (a
   resolver session that crashed or ran out of context before its phase review posted one). Only on an `available`
-  `facts.highlights`: for each `phases[]` entry whose `thread` is `null` and `reviewed` false, one line
+  `facts.highlights`: for each `phases[]` entry whose `thread` is `null` and either `reviewed` is false or `retired` is
+  set (an earlier run — a later phase review, or an earlier evaluation — retired its highlight because its file left the
+  diff), one line
   `<phase> <path>:<line>[-<line>] — <what to look at>`, the site a line in the gated diff among the files that phase's
   `## Changes (file-level)` entries name (any changed file of the phase when the plan names none in the diff), and
   the text what the phase's category (`category`, a `null` one naming none) asks the operator to look at there. An
-  entry with `reviewed` true already had the look its pre-#257 pause review gave it and gets no line; one with a
-  `thread` is matched by `flags`. `flags` has no fallback site: a line it `rejected` is fixed and the call re-run,
+  entry with `reviewed` true and no `retired` already had the look its pre-#257 pause review gave it and gets no
+  line; one with a `thread` is matched by `flags`. `flags` has no fallback site: a line it `rejected` is fixed and the call re-run,
   never dropped. **Its file left the diff:** when `flags` `retired` a head `path-left-diff` whose ref is a
-  `facts.highlights` entry's `thread`, that phase is left with no highlight; add its line now, as for a `null`
-  `thread`, and run `flags` again — the second run's payload is the one §3 and §4 use.
+  `facts.highlights` entry's `thread`, that phase is left with no highlight; add its line now, whatever its
+  `reviewed` reads, and run `flags` again — the second run's payload is the one §3 and §4 use.
 - `splits.txt` — for each batch chain head (every flag key `routine:`, `superseded_by` null), one `F<m> <path>`
   line per member its trusted human comments ask to split out, read from **every** such comment in that
   thread's `comments` in `facts.review_threads.threads_path` — never from `reply_reason` alone, which resets once

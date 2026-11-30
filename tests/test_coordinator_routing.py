@@ -357,6 +357,9 @@ class ReviewSessionTests(unittest.TestCase):
                       "is held for a later turn", self.spine)
         self.assertIn("Nor does it hold a later stage: when the resolver ends, §4 offers the next step whether or not "
                       "the review has run", self.spine)
+        # A re-cut earlier phase's re-review rides the same button.
+        self.assertIn("the same button also starting each re-review of an earlier phase the update's text names with its "
+                      "own `--phase` command", self.spine)
 
     def test_a_review_sessions_start_report_sends_the_operator_there(self):
         # #245: the walk happens in the review session, so its one-line start report says to open it; no card.
