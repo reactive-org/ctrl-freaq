@@ -474,7 +474,9 @@ class ConcurrentDrivingLanguageTests(unittest.TestCase):
         self.assertIn("**The evaluator skipped a story merge as `base-moved`**", self.spine)
         self.assertIn("the entry's evaluator `next` (`next.base_moved`) agree, never a card", self.spine)
         self.assertIn("offer the evaluator restart", self.spine)
-        self.assertNotIn("resolver re-entry", self.spine)
+        # A conflicting base update is the one moved-base case the evaluator cannot clear (#255 R4.3).
+        self.assertIn("**Except a conflict**: a skip as `DIRTY` after its base update conflicted", self.spine)
+        self.assertIn("offer, on one card, a resolver re-entry in that worktree", self.spine)
         epic = " ".join((SKILL_DIR / "playbooks" / "epic.md").read_text(encoding="utf-8").split())
         self.assertIn("A ready story PR whose base moved is `pr-ready` too (`next.base_moved`): its evaluator brings the epic "
                       "tip in itself", epic)

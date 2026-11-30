@@ -1179,6 +1179,8 @@ class BaseUpdateTests(unittest.TestCase):
         self.assertIn("**Needs Revision** / **Reject** at S7-gate", record)
         self.assertIn("gh_persist.py edit-comment <owner/repo> <comment_id>", record)
         self.assertIn("With no counted record a COMMENT writes nothing", record)
+        # A record with no REST id is superseded by a newer COMMENT record, never left standing (#255 R4.4).
+        self.assertIn("post the COMMENT record as a new comment instead", record)
         gate = self.spine[self.spine.index("**S7-gate**"):self.spine.index("**S7-merge**")]
         self.assertIn("Needs Revision / Reject → void the verdict record", gate)
 

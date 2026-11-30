@@ -175,7 +175,9 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py edit-comment <owner/repo> <comment_i
 ```
 
 `<comment_id>` is `facts.carry_forward.record.comment_id`, or the post receipt's `comment_id` for a record this
-session posted. With no counted record a COMMENT writes nothing. So an older APPROVE never outlives a later COMMENT
+session posted. A counted record whose `comment_id` is `null` (its URL carried no `#issuecomment-` fragment) cannot
+be edited: post the COMMENT record as a new comment instead (`gh_persist.py comment`, no `--delete-marker-id`), and
+the newest-wins read takes it over the APPROVE. With no counted record a COMMENT writes nothing. So an older APPROVE never outlives a later COMMENT
 on the same PR, carried or not. An epic-integration PR's record is replaced and voided the same way, and nothing
 reads it.
 
