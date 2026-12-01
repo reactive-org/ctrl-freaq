@@ -82,7 +82,10 @@ order:
    at the new head is the session's new opening run: a `pending` there overlaps again (§1), and every S4–S4.6 step
    `base-update.md` §4 does not carry runs again at the new head, a conditional step writing its file only when it
    runs. The new run applies only an un-tick it staged itself; under `facts.carry_forward.holds` it stages none, since
-   S4 is carried, never re-judged. An epic-integration PR runs no base update and keeps today's route: the join goes
+   S4 is carried, never re-judged. When the update finds the base already in the head (`sync_base.already_current`)
+   and `base-update.md` §2's re-read clears the skip, the run goes on at the same head with those files gone: go back
+   to §3 and run the overlap again at that head (S4's un-tick staging and S4.6 §1–§4; a thread it posted before is
+   matched, never posted twice), then start the join again at step 1. An epic-integration PR runs no base update and keeps today's route: the join goes
    on to step 4, and its `base-moved` skips at S7, routed to the resolver's drift rectification
    (`../playbooks/epic-integration.md`).
 4. **Still `pending`** — whether the watch returned is this refresh's `facts.ci.class`, never the watch's exit code

@@ -1441,6 +1441,14 @@ class CiOverlapTests(unittest.TestCase):
         self.assertLess(step.index("first delete"), step.index("update the base per `base-update.md` §1–§3"))
         self.assertIn("drops the held S4-untick with the old head", step)
         self.assertIn("a `pending` there overlaps again", step)
+        # A base already in the head leaves the run at the same head with its inputs gone: it re-runs the overlap.
+        self.assertIn("When the update finds the base already in the head (`sync_base.already_current`)", step)
+        self.assertIn("go back to §3 and run the overlap again at that head", step)
+        # The spine's pointer goes through step 3, never straight to the base update.
+        s32 = self._s32()
+        self.assertIn("takes `ci-overlap.md` §4 step 3", s32)
+        self.assertLess(s32.index("§4 step 3"), s32.index("base-update.md"))
+        self.assertNotIn("a standard or story PR updates the base per", s32)
 
     def test_no_raw_gh_write_in_the_new_reference(self):
         for line in _fenced_lines(self.raw):

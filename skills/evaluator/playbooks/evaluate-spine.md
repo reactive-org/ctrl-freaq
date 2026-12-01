@@ -65,8 +65,8 @@ failing check names when red):
   while CI runs; the S4-untick waits for the join, a sticky veto written only against a head the run goes on to gate;
   the thread-dismissal record and S5.5's writes stay after the gate (its §5). If `merge_guard.head_moved` is true the
   head moved during the wait: stop at S7-skip as `head-moved`, no verdict, the evaluation discarded (its §6). If it
-  reads `base-moved` instead, a standard or story PR updates the base per [`base-update.md`](../references/base-update.md) §1–§3
-  (a refresh at a head a base update pushed carries `--expect-ci` when the pre-update `facts.ci.class` was not `none`, its §3).
+  reads `base-moved` instead, a standard or story PR takes `ci-overlap.md` §4 step 3: the old head's conditional scratch
+  inputs and held S4-untick cleared, then the base updated per [`base-update.md`](../references/base-update.md) §1–§3 (a refresh at a head a base update pushed carries `--expect-ci` when the pre-update `facts.ci.class` was not `none`, `base-update.md` §3).
 
 **S3.3 Local gate config.** `facts.config` carries the gate blocks read from the asserted PR-head
 worktree (`facts.config.source`):
