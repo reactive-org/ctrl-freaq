@@ -97,10 +97,11 @@ planned or built. Four pieces carry it, and your doc is the one they ground on:
   included), captures each one, and on the operator's approval posts a `<!-- ux-design:v1 -->` design
   record on the issue. It reads this doc first; the planner then cites the record's states as
   `[precedent: design record `<state-id>`]` beside `ui-design §U-<slug>`.
-- **The `experience` pause.** At the plan's build-check phase the resolver captures the build's states
+- **The `experience` highlight.** At the plan's build-check phase the resolver captures the build's states
   and compares them with the record's, posting each difference as a review thread. When that phase is
-  not the last, the plan pauses there (`checkpoint: pause · experience`) and the operator reviews the
-  result before the next phase builds on it. The evaluator compares again before merging.
+  not the last, the plan highlights it (`checkpoint: highlight · experience`, #257): the resolver posts the
+  phase's review and keeps building, and the operator reviews the result when they choose, each thread
+  gating the merge until it is accepted. The evaluator compares again before merging.
 - **Conventions flow back.** A reusable UX convention the operator states in a designer session or at
   that review — something worded to hold beyond the issue, about a flow, a state, copy or layout — is
   proposed, on a consent card, as a follow-up issue that updates this doc. It lands through that

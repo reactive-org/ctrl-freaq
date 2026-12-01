@@ -49,7 +49,8 @@ records `changes` instead and takes none of these.
   `depends-on`) is `operator` / `decision-only`, §1's hard stop; or **`context`** — the `end` reading's band
   is `finish` or `wrap`, or its `projection_crosses_wrap` is true: the session has no room for another phase
   (§4.2). An `end` other than a terminating answer still posts the phase review when a trigger below holds,
-  recorded `; highlighted: <trigger>` (§2.1).
+  recorded `; highlighted: <trigger>` (§2.1) — never on a final pass (§2.2), which the last `code-shipping` phase is
+  even when an operator or decision-only phase follows it.
 - Otherwise **highlight** when **any** of these holds — a **trigger**, each meaning a human should review this
   phase before later phases build on it:
   - the shipped phase's `checkpoint` (`facts.phases`) is not `continue`: `highlight` (`parse.py` reads every
@@ -355,7 +356,7 @@ Every non-final pass prints one line after S5.2, so the link is clickable in the
 
 The **continuation clause** is `· continuing to Phase <N+1> — <title>`, plus `· highlighted (<category>): watch <what
 to watch>` (`· highlighted: watch …` with no category, or no key) when that next phase's normalised `checkpoint` is
-`highlight` or `null`: S1.5 runs only on a session's first pass (§5 step 3 skips it), so this is where every later
+`highlight`, or `null` on a phase that is not the last `code-shipping` one (the final pass posts no highlight, §2.2): S1.5 runs only on a session's first pass (§5 step 3 skips it), so this is where every later
 highlighted phase is announced as it starts. `<what to watch>` comes from that phase's `deliverable` and the plan's
 `## Risks & watchpoints` entries that name it, in a few plain words. A trigger the pass finds later (a warning sign, a
 raise) is named on its own phase-end line. When chat notes are held for an earlier phase (§4.4), the next pass is
