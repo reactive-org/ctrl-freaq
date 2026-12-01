@@ -2242,6 +2242,9 @@ class PhaseContinuationTests(unittest.TestCase):
         self.assertIn("naming the tracker cursor's next phase (§1), never `<P>+1`", self.flat)
         # R3.7: a GitHub-triggered round announces itself when S4 selects it.
         self.assertIn("`**Reworking Phase <P> — <title>** · changes asked on <F ids>[ · notes <url>]`", self.flat)
+        # P3.1: a round only held notes ask for names no thread ids.
+        self.assertIn("when only held notes ask for it, `**Reworking Phase <P> — <title>** · changes asked in notes <url>`",
+                      self.flat)
         self.assertNotIn("a terminating answer, the 90% wrap-up) → post the pending-round record", self.flat)
 
     def test_context_usage_rule(self):
