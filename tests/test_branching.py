@@ -117,9 +117,9 @@ class IsEpicIntegrationPrTests(unittest.TestCase):
     ACTIVE = branching.PRIOR_PR_ROW_OPEN_OTHER_ACTIVE
     STALE = branching.PRIOR_PR_ROW_OPEN_OTHER_STALE
 
-    def _call(self, head, issue_type="epic", row=None, number=100):
+    def _call(self, head, issue_type="epic", row=None, number=100, cross=False):
         return branching.is_epic_integration_pr(
-            issue_type, row or self.ACTIVE, {"headRefName": head}, number
+            issue_type, row or self.ACTIVE, {"headRefName": head, "isCrossRepository": cross}, number
         )
 
     def test_an_epics_own_integration_head_matches_in_both_gated_rows(self):
@@ -139,6 +139,15 @@ class IsEpicIntegrationPrTests(unittest.TestCase):
         self.assertFalse(self._call("epic/1000-x"))
         self.assertFalse(self._call("999-unrelated"))
 
+    def test_a_fork_head_named_like_the_integration_branch_does_not_match(self):
+        # SEC-1 on #265: a branch name is the PR author's choice; only a head in this repository is
+        # the integration branch. A fact with no `isCrossRepository` reads as a fork too.
+        self.assertFalse(self._call("epic/100-x", cross=True))
+        self.assertFalse(branching.is_epic_integration_pr(
+            "epic", self.ACTIVE, {"headRefName": "epic/100-x"}, 100))
+        self.assertFalse(branching.is_epic_integration_pr(
+            "epic", self.ACTIVE, {"headRefName": "epic/100-x", "isCrossRepository": None}, 100))
+
     def test_only_an_epic_matches(self):
         self.assertFalse(self._call("epic/100-x", issue_type="standard"))
         self.assertFalse(self._call("epic/100-x", issue_type="story"))
@@ -150,8 +159,10 @@ class IsEpicIntegrationPrTests(unittest.TestCase):
     def test_a_competing_foreign_pr_is_chosen_ahead_of_the_integration_pr_in_either_order(self):
         # R1.6: the exception must never mask a teammate's competing claim on the same epic.
         integration = {"number": 1, "author": {"login": "bob"}, "headRefName": "epic/100-x",
+                       "isCrossRepository": False,
                        "body": "Fixes #100", "closingIssuesReferences": [{"number": 100}]}
         competing = {"number": 2, "author": {"login": "carol"}, "headRefName": "100-x",
+                     "isCrossRepository": False,
                      "body": "Fixes #100", "closingIssuesReferences": [{"number": 100}]}
         for prs in ([integration, competing], [competing, integration]):
             with self.subTest(first=prs[0]["number"]):
@@ -161,9 +172,23 @@ class IsEpicIntegrationPrTests(unittest.TestCase):
 
     def test_a_lone_integration_pr_is_still_chosen(self):
         integration = {"number": 1, "author": {"login": "bob"}, "headRefName": "epic/100-x",
+                       "isCrossRepository": False,
                        "body": "Fixes #100", "closingIssuesReferences": [{"number": 100}]}
         row, fact = branching.classify_prior_pr_row([integration], "alice", None, "OPEN", 100)
         self.assertTrue(branching.is_epic_integration_pr("epic", row, fact, 100))
+
+    def test_a_fork_pr_on_an_epic_head_is_a_competing_claim(self):
+        # SEC-1: a fork PR named like the integration branch is chosen ahead of the real one and gates.
+        real = {"number": 1, "author": {"login": "bob"}, "headRefName": "epic/100-x",
+                "isCrossRepository": False, "body": "Fixes #100",
+                "closingIssuesReferences": [{"number": 100}]}
+        fork = dict(real, number=3, author={"login": "mallory"}, isCrossRepository=True)
+        for prs in ([real, fork], [fork, real], [fork]):
+            with self.subTest(order=[pr["number"] for pr in prs]):
+                row, fact = branching.classify_prior_pr_row(prs, "alice", None, "OPEN", 100)
+                self.assertEqual(fact["number"], 3)
+                self.assertTrue(fact["isCrossRepository"])
+                self.assertFalse(branching.is_epic_integration_pr("epic", row, fact, 100))
 
     def test_a_missing_fact_or_head_does_not_match(self):
         self.assertFalse(branching.is_epic_integration_pr("epic", self.ACTIVE, None, 100))

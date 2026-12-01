@@ -42,7 +42,7 @@ ISSUE = 42
 BRANCH = "42-show-the-weekly-summary"
 ISSUE_FIELDS = ("number,title,body,state,labels,author,createdAt,updatedAt,assignees,milestone,url,"
                 "blockedBy,blocking,parent,subIssues,subIssuesSummary")
-PR_FIELDS = "number,title,author,isDraft,headRefName,url,updatedAt,body,closingIssuesReferences"
+PR_FIELDS = "number,title,author,isDraft,headRefName,url,updatedAt,isCrossRepository,body,closingIssuesReferences"
 
 RECORD = """<!-- ux-design:v1 -->
 **Design record** — #42 Show the weekly summary — recorded 2026-11-10T09:00:00Z

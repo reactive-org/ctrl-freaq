@@ -313,7 +313,10 @@ def _normalize_comment(raw):
 # The returned PR objects' field set gains exactly one derived boolean in their place —
 # `closes_issue` (see `_filter_and_strip_reference_fields`) — because the raw link list is gone by
 # the time any caller sees the item, and `branching.pr_belongs_to_issue` needs the close linkage.
-_OPEN_PR_SEARCH_FIELDS = "number,title,author,isDraft,headRefName,url,updatedAt,body,closingIssuesReferences"
+# `isCrossRepository` (#265, SEC-1): whether the PR's head lives in a fork, which
+# `branching.is_epic_integration_pr` reads so a fork branch named `epic/<N>-<slug>` never passes as
+# the epic's integration branch.
+_OPEN_PR_SEARCH_FIELDS = "number,title,author,isDraft,headRefName,url,updatedAt,isCrossRepository,body,closingIssuesReferences"
 _REFERENCE_FILTER_ONLY_FIELDS = ("body", "closingIssuesReferences")
 
 

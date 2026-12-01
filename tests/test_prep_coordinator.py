@@ -31,7 +31,7 @@ OPEN_SCRIPT = SCRIPTS_DIR / "prep_workspace_open.py"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 import prep_coordinator as pc  # noqa: E402
-from tests.support import envelope_asserts, gitsandbox, rigor_fixtures, shimenv  # noqa: E402
+from tests.support import envelope_asserts, gitsandbox, rigor_fixtures, shimenv, stamping  # noqa: E402
 
 ROOT = "/repo"
 EPIC_WT = {"branch": "epic/150-inbox", "path": "/repo/.worktrees/epic/150-inbox"}
@@ -1134,7 +1134,8 @@ class EpicIntegrationBuildUnitTests(unittest.TestCase):
     head it still gates (the shared predicate's narrowing)."""
 
     def _unit(self, row, head):
-        fact = {"number": 9, "isDraft": True, "headRefName": head, "url": "u", "author": "bob"}
+        fact = {"number": 9, "isDraft": True, "headRefName": head, "isCrossRepository": False,
+                "url": "u", "author": "bob"}
         with tempfile.TemporaryDirectory() as scratch:
             class G:
                 root = ROOT
@@ -2123,19 +2124,8 @@ class EpicForeignIntegrationPrTests(CoordinatorSandboxTestCase):
     def _stamped_active_fixture(self):
         """An ACTIVE foreign PR must be stamped at run time: a fixed recent `updatedAt` rots across
         the 14-day boundary (tests/test_prep_resolver.py `_stamped_active_fixture`)."""
-        import datetime
-        import shutil
-
-        src = shimenv.fixture_case_dir("prep_coordinator_epic_foreign_integration_pr")
-        dst = Path(self.scratch) / "fixtures-active"
-        shutil.copytree(src, dst)
-        fresh = (datetime.datetime.now(datetime.timezone.utc)
-                 - datetime.timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        prs = json.loads((dst / "open_prs.json").read_text(encoding="utf-8"))
-        for pr in prs:
-            pr["updatedAt"] = fresh
-        (dst / "open_prs.json").write_text(json.dumps(prs), encoding="utf-8")
-        return dst
+        return stamping.stamp_active(shimenv.fixture_case_dir("prep_coordinator_epic_foreign_integration_pr"),
+                                     Path(self.scratch) / "fixtures-active")
 
     def test_open_on_an_active_foreign_integration_pr_opens_and_moves_on(self):
         _git(["fetch", "origin"], self.root)

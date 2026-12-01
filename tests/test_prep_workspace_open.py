@@ -9,6 +9,7 @@ the continue row's no-link rule, and ROOT_*/BRANCH_IN_USE propagation from the c
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,7 +24,7 @@ SCRIPT = SCRIPTS_DIR / "prep_workspace_open.py"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 import prep_workspace_open  # noqa: E402
-from tests.support import envelope_asserts, gitsandbox, shimenv  # noqa: E402
+from tests.support import envelope_asserts, gitsandbox, shimenv, stamping  # noqa: E402
 
 
 def _write(path, text):
@@ -249,23 +250,9 @@ class EpicIntegrationPrTests(PrepWorkspaceOpenSandboxTestCase):
         """The fixture's static 2025 `updatedAt` is stale forever; an ACTIVE row must be stamped at
         run time (a fixed recent date rots across the 14-day boundary — see
         tests/test_prep_resolver.py `_stamped_active_fixture`)."""
-        import datetime
-        import shutil
-
-        src = shimenv.fixture_case_dir(self.CASE)
-        dst = Path(tempfile.mkdtemp(prefix="gh-workspace-open-stamp-"))
-        self.addCleanup(lambda: shutil.rmtree(dst, ignore_errors=True))
-        for f in src.iterdir():
-            (dst / f.name).write_bytes(f.read_bytes())
-        fresh = (
-            datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=2)
-        ).strftime("%Y-%m-%dT%H:%M:%SZ")
-        prs_path = dst / "open_prs.json"
-        prs = json.loads(prs_path.read_text(encoding="utf-8"))
-        for pr in prs:
-            pr["updatedAt"] = fresh
-        prs_path.write_text(json.dumps(prs), encoding="utf-8")
-        return dst
+        tmp = Path(tempfile.mkdtemp(prefix="gh-workspace-open-stamp-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        return stamping.stamp_active(shimenv.fixture_case_dir(self.CASE), tmp / "case")
 
     def _assert_opened_on_the_integration_branch(self, envelope, row):
         self.assertEqual(envelope["status"], "ok")
@@ -310,6 +297,15 @@ class EpicIntegrationPrTests(PrepWorkspaceOpenSandboxTestCase):
         self.assertEqual(envelope["vector"]["gate"]["prior_pr"]["headRefName"], "100-sandbox-fixture")
         self.assertNotIn("workspace", envelope)
         self.assertNotIn("branch", envelope)
+        self.assertFalse((self.root / ".worktrees").exists())
+
+    def test_a_fork_pr_named_like_the_integration_branch_still_gates(self):
+        # SEC-1: anyone can name a fork branch `epic/100-sandbox-fixture`; only a head in this
+        # repository is the integration branch, so an outsider's fork PR is a gated claim.
+        envelope = self._envelope(fixture_case="prep_workspace_open_epic_fork_pr_on_epic_head")
+        self.assertEqual(envelope["vector"]["mode"], "gated")
+        self.assertTrue(envelope["vector"]["gate"]["prior_pr"]["isCrossRepository"])
+        self.assertNotIn("workspace", envelope)
         self.assertFalse((self.root / ".worktrees").exists())
 
     def test_a_stale_foreign_integration_pr_opens_the_epic_worktree(self):

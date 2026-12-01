@@ -46,7 +46,8 @@ effect, so a declined card leaves nothing behind.
 No mode fork: open (the prep call) → render the receipt → summary with the next step. A **gated
 row** (`vector.gate` — a foreign open/draft PR) is a fact gate inside the one flow, not a route:
 prep created nothing; render the gate card verbatim and stop on "wait"-shaped answers. An epic's own
-integration PR by another author (its head on `epic/<N>-<slug>`) is never a gated row (#265): prep opens
+integration PR by another author (its head on `epic/<N>-<slug>` in this repository, never a fork's) is
+never a gated row (#265): prep opens
 the worktree on that branch and an `attention` line names the PR and its author.
 
 | Facts | Playbook |

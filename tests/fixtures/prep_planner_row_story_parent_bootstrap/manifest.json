@@ -32,7 +32,7 @@
       "--search",
       "203 in:body",
       "--json",
-      "number,title,author,isDraft,headRefName,url,updatedAt,body,closingIssuesReferences"
+      "number,title,author,isDraft,headRefName,url,updatedAt,isCrossRepository,body,closingIssuesReferences"
     ],
     "stdout_file": "open_prs_story_empty.json",
     "exit_code": 0
@@ -90,7 +90,7 @@
       "--search",
       "101 in:body",
       "--json",
-      "number,title,author,isDraft,headRefName,url,updatedAt,body,closingIssuesReferences"
+      "number,title,author,isDraft,headRefName,url,updatedAt,isCrossRepository,body,closingIssuesReferences"
     ],
     "stdout_file": "open_prs_epic_empty.json",
     "exit_code": 0

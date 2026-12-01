@@ -330,7 +330,7 @@ def classify_prior_pr_row(open_prs, current_user, closed_prs, issue_state, issue
         # With none of yours, a competing claim outranks the epic's own integration PR (#265): that
         # PR alone continues (`is_epic_integration_pr`), so choosing it first would let it mask a
         # teammate's competing PR on the same issue, whatever order `gh` listed them in.
-        competing = [pr for pr in open_prs if not _on_own_epic_branch(pr.get("headRefName"), issue_number)]
+        competing = [pr for pr in open_prs if not _on_own_epic_branch(pr, issue_number)]
         chosen = yours[0] if yours else (competing or open_prs)[0]
         if yours:
             row = PRIOR_PR_ROW_DRAFT if chosen.get("isDraft") else PRIOR_PR_ROW_OPEN_YOURS
@@ -344,6 +344,7 @@ def classify_prior_pr_row(open_prs, current_user, closed_prs, issue_state, issue
             "author": (chosen.get("author") or {}).get("login"),
             "isDraft": chosen.get("isDraft"),
             "headRefName": chosen.get("headRefName"),
+            "isCrossRepository": chosen.get("isCrossRepository"),
             "updatedAt": chosen.get("updatedAt"),
             "url": chosen.get("url"),
             "stale_cutoff_days": STALE_ACTIVITY_DAYS,
@@ -418,16 +419,25 @@ def is_epic_integration_pr(issue_type, row, prior_pr_fact, issue_number):
     resolver, which matched both arms before #265. :func:`classify_prior_pr_row` chooses a competing
     foreign PR ahead of the integration PR, so the exception never masks one. Every non-epic gated
     case (a standalone issue's or story's own branch, another branch that claims the issue) is
-    untouched. Pure: no `gh`, no git."""
+    untouched.
+
+    The head must also live in this repository (`isCrossRepository` false, SEC-1 on #265): a branch
+    name is the PR author's choice, so a fork PR whose head is named `epic/<N>-<slug>` is an
+    outsider's claim and still gates. The integration branch is pushed to `origin` by
+    workspace-open, so a fork head is never it. A fact without the field (an older fetch) reads as
+    not in the repository, so it gates. Pure: no `gh`, no git."""
     if issue_type != "epic" or row not in GATED_ROWS or not prior_pr_fact:
         return False
-    return _on_own_epic_branch(prior_pr_fact.get("headRefName"), issue_number)
+    return _on_own_epic_branch(prior_pr_fact, issue_number)
 
 
-def _on_own_epic_branch(head, issue_number):
-    """True iff ``head`` is issue ``issue_number``'s `epic/<N>-<slug>` integration branch by name —
-    the `epic/` arm of :func:`branch_belongs_to_issue` alone."""
-    match = EPIC_BRANCH_NAME_RE.match(head or "")
+def _on_own_epic_branch(pr, issue_number):
+    """True iff ``pr`` (an open-PR item or its prior-PR fact) is on issue ``issue_number``'s
+    `epic/<N>-<slug>` integration branch: the `epic/` arm of :func:`branch_belongs_to_issue` alone,
+    on a head in this repository (`isCrossRepository` exactly ``False``; absent counts as a fork)."""
+    if pr.get("isCrossRepository") is not False:
+        return False
+    match = EPIC_BRANCH_NAME_RE.match(pr.get("headRefName") or "")
     return bool(match) and match.group(1) == str(issue_number)
 
 

@@ -39,7 +39,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 import parse  # noqa: E402  (the shared `## Phase tracker` scanner the tracker fact composes)
 import prep_resolver  # noqa: E402  (import after sys.path setup, by necessity)
-from tests.support import envelope_asserts, gitsandbox, rigor_fixtures, shimenv  # noqa: E402
+from tests.support import envelope_asserts, gitsandbox, rigor_fixtures, shimenv, stamping  # noqa: E402
 
 
 def _write(path, text):
@@ -392,24 +392,11 @@ class PriorPrRowTests(PrepResolverSandboxTestCase):
         run-time-relative (`timedelta` at call time) but these subprocess-level row fixtures kept fixed
         dates. Rule: an **active-classified** fixture MUST be stamped at run time; the stale-row
         fixture's 18-month-old date (`2025-01-01`) is safe forever and stays static."""
-        import datetime
         import shutil
 
-        src = shimenv.fixture_case_dir(source_case)
-        dst = Path(tempfile.mkdtemp(prefix="gh-resolver-stamp-"))
-        self.addCleanup(lambda: shutil.rmtree(dst, ignore_errors=True))
-        for f in src.iterdir():
-            (dst / f.name).write_bytes(f.read_bytes())
-        fresh = (
-            datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=2)
-        ).strftime("%Y-%m-%dT%H:%M:%SZ")
-        prs_path = dst / "open_prs.json"
-        prs = json.loads(prs_path.read_text(encoding="utf-8"))
-        for pr in prs:
-            if "updatedAt" in pr:
-                pr["updatedAt"] = fresh
-        prs_path.write_text(json.dumps(prs), encoding="utf-8")
-        return dst
+        tmp = Path(tempfile.mkdtemp(prefix="gh-resolver-stamp-"))
+        self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
+        return stamping.stamp_active(shimenv.fixture_case_dir(source_case), tmp / "case")
 
     def test_open_pr_yours(self):
         envelope = self._envelope(
