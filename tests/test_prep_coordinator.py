@@ -814,12 +814,15 @@ class PhaseFactTests(unittest.TestCase):
     def test_an_unparseable_plan_degrades_to_none(self):
         self.assertIsNone(pc._phase_facts("no phases here", ""))
 
-    def test_a_pause_category_leaves_next_checkpoint_a_bare_pause(self):
-        """#219: the category rides `parse_phases`' `checkpoint_category`, never `checkpoint`."""
-        plan = self.PLAN.replace("   - checkpoint: pause\n", "   - checkpoint: pause · data\n")
-        self.assertIn("pause · data", plan)
-        facts = pc._phase_facts(plan, "## Phase tracker\n- [ ] Phase 1 — Parser\n- [ ] Phase 2 — Store\n")
-        self.assertEqual(facts["next_checkpoint"], "pause")
+    def test_a_category_leaves_next_checkpoint_a_bare_highlight(self):
+        """#219: the category rides `parse_phases`' `checkpoint_category`, never `checkpoint`; and #257:
+        a legacy `pause` (bare or categorised) and a `highlight` both report `highlight`."""
+        tracker = "## Phase tracker\n- [ ] Phase 1 — Parser\n- [ ] Phase 2 — Store\n"
+        self.assertEqual(pc._phase_facts(self.PLAN, tracker)["next_checkpoint"], "highlight")
+        for line in ("pause · data", "highlight · data", "highlight"):
+            plan = self.PLAN.replace("   - checkpoint: pause\n", "   - checkpoint: %s\n" % line)
+            self.assertIn(line, plan)
+            self.assertEqual(pc._phase_facts(plan, tracker)["next_checkpoint"], "highlight", line)
 
 
 def _phase_plan(*phases):
@@ -877,20 +880,30 @@ class PhaseViewTests(unittest.TestCase):
 
     def test_after_is_end_on_the_last_code_phase_and_around_operator_phases(self):
         rows = pc.phase_rows(self.PLAN, self.BODY, None, None)
-        self.assertEqual([p["after"] for p in rows["phases"]], ["pause", "continue", "end"])
+        # The legacy `pause` in PLAN reads as `highlight` (#257).
+        self.assertEqual([p["after"] for p in rows["phases"]], ["highlight", "continue", "end"])
         absent = pc.phase_rows(_phase_plan(("code-shipping", "1", None), ("code-shipping", "2", None)),
                                self.BODY, None, None)
-        self.assertEqual([p["after"] for p in absent["phases"]], ["pause", "end"], "absent reads as pause")
+        self.assertEqual([p["after"] for p in absent["phases"]], ["highlight", "end"], "absent reads as highlight")
+        current = pc.phase_rows(_phase_plan(("code-shipping", "1", "highlight · contract"), ("code-shipping", "2", None)),
+                                self.BODY, None, None)
+        self.assertEqual([p["after"] for p in current["phases"]], ["highlight", "end"])
         operator = pc.phase_rows(_phase_plan(("code-shipping", "1", "continue"), ("operator", "2", None),
                                              ("code-shipping", "3", "continue")), self.BODY, None, None)
         self.assertEqual([p["after"] for p in operator["phases"]], ["end", "end", "end"])
 
-    def test_a_pause_category_keeps_checkpoint_after_and_the_key_set(self):
-        """#219: the detail file shows no category, and its `checkpoint` / `after` stay closed-set."""
-        plan = _phase_plan(("code-shipping", "1", "pause · data"), ("code-shipping", "2, 3", "continue"),
-                           ("code-shipping", "(none)", None))
-        first = pc.phase_rows(plan, self.BODY, None, None)["phases"][0]
-        self.assertEqual((first["checkpoint"], first["after"]), ("pause", "pause"))
+    def test_the_after_set_names_the_highlight(self):
+        """#257: `highlight` replaced `pause`; the board mod's `normalisePhaseFile` reads an older file."""
+        self.assertEqual(pc.PHASE_AFTERS, ("highlight", "continue", "end"))
+
+    def test_a_category_keeps_checkpoint_after_and_the_key_set(self):
+        """#219: the detail file shows no category, and its `checkpoint` / `after` stay closed-set; #257:
+        both read `highlight` for a legacy `pause · <category>` too."""
+        for line in ("pause · data", "highlight · data"):
+            plan = _phase_plan(("code-shipping", "1", line), ("code-shipping", "2, 3", "continue"),
+                               ("code-shipping", "(none)", None))
+            first = pc.phase_rows(plan, self.BODY, None, None)["phases"][0]
+            self.assertEqual((first["checkpoint"], first["after"]), ("highlight", "highlight"), line)
         self.assertEqual(set(first), {"number", "title", "kind", "deliverable", "depends_on", "checkpoint",
                                       "closes_dod", "status", "after", "commit", "annotation"})
 

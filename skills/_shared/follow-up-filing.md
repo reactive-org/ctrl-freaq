@@ -4,9 +4,8 @@ The single execution path for *creating* a follow-up issue from the **resolver**
 end-of-build checkpoint), the **evaluator** (its post-merge residual-filing step), the **planner**
 (a seam disposition's follow-up — "contract only" / "own issue", filed before the plan posts so its
 boundary bullets cite real issue numbers), or the **review** tool (a `Thread` card's **File as follow-up**
-answer, filed before the decision reply that names it), or the **designer** (its conventions step, after the
-approving write) and the resolver's **design-check Review card** (a `Convention` card's **File as follow-up**
-answer — "UX conventions" below). All file the same way: no hand-crafted `gh issue create`
+answer, filed before the decision reply that names it, and its `Convention` card — "UX conventions" below), or the
+**designer** (its conventions step, after the approving write — "UX conventions" below). All file the same way: no hand-crafted `gh issue create`
 bodies — every follow-up routes through the `drafter` (PRD-grounded, sub-agent-reviewed) via a
 `general-purpose` sub-agent that proxy-confirms the draft and returns the URL. The caller keeps its own
 registry / timing / URL-weaving rules; this file is only the filing round-trip they share.
@@ -31,14 +30,14 @@ Who approves the grouping is the caller's: the resolver shows the proposed group
 included — on its end-of-loop checkpoint card, and states the grouping in the round reply only for the
 `file-now` items a commit needs a number for, which file immediately. The **planner's** seam-disposition
 follow-ups are not grouped — each boundary bullet cites its own `#M`. Nor are the **review** tool's: each is
-one issue for one thread, named in that thread's reply. The **designer's** and the **design-check Review card's**
+one issue for one thread, named in that thread's reply. The **designer's** and the **review tool's** convention
 groups are shown on their `Convention` card, which approves them ("UX conventions" below).
 
 ## Protocol — sub-agent proxy-confirms via the drafter
 
 For the groups the caller's own gate has approved at one filing moment (the resolver's user at the
 end-of-loop checkpoint or a retry-ladder / review-loop deferral, the evaluator's residual step, the
-planner's seam-disposition answer, the review tool's **File as follow-up** answer on its `Thread` card, the designer's or the resolver's **File as
+planner's seam-disposition answer, the review tool's **File as follow-up** answer on its `Thread` card, the designer's or the review tool's **File as
 follow-up** answer on its `Convention` card), spawn one `general-purpose` sub-agent per group with this prompt
 (substitute the placeholders at call time) — **all in one message**, so the batch runs concurrently.
 The groups are independent, and spawning them one after another costs the drafter's full round-trip
@@ -146,8 +145,9 @@ what the caller's URL weaving keys on.
 
 ## UX conventions — the ui-design doc follow-up
 
-The designer session (its spine's D9) and the resolver's design-check Review card
-(`skills/resolver/references/phase-continuation.md` §4.4) are where an operator reacts to a user interface. A
+The designer session (its spine's D9) and the review tool, on a design item or any item of a `--phase` walk of the
+build-check phase (`skills/review/playbooks/review-flow.md` §2a; #257 moved it there from the resolver's retired
+design-check Review card), are where an operator reacts to a user interface. A
 **reusable UX convention** the operator states there files as a follow-up that updates the repo's
 `role: ui-design` doc. Each caller renders this section by link and adds only when it asks and where the card sits.
 
@@ -165,15 +165,15 @@ The designer session (its spine's D9) and the resolver's design-check Review car
   session is never offered again on a later card.
 - **One group per card.** Every convention one card approves files as **one** group — one issue, so the
   doc is updated in few passes — split into groups of at most five when there are more. The designer raises
-  the card once a session; the resolver files at each design-check card, since a later checkpoint may never
-  come, and never offers a convention twice. Each convention is
+  the card once a session; the review tool raises it after the item whose discussion or answer stated the
+  convention, before the next item, since a review stopped part-way would otherwise lose it, and never offers a
+  convention twice. Each convention is
   one item and one checkable bullet. Type hint `incomplete-feature`: the doc exists, or should, and lacks
   the convention.
 - **The item.** The operator's words, quoted; where they said it — `design session` or
-  `phase <N> review`; and the target doc. The target is the first `role: ui-design` entry of the repo's
+  `phase <N> review` (the review tool, on a `--phase <N>` walk; `PR review` outside one); and the target doc. The target is the first `role: ui-design` entry of the repo's
   `<!-- doc-catalogue -->` in declaration order (a `kind: dir` entry names the directory, and the
-  follow-up's own plan picks the member file) — the designer reads it from `facts.ui_design`, the resolver
-  from `facts.grounding_docs`. An entry the catalogue declares but the repo has not committed (`present:
+  follow-up's own plan picks the member file) — the designer and the review tool read it from `facts.ui_design`. An entry the catalogue declares but the repo has not committed (`present:
   false`) still names its declared path, which the follow-up's PR creates. With no such entry, the item says the repo declares none, and that its PR
   creates the doc and adds its catalogue line, whose authority the operator confirms there
   ([`doc-catalogue.md`](doc-catalogue.md) "Keeping it current"). Never name a path the catalogue does
@@ -182,12 +182,13 @@ The designer session (its spine's D9) and the resolver's design-check Review car
   [`../resolver/references/follow-up-tracking.md`](../resolver/references/follow-up-tracking.md) "Before
   filing" uses (an open-issue search on the convention's distinctive words and the doc path, a plausible match
   read through `gh_gather.py`): a match is named on the card and in the caller's output, never filed again.
-- **Parent reference.** The issue, and its epic when it has one; the PR too when the resolver files.
+- **Parent reference.** The issue, and its epic when it has one; the PR too when the review tool files.
 
 Two invariants hold for every caller:
 
 - **The doc edit lands through the follow-up's own PR** — its own resolver run, planned like any issue.
 - **The calling session never commits it.** The session that hears a convention never edits the ui-design
   doc or the doc catalogue for it, so the edit is never on the issue's PR. A resolver fix round may build
-  the convention into this issue's own code when the operator asks for that change; the doc edit still
+  the convention into this issue's own code when the operator asks for that change (a **Changes required**
+  answer); the doc edit still
   waits for the follow-up.

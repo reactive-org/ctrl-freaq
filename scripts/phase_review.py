@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""phase_review.py — the resolver's context-usage rule and its Review card's links (#155).
+"""phase_review.py — the resolver's context-usage rule and its phase review's links (#155, #257).
 
 **Why a script.** Whether a resolver session has room for another phase is arithmetic over the
 host's context-usage reading, and a link into a PR's phase-scoped Files view is string assembly, so
@@ -8,8 +8,8 @@ milestone is reached, what the operator's review notes ask for, and which files 
 item names (`skills/resolver/references/phase-continuation.md`).
 
 **`context`.** One reading of the session's own context usage, taken at a milestone (`--point`:
-`start` of a phase, after a review `round`, `end` of a phase after its push, or a Review card
-`answer`). The reading is appended to ``<scratch>/context-usage.jsonl`` (:data:`USAGE_FILE`), the
+`start` of a phase, after a review `round`, `end` of a phase after its push, or `answer`, a contract token
+kept in the CLI though the highlight (#257) retires its one caller, the Review card's answer). The reading is appended to ``<scratch>/context-usage.jsonl`` (:data:`USAGE_FILE`), the
 session's ledger: a growth figure is a fact of this session only. The scratch dir is the issue's and
 outlives the session, so the session's first reading passes ``--new-session``, which empties the ledger
 before appending; a later prep in the same session (an in-session continuation) does not. The share is

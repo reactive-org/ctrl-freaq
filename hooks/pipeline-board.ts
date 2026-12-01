@@ -28,6 +28,7 @@ import {
   isPhaseFile,
   isSighting,
   issueUrl,
+  normalisePhaseFile,
   observe,
   orientationRequest,
   paneRows,
@@ -128,7 +129,8 @@ const readPhaseFiles = async (
         $.ui.log(`pipeline-board: ${view.path} does not match its sha256; drawing its counts line`, { to: 'debug' })
         continue
       }
-      const file: unknown = JSON.parse(text)
+      // A detail file an older prep wrote says `after: 'pause'`; it reads as `highlight` (#257).
+      const file: unknown = normalisePhaseFile(JSON.parse(text))
       // The plan text the paragraph reads must be the sibling the prep writes beside the detail file.
       if (!isPhaseFile(file) || file.issue !== n || file.plan_path !== phasePlanPath(view.path, n)) {
         $.ui.log(`pipeline-board: ${view.path} is not a phase detail file for #${n}; drawing its counts line`, { to: 'debug' })

@@ -150,20 +150,25 @@ A **non-final** pass also records its phase checkpoint (an interrupted pass, whi
 none), as one line immediately before its `Review runs:` line, staged at S5.2 (`resolver/references/phase-continuation.md` §2):
 
 ```
-Checkpoint: phase <N> · <continue|review|end> — <why>
+Checkpoint: phase <N> · <continue|highlight|end|changes> — <why>
 ```
 
-When the plan's checkpoint is a trigger, the `<why>` names it with its pause category (#219):
-`checkpoint pause · <category>`, `checkpoint pause (no category)` for a bare `pause`, or `no checkpoint key`, so
-a pause's reason can be audited across PRs. The line's shape is unchanged.
-`review` records that a Review card was raised (a human review is required before the next phase);
-whether the operator continued is not known when the comment posts, so it lands in the session summary
-and in whether a next pass exists. A changes-required pass of a shipped phase records
-`Checkpoint: phase <N> · review — changes required`, or `end — context; review required: changes required` when its
-context leaves no room. `end` records `--pause` (with `; review required: <trigger>` when a trigger also held, #170), a terminating answer (which stages the line on a final pass too), an
-operator-phase hard stop, a `context` end (the session's context usage leaves no room for another phase; with
-`; review required: <trigger>` when a trigger also held), or, on a host with no usage reading, `no usage reading;
-review required: <trigger>` — the `<why>` forms are `resolver/references/phase-continuation.md` §2.1's. The reader
+When the plan's checkpoint is a trigger, the `<why>` names it with its category (#219):
+`checkpoint highlight · <category>`, `checkpoint highlight (no category)` for a bare `highlight` or a legacy bare
+`pause` (`parse.py` reads every `pause` form as `highlight`, #257), or `no checkpoint key`, so a highlight's reason
+can be audited across PRs. The line's shape is unchanged.
+`highlight` (#257; `review` before it, when a trigger raised the Review card it retired) records that the phase
+review posted with its `highlight` thread and the session went on, the context rule permitting: no card, no stop.
+A **changes round** — a pass that reworks an already-shipped phase `<P>`, because a thread on it reads
+`changes-requested` (`facts.phase_changes`) or the operator's chat notes asked for it — records
+`Checkpoint: phase <P> · changes — <F ids>[; notes <url>]`, or `Checkpoint: phase <P> · changes — notes <url>` when only
+the operator's held notes ask for it, under its own `## Review loop — phase <P>` heading.
+`end` records `--pause`, a terminating answer (which stages the line on a final pass too), a re-route after the
+phase shipped (`re-route to <the planner|the drafter> (<the answer that sent it>)`), an operator-phase hard
+stop, or a `context` end (the session's context usage leaves no room for another phase); all but a terminating
+answer add `; highlighted: <trigger>` when a trigger also held, which says the phase review posted all the same — the
+`<why>` forms are `resolver/references/phase-continuation.md` §2.1's. A record posted before #257 may carry
+`review`, `review — changes required` or `; review required: <trigger>`; they keep their old meaning. The reader
 skips this line as well.
 
 ### Interrupted passes
@@ -182,10 +187,12 @@ Review runs: phase <N> · <count> · interrupted
 ```
 
 `build` is a phase whose build stopped part-way, or a revision run's pass (recorded under the ledger's phase
-number — `resolver/references/phase-continuation.md` §4.3 resumes it as a revision run); `changes from <entry>` is a changes-required pass of an
-already-shipped phase (the operator's **Reviewed, changes required** answer), `<entry>` that phase's
-entry SHA, the round's diff base. A changes-required answer given at the wrap-up threshold posts the
-same record with no rounds — a pending round, `Review runs: phase <N> · 0 · interrupted`. A resumed `changes` round
+number — `resolver/references/phase-continuation.md` §4.3 resumes it as a revision run); `changes from <entry>` is a changes round on an
+already-shipped phase (#257: a `changes-requested` thread on it, or the operator's chat notes; before #257, the
+resolver's Review card asked for it), `<entry>` the round's diff base — the pushed head the round started from
+(the shipped phase's entry SHA in a record posted before #257). Chat notes held for an earlier phase when the
+session ends before its round runs post the same record with no rounds — a pending round, `changes from` the
+pushed head, `Review runs: phase <N> · 0 · interrupted`. A resumed `changes` round
 that ends before its loop (nothing asked for, or a **Re-plan**) posts a closing comment with no rounds and no
 `Review level:` line, `Review runs: phase <N> · 0 · settled` or `· 0 · re-plan`, so the record retires. Both SHAs are
 full 40-hex: a short SHA never names a commit to resume from. The record posts on the PR when one exists,

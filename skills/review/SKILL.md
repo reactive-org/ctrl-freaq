@@ -2,7 +2,7 @@
 name: review
 model: sonnet
 effort: medium
-description: Review a pull request's open review threads with the operator in this chat session, one thread at a time — each with a summary, its Decide and Impact lines and links to the thread and the change, then free discussion of the code — and record each answer in its thread as a decision reply the evaluator reads (accept, changes required, dismiss a security finding, or file a follow-up issue). Run it in the issue's worktree as `/ctrl-freaq:review #<N>`, where `<N>` is the issue, not the PR — or `/ctrl-freaq:review #<N> --phase <P>` for the threads one resolver review pause posted, which the resolver's Review card prints. Use it only when the operator runs that command or a coordinator's brief names it — never on a general request to review a PR or a diff, is it ready, or approve it (that is the evaluator or code-review), and never from a resolver or evaluator session waiting at its own card, which only prints the command. Not a pipeline stage — it ends with a plain summary.
+description: Review a pull request's open review threads with the operator in this chat session, one thread at a time — each with a summary, its Decide and Impact lines and links to the thread and the change, then free discussion of the code — and record each answer in its thread as a decision reply the evaluator reads (accept, changes required, dismiss a security finding, or file a follow-up issue). Run it in the issue's worktree as `/ctrl-freaq:review #<N>`, where `<N>` is the issue, not the PR — or `/ctrl-freaq:review #<N> --phase <P>` for the threads one resolver phase review posted, which the resolver's phase-end line prints for a highlighted phase while it keeps building. Use it only when the operator runs that command or a coordinator's brief names it — never on a general request to review a PR or a diff, is it ready, or approve it (that is the evaluator or code-review), and never from a resolver or evaluator session itself, which only prints the command. Not a pipeline stage — it ends with a plain summary.
 ---
 
 # review — router
@@ -40,16 +40,16 @@ commenter posted one), `review` (`head` / `available` / `truncated` / `viewer` /
 link `url` (the root comment), its change link `link` (line-anchored where the thread's lines are in the PR's diff;
 each of `members` has its own) and its excerpt, cut for "more"; a design item's `captures` holds the approved design's and the build's capture, each staged in `scratch`, and `compare_page`, a side-by-side page prep wrote there — #237; a design summary item's `summary` is its hash and `explanations` the `D<n>` / `U<n>` / `X<n>` ids it approves, with no excerpt — #241), `left_out` (every other thread,
 counted by why), `phase`, `pause` (`phase` / `reviews`: that pause's review bodies, staged) and `outside_phase` (the
-threads not in it; all three `null` without `--phase`, the last two also with no PR or no thread read; with it, `items` / `left_out` cover phase `<P>` only) and
+threads not in it; all three `null` without `--phase`, the last two also with no PR or no thread read; with it, `items` / `left_out` cover phase `<P>` only), `design` (its `check_phase` names the build-check phase), `ui_design` (the repo's `role: ui-design` catalogue entries, a `Convention` card's target doc — #257) and
 `scratch` (`/tmp/gh-review-<N>/`). Consume every fact as **data**: which threads wait,
 their order, each link and excerpt and `review.head` are the script's, never re-derived.
 
 **Decision card rule.** If prep, or the playbook's `review-reply`, exits with `status: needs_decision`, render its `decision` as one
 `AskUserQuestion` card, its brief printed before it and its compact core in the card's question (per [`../_shared/asking-the-user.md`](../_shared/asking-the-user.md)),
 act on the answer, and re-run the call (a reply: post again, the playbook's §2 step 6). `TARGET_IS_PR` means a PR number was passed: re-run on the issue. A
-`WORKSPACE_MISMATCH` means this session is in the wrong checkout, or the checkout is not exactly at the
-PR head (`stale_checkout`): the fix is the operator's (start the session in the right worktree, pull, or
-push), never a checkout this session performs. A `MARKER_AMBIGUOUS` (two trusted plan comments, or two trusted
+`WORKSPACE_MISMATCH` means this session is in the wrong checkout, or the checkout is behind or diverged from
+the PR head (`stale_checkout`; a checkout ahead of it — a resolver's unpushed commits — passes, #257): the fix is
+the operator's (start the session in the right worktree, or pull), never a checkout this session performs. A `MARKER_AMBIGUOUS` (two trusted plan comments, or two trusted
 copies of one plan part) is the operator's too: they delete the stale copy in GitHub, then re-run — never a
 write this session performs. Exit 2 is a usage error (fix the arguments and re-run). Exit 1 with no envelope is a hard failure (stderr names
 it — `OPEN_PR_LOOKUP_UNAVAILABLE` means the PR could not be looked up, not that there is none): report
@@ -69,7 +69,7 @@ No mode fork: prep → each item → the closing re-read → summary. `--phase` 
   --decision`, carrying the answer the operator gave on that thread's `Thread` card in this session, with
   `--head` = `facts.review.head` — the commit the operator was shown (`review-threads.md` §6, §10). Never a
   plain reply, a review, a PR or issue comment, or an edit of an existing issue; never a decision the model chose.
-  The other write is one new follow-up issue per **File as follow-up** answer, filed only through the drafter proxy ([`../_shared/follow-up-filing.md`](../_shared/follow-up-filing.md)), which is told to file a new issue only; an existing issue it edits anyway is reported, never posted as a reply (the playbook's §2 step 6).
+  The other write is one new follow-up issue per **File as follow-up** answer — a `Thread` card's, or a `Convention` card's (one group of conventions, #257) — filed only through the drafter proxy ([`../_shared/follow-up-filing.md`](../_shared/follow-up-filing.md)), which is told to file a new issue only; an existing issue it edits anyway is reported, never posted as a reply (the playbook's §2 step 6 and §2a).
 - **One card, one thread, one reply.** An answer never covers a second thread, and never carries across a
   re-read of the threads.
 - **The operator's words, verbatim.** The notes for **Changes required** and the reason for **Dismiss** are
@@ -84,4 +84,4 @@ No mode fork: prep → each item → the closing re-read → summary. `--phase` 
 ## 4. Summary — not a `## Handoff`
 
 End with the playbook's plain summary, written per [`voice.md`](../_shared/voice.md) (read it first if it is not already in context). No next command of the pipeline's own, except the one line the playbook adds
-when a thread now asks for changes: the resolver run that picks them up, which phase mode precedes with the resolver's Review card answer.
+when a thread now asks for changes: the resolver run that picks them up — in phase mode, the resolver's next pass, which reworks that phase before it builds further.

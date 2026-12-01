@@ -492,8 +492,10 @@ export function orientationRequest(title: string, body: string): { system: strin
 export type PhaseStatus = 'shipped' | 'next' | 'pending'
 const PHASE_STATUS_SET: readonly PhaseStatus[] = ['shipped', 'next', 'pending']
 // `PhaseAfter` and `PhasePrState` repeat the prep's `PHASE_AFTERS` and `PHASE_PR_STATES` (BoardLiteralTests).
-export type PhaseAfter = 'pause' | 'continue' | 'end'
-const PHASE_AFTER_SET: readonly PhaseAfter[] = ['pause', 'continue', 'end']
+// `highlight` replaced `pause` (#257): a detail file an older prep wrote is rewritten by `normalisePhaseFile`
+// before the guard reads it, so the guard stays exact over this set.
+export type PhaseAfter = 'highlight' | 'continue' | 'end'
+const PHASE_AFTER_SET: readonly PhaseAfter[] = ['highlight', 'continue', 'end']
 export type PhasePrState = 'none' | 'draft' | 'ready' | 'merged'
 const PHASE_PR_STATE_SET: readonly PhasePrState[] = ['none', 'draft', 'ready', 'merged']
 export type PhaseEntry = {
@@ -533,6 +535,26 @@ function isPhaseEntry(value: unknown): value is PhaseEntry {
     PHASE_STATUS_SET.includes(p.status) && PHASE_AFTER_SET.includes(p.after) &&
     isNullableString(p.commit) && isNullableString(p.annotation)
   )
+}
+
+/**
+ * A parsed detail file with each phase entry's legacy `after: 'pause'` rewritten to `'highlight'` (#257),
+ * everything else untouched — so a file an older prep wrote still draws, as highlighted, while
+ * `isPhaseFile` stays exact over `PHASE_AFTER_SET`. Run it on the parsed JSON, after the hash check on the
+ * raw bytes and before the guard; it never vouches for a shape, which stays the guard's job.
+ */
+export function normalisePhaseFile(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null) return value
+  const phases = (value as { phases?: unknown }).phases
+  if (!Array.isArray(phases)) return value
+  return {
+    ...value,
+    phases: phases.map(entry =>
+      typeof entry === 'object' && entry !== null && (entry as { after?: unknown }).after === 'pause'
+        ? { ...entry, after: 'highlight' }
+        : entry,
+    ),
+  }
 }
 
 /**
@@ -640,7 +662,7 @@ export function phaseListLines(file: PhaseFile): PhaseListLine[] {
 }
 
 const AFTER_TEXT: Record<PhaseAfter, string> = {
-  pause: 'the resolver pauses',
+  highlight: 'the resolver highlights it for review and keeps going',
   continue: 'the resolver continues',
   end: 'the session ends',
 }

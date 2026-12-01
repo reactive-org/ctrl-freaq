@@ -1399,8 +1399,10 @@ def _fail_graphql(result, step):
 def _load_review_spec(path, parser):
     """The spec, its shape checked once: every thread a dict, `review_body` and every thread `body` a
     non-empty path string naming its own file, `head` a 40-hex string, and the optional `phase` (#170, a
-    resolver review pause's) a positive int, the optional `retires` (#206) a list of `F<n>` ids. `threads` may be
-    empty only with `phase` or a non-empty `retires`: every pause posts its review, anchorless triggers and all,
+    resolver phase review's) a positive int, the optional `retires` (#206) a list of `F<n>` ids. A thread entry's
+    optional own `phase` (#257, a `highlight:<N>` thread's `<N>`) is a positive int too, validated the same way.
+    `threads` may be empty only with `phase` or a non-empty `retires`: every phase review posts its review, anchorless
+    triggers and all,
     and a run that retires a thread posts the review whose stamp records it, while the evaluator otherwise posts
     only when a thread is new. A wrong
     shape is a usage error before anything is read, stamped or posted — never a coerced value or a
@@ -1425,6 +1427,11 @@ def _load_review_spec(path, parser):
         parser.error("spec %s needs a non-empty `threads` list (an empty one only with `phase` or `retires`)" % path)
     if not all(isinstance(t, dict) for t in spec["threads"]):
         parser.error("spec %s: every entry of `threads` must be an object" % path)
+    for thread in spec["threads"]:
+        own = thread.get("phase")
+        if own is not None and (not isinstance(own, int) or isinstance(own, bool) or own < 1):
+            parser.error("spec %s: thread F%s's `phase` must be a positive integer, got %r"
+                         % (path, thread.get("f"), own))
     head = spec.get("head")
     if not (isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head)):
         parser.error("spec %s needs `head`, the gated head's 40-hex sha" % path)
@@ -1513,7 +1520,10 @@ def _stamp_review_spec(spec, parser, pr_url):
             text = review_threads.stamp_root(
                 thread.get("f"), head, thread.get("path"), subject, start, line,
                 thread.get("flags") or [], _read_body(thread["body"], parser),
-                supersedes=thread.get("supersedes"), phase=phase, group=group, advisory=advisory,
+                # #257: a thread entry's own `phase` (a highlight's, the phase it highlights) in place of the spec's.
+                supersedes=thread.get("supersedes"),
+                phase=thread.get("phase") if thread.get("phase") is not None else phase, group=group,
+                advisory=advisory,
                 pr_url=pr_url, link_paths=link_paths, target=target, summary=summary,
                 # #237: a design thread's two captures and difference, refused (`stamp_root`'s ValueError) on a
                 # thread with no `design:` key, an unknown kind or a ref the captures line cannot carry.

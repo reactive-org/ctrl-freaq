@@ -1003,10 +1003,10 @@ def _build_tracker(prior_pr_fact, phases, repo, scratch_dir=None, cwd=None, curr
         # security pass matches its findings against these entries.
         "security": dict(parse.scan_security(pr_body), dismissals_trusted=own_pr),
         # The `## Out-of-plan changes` lines (skills/_shared/review-threads.md §8) S5.2 keeps.
-        # Its reasons reach a review pause's thread text (#170) on the same terms as the ledger's answers.
+        # Its reasons reach a phase review's thread text (#170) on the same terms as the ledger's answers.
         "out_of_plan": dict(parse.scan_out_of_plan(pr_body), reasons_trusted=own_pr),
         # The `## Design departures` lines (#241, skills/_shared/design-check.md "The departures section") S5.2
-        # keeps: what `explain --trusted` reads at a build-check pause, on the same terms as the records above.
+        # keeps: what `explain --trusted` reads at a build-check phase review, on the same terms as the records above.
         # `body_path` is null: the resolver's `explain` reads the body its own S5.2 posted, never this fetched one.
         "design_departures": dict(parse.scan_design_departures(pr_body), trusted=own_pr, body_path=None),
         # A soft-reject flips the PR back to draft; the evaluator's self-approval downgrade (an
@@ -1024,6 +1024,24 @@ def _build_tracker(prior_pr_fact, phases, repo, scratch_dir=None, cwd=None, curr
             Path(scratch_dir) / ("pr-%s-resume-comments.json" % prior_pr_fact["number"]),
         )
     return tracker, extras, notices, None
+
+
+def build_phase_changes(threads_fact, tracker):
+    """``(phase_changes, notices)`` — ``facts.phase_changes`` (#257, spine S4's changes round): the shipped phases
+    (the tracker's checked main rows) with a pipeline thread stamped with that phase in `changes-requested`, through
+    ``review_threads.phase_changes``. ``[]`` with no PR in scope (``present`` false, and on --refresh), and ``[]`` plus
+    a ``PHASE_CHANGES_UNREAD`` notice when the thread read failed (``available`` false). Computed on every run a
+    thread read ran, a revision run (every phase ticked) included: which flow acts on it is the spine's call. Pure."""
+    if not (threads_fact or {}).get("present"):
+        return [], []
+    if not threads_fact.get("available"):
+        return [], ["%s: the review threads could not be read, so no earlier phase's change request is known; "
+                    "facts.phase_changes is empty, not clear" % PHASE_CHANGES_UNREAD]
+    shipped = [
+        row["phase"] for row in (tracker or {}).get("rows") or []
+        if row.get("checked") and row.get("sub_label") is None and isinstance(row.get("phase"), int)
+    ]
+    return review_threads.phase_changes(threads_fact.get("threads") or [], shipped), []
 
 
 def last_shipped_phase(rows, workspace_path):
@@ -1088,6 +1106,9 @@ def _forward_decision(decision, notices=None):
 # current body could not be read. The epic route's S4.2 refresh then SKIPS its write — re-rendering
 # without the current body would drop every section it does not own (`## Polish`, `## Follow-ups`).
 INTEGRATION_PR_BODY_UNAVAILABLE = "INTEGRATION_PR_BODY_UNAVAILABLE"
+# #257: the review threads could not be read, so `facts.phase_changes` is `[]` and says nothing about whether a person
+# asked an earlier phase to change; the spine reads the notice before trusting the empty list.
+PHASE_CHANGES_UNREAD = "PHASE_CHANGES_UNREAD"
 
 
 def _stage_integration_pr_body(integration_pr, repo, scratch_dir, cwd=None, with_comments=False):
@@ -1657,6 +1678,9 @@ def build_facts(issue_number, repo, root=".", scratch_dir=None, refresh=False, c
     # A design thread accepted against the record it was compared with still gates (#206): its `design.adopted`. Every
     # row annotates the threads, so `threads[].design` is always present; a fact only when a plan was read.
     review_threads_fact = review_threads.design_clearance(review_threads_fact, design_fact if plan_body else None)
+    # 9d) The earlier phases a person asked to change (#257): the changes round spine S4 runs before any later phase.
+    phase_changes, phase_changes_notices = build_phase_changes(review_threads_fact, tracker)
+    thread_notices = list(thread_notices) + phase_changes_notices
 
     # 10) Distiller input bundle — staged PATHS only (never above-threshold inline bytes; this
     #     step's DoD box). Reuses gh_gather's own spill files rather than re-writing copies.
@@ -1733,6 +1757,9 @@ def build_facts(issue_number, repo, root=".", scratch_dir=None, refresh=False, c
         # continued PR, or an epic target's open integration PR; `{present: false}` when there is
         # none, and on --refresh.
         "review_threads": review_threads_fact,
+        # The shipped phases with a `changes-requested` thread stamped with that phase (#257), ascending; `[]` with no
+        # PR, and with a `PHASE_CHANGES_UNREAD` notice on a failed thread read.
+        "phase_changes": phase_changes,
         # The `## Out-of-plan changes` lines already on that PR, which S5.2 keeps (#145).
         "out_of_plan": pr_extras["out_of_plan"],
         "design_departures": pr_extras["design_departures"],

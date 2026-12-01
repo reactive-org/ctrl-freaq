@@ -1419,7 +1419,8 @@ class CiOverlapTests(unittest.TestCase):
         join = self._section("## §4 The CI join", "## §5 Which writes wait")
         step = join[join.index("3. **`base-moved`**"):join.index("4. **Still `pending`**")]
         for name in ("out-of-plan-triage.md", "design-comparison.md", "design-explanations.json",
-                     "design-classification.md", "design-sites.txt", "issue-body-corrected.md"):
+                     "design-classification.md", "design-sites.txt", "highlight-sites.txt",
+                     "issue-body-corrected.md"):
             self.assertIn(name, step)
         self.assertLess(step.index("first delete"), step.index("update the base per `base-update.md` §1–§3"))
         self.assertIn("drops the held S4-untick with the old head", step)
@@ -1711,6 +1712,43 @@ class ReviewThreadsGateTests(unittest.TestCase):
                       "a split, write no line for it this run", ref)
 
 
+class HighlightBackstopTests(unittest.TestCase):
+    """#257 phase 4: S4.6 posts a `highlight` thread for each highlighted phase that shipped with none, from
+    `facts.highlights`, never for one a pre-#257 pause review covered, and again for one whose file left the diff."""
+
+    def setUp(self):
+        self.ref = " ".join((SKILL_DIR / "references" / "review-threads.md").read_text(encoding="utf-8").split())
+        self.spine = " ".join((PLAYBOOKS_DIR / "evaluate-spine.md").read_text(encoding="utf-8").split())
+        self.router = " ".join(ROUTER.read_text(encoding="utf-8").split())
+
+    def test_the_sites_file_comes_from_the_fact(self):
+        self.assertIn("`highlight-sites.txt` (#257)", self.ref)
+        self.assertIn("for each `phases[]` entry whose `thread` is `null` and either `reviewed` is false or `retired` is "
+                      "set", self.ref)
+        self.assertIn("one line `<phase> <path>:<line>[-<line>] — <what to look at>`", self.ref)
+        # A highlight an earlier review retired (its file left the diff) is owed again whatever `reviewed` reads.
+        self.assertIn("an earlier run — a later phase review, or an earlier evaluation — retired its highlight", self.ref)
+        self.assertIn("`retired`, a highlight head an earlier review retired when its file left the diff", self.router)
+        self.assertIn("Only on an `available` `facts.highlights`", self.ref)
+        self.assertIn("`## Changes (file-level)` entries name", self.ref)
+        self.assertIn('[--highlights "<facts.scratch>/highlight-sites.txt"]', self.ref)
+        self.assertIn("`flags` has no fallback site: a line it `rejected` is fixed and the call re-run, never dropped",
+                      self.ref)
+
+    def test_a_highlight_whose_file_left_the_diff_posts_again(self):
+        # The phase 2 deferral (R2.3): `flags` retires such a head `path-left-diff`, leaving the phase with none.
+        self.assertIn("when `flags` `retired` a head `path-left-diff` whose ref is a `facts.highlights` entry's `thread`, "
+                      "that phase is left with no highlight; add its line now, whatever its `reviewed` reads", self.ref)
+        self.assertIn("run `flags` again — the second run's payload is the one §3 and §4 use", self.ref)
+
+    def test_the_resolvers_highlights_match_and_the_body_is_written(self):
+        self.assertIn("its highlight threads (`highlight:<N>`, #257), which `flags` matches like its own", self.ref)
+        self.assertIn("a highlight matches on its key alone, wherever it is anchored", self.ref)
+        self.assertIn("**A highlight** (a `highlight:<N>` key, #257)", self.ref)
+        self.assertIn("`highlights` (#257: each highlighted plan phase that shipped", self.router)
+        self.assertIn("the highlight backstop's sites", self.spine)
+
+
 class RigorStepValueTests(unittest.TestCase):
     """#198 phase 3: the evaluator's threads, polish backstop and merge gate read step values, never a level name; the
     level reaches a script only as `--rigor`; a step the build skipped is never a gap."""
@@ -1747,7 +1785,8 @@ class RigorStepValueTests(unittest.TestCase):
         self.assertIn("Steps 5 and 6 run per `facts.rigor.steps.out_of_plan_triage`", self.threads)
         # One filter for plan threads, the script's: the file is written at every level, and a line `--rigor` drops
         # is named in S4 item 5's assessment (#198 cold read).
-        self.assertIn("Write it at every level, as the resolver's pause does: `flags --rigor` is the one filter", self.threads)
+        self.assertIn("Write it at every level, as the resolver's phase review does: `flags --rigor` is the one filter",
+                      self.threads)
         self.assertNotIn("Write the file only when", self.threads)
         self.assertIn("else named in this dimension's assessment", self.spine)
         self.assertIn("the opening prep's (#198; a `--refresh` carries none", self.threads)
@@ -1885,7 +1924,7 @@ class DesignCheckTests(unittest.TestCase):
         self.assertIn("**The capture fails** (the tooling)", shared)
         self.assertIn("**The build does not reach a state** (the product)", shared)
         contract = " ".join((SKILL_DIR.parent / "_shared" / "review-threads.md").read_text(encoding="utf-8").split())
-        self.assertIn("Its `full` value holds all seven kinds", contract)
+        self.assertIn("Its `full` value holds all eight kinds", contract)
         self.assertIn("or has **withdrawn** the plan's design target", contract)
 
     def test_a_recheck_reruns_a_failed_comparison(self):

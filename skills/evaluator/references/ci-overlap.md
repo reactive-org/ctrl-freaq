@@ -43,8 +43,9 @@ With the watch started, run, in the spine's order:
 2. **S4.5** — the security pass and its record write (`../../_shared/security-review.md` evaluator "Write"). Under
    `facts.security.covers_head`, or the carried skip on `facts.carry_forward.security_skip`, no pass runs; the
    record is written only when that section says.
-3. **S4.6 §1–§4** ([`review-threads.md`](review-threads.md)) — the signals, `flags` over the opening prep's thread
-   read, the thread text, then design-check step 6's captures comment and `review-post` when `flags` wrote a spec.
+3. **S4.6 §1–§4** ([`review-threads.md`](review-threads.md)) — the signals, the highlight backstop's sites from the
+   opening prep's `facts.highlights` (#257), `flags` over the opening prep's thread read, the thread text, then
+   design-check step 6's captures comment and `review-post` when `flags` wrote a spec.
 
 The overlap ends there, before S4.6 §5 (the `## PR summary`, the `## Review items` and the gate). Under
 `facts.carry_forward.holds` it runs only what `base-update.md` §4's still-run list leaves at S4–S4.6, the carried
@@ -74,8 +75,8 @@ order:
    worktree does not hold. Stop at S7-skip as `head-moved`, with no verdict, and discard the evaluation (§6).
 3. **`base-moved`** — `merge_guard.skip_reason` `base-moved` on a standard or story PR: first delete
    `<facts.scratch>/out-of-plan-triage.md`, `design-comparison.md`, `design-explanations.json`,
-   `design-classification.md` and `design-sites.txt` — the files S4.6 passes to `flags` only when this run wrote
-   them, so a copy from the old head must not be read at the new one — and `<facts.scratch>/issue-body-corrected.md`,
+   `design-classification.md`, `design-sites.txt` and `highlight-sites.txt` — the files S4.6 passes to `flags` only
+   when this run wrote them, so a copy from the old head must not be read at the new one — and `<facts.scratch>/issue-body-corrected.md`,
    which drops the held S4-untick with the old head. Then update the base per `base-update.md` §1–§3. Its full prep
    at the new head is the session's new opening run: a `pending` there overlaps again (§1), and every S4–S4.6 step
    `base-update.md` §4 does not carry runs again at the new head, a conditional step writing its file only when it
@@ -98,7 +99,8 @@ order:
    `edit-body`, when §3 staged one. It still lands before the verdict review posts.
 7. **S4.6 from §2**, exactly as **Re-check** does (`review-threads.md` §5): `flags` over this refresh's thread read,
    reusing `assess.json`, the triage and the design files, so a reply the operator gave while CI ran is read before
-   the gate. The step values, the `<!-- ui-prototype -->` block and the fidelity level stay the opening run's, since a
+   the gate. `highlight-sites.txt` is written again from this refresh's `facts.highlights`, which already sees any
+   highlight thread the overlap posted. The step values, the `<!-- ui-prototype -->` block and the fidelity level stay the opening run's, since a
    `--refresh` carries none. Any successor or new thread posts (with its captures comment first, as §4 says), then
    §5's summary and gate, then §6.
 8. **S5** — the verdict.

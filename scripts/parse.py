@@ -65,11 +65,14 @@ Subcommands, each `<subcommand> <body-file>` except `security-coverage`:
         `sub_issue` is tri-state — `None` when the optional `sub-issue:` line is absent
         (**unmapped**), the literal string `"(none)"` for an explicit **substrate** claim, or an
         int (the one sub-issue this phase serves). `checkpoint` is `None` when the optional
-        `checkpoint:` line is absent (the resolver reads that as `pause`), else `"pause"` or
-        `"continue"` — whether the resolver may continue to the next phase in the same session
-        once this one ships. `checkpoint_category` is the pause category a `checkpoint: pause ·
-        <category>` line names (`PHASE_CHECKPOINT_CATEGORIES`, #219), else `None` — a bare `pause`
-        still parses, as every plan authored before the category did. No `## Phases` section is
+        `checkpoint:` line is absent (every reader treats that as `highlight`), else `"highlight"` or
+        `"continue"` — whether the resolver highlights this phase for review once it ships (#257: it
+        posts a merge-gating highlight thread and keeps building) or just continues. The legacy
+        `pause` and `pause · <category>` forms parse and report `"highlight"`, so every plan posted
+        before #257 keeps working. `checkpoint_category` is the category a `highlight · <category>`
+        (or legacy `pause · <category>`) line names (`PHASE_CHECKPOINT_CATEGORIES`, #219), else
+        `None` — a bare `highlight` or `pause` still parses, as every plan authored before the
+        category did. No `## Phases` section is
         `ok` with `phases: []` — a plan legitimately omits `## Phases` for single-phase issues and
         epics (plan-schema.md: "multi-phase issues only — omit for single-phase; epics use the
         dedicated `## Story breakdown` / `## Integration strategy` sections"), so an absent
@@ -99,8 +102,9 @@ Subcommands, each `<subcommand> <body-file>` except `security-coverage`:
         entry whose `kind:` value is outside the closed set, non-sequential/duplicate phase
         numbers, a `closes-dod`/`depends-on` value that isn't `(none)` and doesn't parse as the
         documented reference-list shape, a `sub-issue:` value that is neither `(none)` nor
-        exactly one `#<N>`, or a `checkpoint:` value that is not `pause · <category>`, `pause` or
-        `continue` — an unknown or empty category, or a category on `continue`) returns
+        exactly one `#<N>`, or a `checkpoint:` value that is not `highlight · <category>`,
+        `highlight`, `pause · <category>`, `pause` or `continue` — an unknown or empty category, or
+        a category on `continue`) returns
         `PHASES_MALFORMED`.
 
     parse.py rigor-line <pr-body-file> --phase <N> --pass <full|medium|light>[!] [--ticked <N>...] --out <path>
@@ -967,22 +971,29 @@ _REF_LIST_ITEM_RE = re.compile(r"^\d+$")
 # rather than a shorthand to be silently narrowed.
 _PHASE_SUB_ISSUE_RE = re.compile(r"^#(\d+)$")
 
-# `checkpoint:` values (plan-schema.md, "The `checkpoint:` phase key"): whether the resolver asks the
-# operator before continuing to the next phase in the same session. An absent line is `None`, which
-# the resolver reads as `pause` — the behaviour every plan authored before the key had.
-_PHASE_CHECKPOINT_VALUES = frozenset({"pause", "continue"})
+# `checkpoint:` values (plan-schema.md, "The `checkpoint:` phase key"): whether the resolver highlights
+# the phase for the operator's review once it ships — a merge-gating highlight thread, the session
+# building on (#257) — or just continues. `pause` is the legacy word for `highlight` (every plan posted
+# before #257) and reports as `highlight`, so no script reading this value carries a `pause` branch. An absent line is
+# `None`, which every reader treats as `highlight` — the stricter reading, as it was when it meant `pause`.
+_PHASE_CHECKPOINT_HIGHLIGHT = "highlight"
+_PHASE_CHECKPOINT_CONTINUE = "continue"
+_PHASE_CHECKPOINT_LEGACY_HIGHLIGHT = "pause"
+_PHASE_CHECKPOINT_VALUES = frozenset(
+    {_PHASE_CHECKPOINT_HIGHLIGHT, _PHASE_CHECKPOINT_LEGACY_HIGHLIGHT, _PHASE_CHECKPOINT_CONTINUE}
+)
 
-# The closed pause-category set a `checkpoint: pause · <category>` names (#219), so a pause's reason can
-# be audited. Its prose rendering is plan-schema.md's "The `checkpoint:` phase key" **Choosing** list and
+# The closed highlight-category set a `checkpoint: highlight · <category>` names (#219; `pause ·
+# <category>` before #257), so a highlight's reason can be audited. Its prose rendering is plan-schema.md's "The `checkpoint:` phase key" **Choosing** list and
 # the plan reviewer's **Checkpoints** check, both test-pinned to this tuple. A seam only later phases of
 # the same plan build on is deliberately not a category: the plan pins its shape, and the review loop,
 # the final cumulative pass and the evaluator review it. `unsure` names the schema's "When unsure,
-# `pause`" so an audit can count those pauses, which is why it stays last. `experience` (#206) is the
+# `highlight`" so an audit can count those highlights, which is why it stays last. `experience` (#206) is the
 # phase the plan's `- Build check: phase <N>` line names, where the approved design target's states
 # first appear in the real build; it sits after `deviation` because the schema names "the first category
 # that applies", so a build-check phase that is also a security or data phase names that reason, and the
-# design check keys on the `Build check:` line, never on this category. A bare `pause` (no category)
-# still parses — every plan authored before #219 — and still pauses.
+# design check keys on the `Build check:` line, never on this category. A bare `highlight` or `pause`
+# (no category) still parses — every plan authored before #219 — and still highlights.
 PHASE_CHECKPOINT_CATEGORIES = (
     "security", "data", "contract", "money", "provisional-default", "deviation", "experience", "unsure",
 )
@@ -993,7 +1004,8 @@ class _PhasesMalformed(Exception):
     missing a required key, a `kind:` value outside the closed set, non-sequential/duplicate phase
     numbers, a `closes-dod`/`depends-on` value that is neither `(none)` nor a well-formed
     reference list, a `sub-issue:` value that is neither `(none)` nor a single `#<N>`, a
-    `checkpoint:` value that is not `pause · <category>`, `pause` or `continue` (an unknown or empty
+    `checkpoint:` value that is not `highlight · <category>`, `highlight`, `pause · <category>`,
+    `pause` or `continue` (an unknown or empty
     category — `experience` is known since #206 — or a category on `continue`), or a numbered head whose ordinal and "Phase N" label
     disagree. Never escapes this module.
     """
@@ -1066,30 +1078,35 @@ def _parse_sub_issue_field(value, phase_number, line_number, raw_line):
 
 
 def _parse_checkpoint_field(value, phase_number, line_number, raw_line):
-    """Parse a `checkpoint:` field value into `(checkpoint, category)`: `pause · <category>` gives
-    `("pause", <category>)`, a bare `pause` or `continue` gives `(<value>, None)`. Each side of the `·`
-    is stripped, so the spacing around it is free; the words themselves are case-sensitive. Raises
-    `_PhasesMalformed` on an empty value or category, a value outside `pause` / `continue`, a category
-    on `continue`, or a category outside `PHASE_CHECKPOINT_CATEGORIES` — a typo must not read as either
-    answer, `continue` on a phase the operator meant to review is the costly misreading, and an unknown
-    category read as "no category" would leave the audit vocabulary open with no signal.
+    """Parse a `checkpoint:` field value into `(checkpoint, category)`: `highlight · <category>` and the
+    legacy `pause · <category>` give `("highlight", <category>)`, a bare `highlight` or `pause` gives
+    `("highlight", None)`, and `continue` gives `("continue", None)` — so no reader sees the legacy word
+    (#257). Each side of the `·` is stripped, so the spacing around it is free; the words themselves are
+    case-sensitive. Raises `_PhasesMalformed` on an empty value or category, a value outside `highlight`
+    / `pause` / `continue`, a category on `continue`, or a category outside `PHASE_CHECKPOINT_CATEGORIES`
+    — a typo must not read as either answer, `continue` on a phase the operator meant to review is the
+    costly misreading, and an unknown category read as "no category" would leave the audit vocabulary
+    open with no signal.
     """
     raw = value.strip()
     head, sep, tail = raw.partition("·")
-    checkpoint = head.strip()
+    word = head.strip()
     category = tail.strip() if sep else None
-    legal = "'pause · <category>', 'pause' or 'continue', <category> one of %s" % ", ".join(
-        PHASE_CHECKPOINT_CATEGORIES
+    legal = (
+        "'highlight · <category>', 'highlight', 'pause · <category>', 'pause' or 'continue', "
+        "<category> one of %s" % ", ".join(PHASE_CHECKPOINT_CATEGORIES)
     )
-    if checkpoint not in _PHASE_CHECKPOINT_VALUES or (
-        sep and (checkpoint != "pause" or category not in PHASE_CHECKPOINT_CATEGORIES)
+    if word not in _PHASE_CHECKPOINT_VALUES or (
+        sep and (word == _PHASE_CHECKPOINT_CONTINUE or category not in PHASE_CHECKPOINT_CATEGORIES)
     ):
         raise _PhasesMalformed(
             "phase %d's 'checkpoint:' field is %r (must be %s)" % (phase_number, raw, legal),
             line_number,
             raw_line,
         )
-    return checkpoint, category
+    if word == _PHASE_CHECKPOINT_CONTINUE:
+        return _PHASE_CHECKPOINT_CONTINUE, None
+    return _PHASE_CHECKPOINT_HIGHLIGHT, category
 
 
 def parse_phases(body_text):
@@ -1106,9 +1123,10 @@ def parse_phases(body_text):
       * `"(none)"` — `sub-issue: (none)`: **substrate**, explicitly claimed.
       * `int`      — `sub-issue: #214`: this phase serves that sub-issue.
 
-    `checkpoint` is `None` when the `checkpoint:` line is absent (read as `pause` by the resolver),
-    else `"pause"` or `"continue"`. `checkpoint_category` is the pause category a `pause · <category>`
-    names (one of `PHASE_CHECKPOINT_CATEGORIES`, #219, `experience` among them since #206), else `None`.
+    `checkpoint` is `None` when the `checkpoint:` line is absent (read as `highlight` by every reader),
+    else `"highlight"` (a `highlight` or legacy `pause` line, #257) or `"continue"`. `checkpoint_category`
+    is the category a `highlight · <category>` or `pause · <category>` names (one of
+    `PHASE_CHECKPOINT_CATEGORIES`, #219, `experience` among them since #206), else `None`.
 
     No `## Phases` section: returns `[]` — this is a legitimate shape (single-phase issues and
     epics omit it entirely, plan-schema.md), never `PHASES_MALFORMED` on its own; only a
@@ -1255,12 +1273,13 @@ def parse_phases(body_text):
                 # Always present, `None` when the line is absent, so the dict's key set stays
                 # stable across the pre- and post-contract grammars.
                 "sub_issue": sub_issue,
-                # Same always-present convention: `None` (absent — the resolver pauses) or the
-                # literal `"pause"` / `"continue"` — never the category, which rides its own key so
-                # every reader of this value (prep_coordinator's `next_checkpoint` and `_phase_after`,
-                # whose `PHASE_AFTERS` the board mod repeats) is unchanged by #219.
+                # Same always-present convention: `None` (absent — read as a highlight) or the
+                # literal `"highlight"` / `"continue"` — a legacy `pause` reports `"highlight"` (#257),
+                # and never the category, which rides its own key so every reader of this value
+                # (prep_coordinator's `next_checkpoint` and `_phase_after`, whose `PHASE_AFTERS` the
+                # board mod repeats) was unchanged by #219.
                 "checkpoint": checkpoint,
-                # `None` (no category: absent, `continue`, or a pre-#219 bare `pause`) or one of
+                # `None` (no category: absent, `continue`, or a bare `highlight` or pre-#219 `pause`) or one of
                 # `PHASE_CHECKPOINT_CATEGORIES`.
                 "checkpoint_category": checkpoint_category,
             }
@@ -1358,7 +1377,7 @@ def review_level_coverage(phases, levels):
     line whose `<why>` does not name every later phase M whose `depends-on` lists P directly — ascending
     by `phase`, each `dependents` list ascending. The blast-radius judgment reads a dependent the reason
     names as accounted for, so an unnamed one can raise the level and, where the pass counts a raise as a
-    pause trigger (`rigor.STEPS[...]["pause_signals"]`), turn a `continue` phase into a review; a transitive dependent is not checked, which errs toward a raise. Informational,
+    highlight trigger (`rigor.STEPS[...]["pause_signals"]`), turn a `continue` phase into a highlight; a transitive dependent is not checked, which errs toward a raise. Informational,
     like `size` — never a decision."""
     expected = review_level_phases(phases)
     named = set(levels["levels"]) | set(levels["duplicated"])

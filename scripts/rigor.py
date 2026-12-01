@@ -89,17 +89,20 @@ RIGOR_UNTRUSTED_PR = "RIGOR_UNTRUSTED_PR"
 # `chosen_by`, the closed set: which input set the level.
 CHOSEN_BY = ("label:issue", "label:ancestor", "default", "fallback", "block-changed", "epic-integration")
 
-# The seven review-thread kinds (`design` since #206), `review_threads.FLAG_KINDS`' set (the routing test pins the two equal).
-_ALL_THREAD_SOURCES = ("security", "design", "sensitive", "judgment", "out-of-plan", "routine", "plan")
+# The eight review-thread kinds (`design` since #206, `highlight` since #257), `review_threads.FLAG_KINDS`' set and order
+# (the rigor test pins the two equal).
+_ALL_THREAD_SOURCES = ("security", "design", "highlight", "sensitive", "judgment", "out-of-plan", "routine", "plan")
 
 # One row per level. `full`'s row is today's behaviour, value for value: every playbook rule names its `full`
 # value in place, so a `full` run takes the steps it took before #198 (a change to the rigor block is a new
 # sensitive match at every level, and each prep makes up to two more `gh` calls per issue — its label read and a
 # `fallback_parent` read — plus, given a base, the block comparison's fetch and git reads).
 #
-# `pause_signals` names which of the resolver's S5.2 review triggers a pass's level keeps
-# (`skills/resolver/references/phase-continuation.md` §2): `all` is the plan's `checkpoint:` key, the warning signs
-# and a raise of the shipped diff's review level; `checkpoint-and-warning` is the first two only. Below `full`
+# `pause_signals` (its name a contract token, #257) names which of the resolver's S5.2 highlight triggers a pass's
+# level keeps (`skills/resolver/references/phase-continuation.md` §2): a trigger turns a `continue` phase into a
+# highlight, whose phase review posts and whose session keeps building. `all` is the plan's `checkpoint:` key (a
+# `highlight`, a legacy `pause` or no key), the warning signs and a raise of the shipped diff's review level;
+# `checkpoint-and-warning` is the first two only. Below `full`
 # nothing raises a pass that is not on `full` rules (`medium` drops the judgment, and since #218 an out-of-plan file
 # is never a raise), and a pass a sensitive path puts on `full` rules reads `full`'s row, so `medium` and `light` both
 # read `checkpoint-and-warning` and lose no trigger.
@@ -139,7 +142,7 @@ STEPS = {
         "defect_injection": True,
         "fix_design": "precheck-only",
         "out_of_plan_triage": True,
-        "thread_sources": ["security", "design", "out-of-plan", "routine", "plan"],
+        "thread_sources": ["security", "design", "highlight", "out-of-plan", "routine", "plan"],
         "pause_signals": "checkpoint-and-warning",
     },
     "light": {
@@ -158,7 +161,7 @@ STEPS = {
         "defect_injection": False,
         "fix_design": "precheck-only",
         "out_of_plan_triage": False,
-        "thread_sources": ["security", "design"],
+        "thread_sources": ["security", "design", "highlight"],
         "pause_signals": "checkpoint-and-warning",
     },
 }

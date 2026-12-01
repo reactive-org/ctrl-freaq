@@ -19,7 +19,7 @@ This session runs **inside** the work worktree the operator opened with
 this worktree's own working tree, so this branch's hooks are the ones that run; it never creates a
 worktree. Assemble the entire starting state in **one** call. `<issue>` is the issue
 number (from the user, a URL, or the current branch); `<owner/repo>` is the repo. A trailing `--pause` (or
-the operator asking in words) stops after every phase — held by this session, never passed to prep:
+the operator asking in words) ends the session after every phase, with no card — held by this session, never passed to prep:
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/scripts/prep_resolver.py <issue> <owner/repo>
@@ -30,7 +30,7 @@ labels/`blocked_by`/`blocking`), `vector` (`type` × `mode` × `prior_pr_row`, p
 `comment_only`), `suggested_playbook`, `prior_pr`, `plan` (present/SHA/comment-id/url), `phases` (parsed `##
 Phases`), `tracker` (continue mode: the prior PR's `## Phase tracker` rows plus `diff` — the row set reconciled
 against `phases`, with `diff.conflict` the gate — and `last_shipped`, the shipped phase nearest HEAD: the non-final
-review's diff base), `polish` (the PR's `## Polish` ledger), `out_of_plan` (its `## Out-of-plan changes` lines, with `reasons_trusted` — this account's PR — for a review pause's thread text), `design_departures` (#241: its `## Design departures` lines, which S5.2 keeps, with `trusted` on the same terms for design-check step 3.1), `review_threads` (its review threads + trusted conversation, [`../_shared/review-threads.md`](../_shared/review-threads.md)), `revision` (`active` + `reasons`: the S4 revision run),
+review's diff base), `phase_changes` (#257: shipped phases with a thread in `changes-requested` — S4's changes round), `polish` (the PR's `## Polish` ledger), `out_of_plan` (its `## Out-of-plan changes` lines, with `reasons_trusted` — this account's PR — for a phase review's thread text), `design_departures` (#241: its `## Design departures` lines, which S5.2 keeps, with `trusted` on the same terms for design-check step 3.1), `review_threads` (its review threads + trusted conversation, [`../_shared/review-threads.md`](../_shared/review-threads.md)), `revision` (`active` + `reasons`: the S4 revision run),
 `dod` (the issue's `## Definition of done` bullets, each with its annotation), `open_questions` +
 `open_questions_gate` (the hard gate), `audit_ref` (a **bare** branch name), `config` (the three gate-config blocks
 read from **this worktree's working tree**, uncommitted edits included; `config.source` names the checkout/branch/SHA
@@ -135,7 +135,7 @@ Universal across every route:
 
 ## 4. Handoff
 
-Every clean session ends with a single `## Handoff` block (a review prints it early — `phase-continuation.md` §4) — the only bridge to the next session. The
+Every clean session ends with a single `## Handoff` block — the only bridge to the next session. The
 schema, omission rules, and closed-set state-marker vocabulary are owned by
 [`../_shared/handoff-format.md`](../_shared/handoff-format.md); the resolver's per-outcome rubric and
 eleven worked shapes are in [`references/handoff-renderings.md`](references/handoff-renderings.md).

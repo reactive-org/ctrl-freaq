@@ -19,7 +19,7 @@ outcome to its rubric:
   (`base main · review: not run · health: not run · merge: not run` — the resolver runs none of the
   evaluator's checks), `Next: /ctrl-freaq:evaluator #<PR>`, `Why:`.
 - **Multi-phase** — pick **non-final code phase pushed** (the session ends after a non-final phase: a
-  checkpoint that ended it — `--pause`, a review not continued past, or a `context` end, `../references/phase-continuation.md` — or an `Abort`
+  checkpoint that ended it — `--pause`, or a `context` end, `../references/phase-continuation.md` — or an `Abort`
   after S5.2 pushed; `plan: ✓ (multi-phase: K of M …)`, PR stays draft,
   `Next: /ctrl-freaq:resolver #<N>`, plus `--pause` when the session held it),
   **operator/decision-only next phase** (surface the `deliverable` + the
@@ -31,7 +31,8 @@ outcome to its rubric:
 - **Revision run** (every phase already shipped — spine S4): PR flipped back to ready, no phase count,
   `Next: /ctrl-freaq:evaluator #<PR>`; `Why:` names what the run revised (the review's findings,
   the ledger's `apply` items).
-- **Re-route → planner** (plan drift / thread-supersedes-plan / a revision run's vetoed DoD bullet):
+- **Re-route → planner** (plan drift / thread-supersedes-plan / a revision run's vetoed DoD bullet / an answer
+  that let a non-final phase ship first — its phase review posted before the handoff, `../references/phase-continuation.md` §2):
   `plan: stale`, `Next: /ctrl-freaq:planner revise #<N>`; `Why:` quotes the locked decision +
   `file:line`, or the `… evaluator rejected: …` annotation.
 - **Re-route → drafter** (audit blocker or doc conflict): `Next: /ctrl-freaq:drafter revise #<N>`;
