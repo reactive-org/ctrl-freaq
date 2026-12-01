@@ -74,8 +74,8 @@ No mode fork: prep → each item → the closing re-read → summary. `--phase` 
   re-read of the threads.
 - **The operator's words, verbatim.** The notes for **Changes required** and the reason for **Dismiss** are
   the operator's, staged as typed. The model never writes them.
-- **Discussion is read-only.** Answer questions from `facts.workspace.path` (Read / Grep by absolute path)
-  and the staged plan. Edit nothing, commit nothing, run no tests. A design item's captures and page are prep's files in `scratch`: the session opens or names them, and never writes a page itself.
+- **Discussion is read-only.** Answer questions from `facts.workspace.path` (Read / Grep by absolute path),
+  the staged plan and the item's staged root text (`root_text_path`). Edit nothing, commit nothing, run no tests. A design item's captures and page are prep's files in `scratch`: the session opens or names them, and never writes a page itself.
 - **Never resolve or unresolve a thread.** Resolving is the human's act in GitHub
   (`review-threads.md` §11).
 - **Faithful reporting.** Say what the review did not cover (`left_out`, `review.untrusted`, every notice)

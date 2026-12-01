@@ -351,6 +351,7 @@ class ItemLayoutTests(unittest.TestCase):
                       "understand\" included, is discussion. Answer it from `facts.workspace.path`, the staged plan and "
                       "the item's root text (`root_text_path`", self.flow)
         self.assertNotIn('"More context"', self.flow)
+        self.assertIn("the staged plan and the item's staged root text (`root_text_path`)", self.router)
 
     def test_the_router_carries_the_voice_and_the_description_the_new_shape(self):
         self.assertIn("## Voice", ROUTER.read_text(encoding="utf-8"))
