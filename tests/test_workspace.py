@@ -612,6 +612,37 @@ class EnsureWorkTests(WorkspaceGitSandboxTestCase):
         self.assertEqual(out, "")
 
 
+class EnsureBranchNameGuardTests(WorkspaceGitSandboxTestCase):
+    """P1.1 (#255): `ensure --work` and `ensure --read` refuse a name that is not a branch name before any
+    `git fetch`, as `sync-base` does — a leading `-` would reach the fetch as an option."""
+
+    def _assert_refused_before_fetch(self, argv_for):
+        import shutil
+        import tempfile
+        marker_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, marker_dir, True)
+        marker = Path(marker_dir) / "upload-pack-ran"
+        for name in ("--upload-pack=touch %s" % marker, "main..x"):
+            envelope = self._envelope(argv_for(name))
+            self.assertEqual(envelope["status"], "needs_decision", name)
+            self.assertEqual(envelope["decision"]["code"], "AMBIGUOUS")
+            self.assertIn("not a valid branch name", envelope["decision"]["summary"])
+        self.assertFalse(marker.exists(), "the option-shaped name never reached git fetch")
+
+    def test_ensure_work_refuses_an_invalid_base(self):
+        self._assert_refused_before_fetch(lambda name: ["ensure", "--work", "feature-x", "--base=%s" % name])
+        self.assertFalse((Path(self.root) / ".worktrees" / "feature-x").exists(), "no worktree created")
+
+    def test_ensure_work_refuses_an_invalid_branch(self):
+        self._assert_refused_before_fetch(lambda name: ["ensure", "--work=%s" % name, "--base", "main"])
+
+    def test_ensure_read_refuses_an_invalid_ref(self):
+        self._assert_refused_before_fetch(lambda name: ["ensure", "--read=%s" % name])
+
+    def test_a_valid_name_still_fetches(self):
+        self.assertEqual(self._envelope(["ensure", "--read", "main"])["status"], "ok")
+
+
 class EnsureReadTests(WorkspaceGitSandboxTestCase):
     def test_create_is_detached_at_origin_ref_and_reports_sha(self):
         expected_sha = _git(["rev-parse", "origin/main"], self.root)

@@ -642,6 +642,26 @@ def branch_in_use_decision(root, branch, worktrees=None):
     )
 
 
+def _is_branch_name(name, root):
+    """Whether ``name`` is a valid branch name — no leading ``-`` and ``git check-ref-format`` passes for
+    ``refs/heads/<name>`` — checked before it reaches ``git fetch`` as a positional argument, where a leading
+    ``-`` would parse as an option. One rule for every fetch of a caller-supplied name (#255)."""
+    return bool(name) and not name.startswith("-") and \
+        _git(["check-ref-format", "refs/heads/%s" % name], root).returncode == 0
+
+
+def _branch_name_refusal(op, names, context):
+    """The ``AMBIGUOUS`` decision for an ``op`` handed a name that is not a branch name (``names`` the
+    offending ones), taken before any fetch."""
+    return needs_decision(
+        AMBIGUOUS,
+        summary="%s: %s not a valid branch name — refusing to fetch it"
+        % (op, ", ".join(repr(name) for name in names) + (" are" if len(names) > 1 else " is")),
+        context=context,
+        options=["re-run with a valid branch name"],
+    )
+
+
 def _build_ensure_work(root, branch, base, hook_root=None):
     """Pure ``ensure --work`` core (architecture.md §2's pure-core pattern, S8 pattern lock):
     create/reuse the work worktree on ``branch`` (checked out at its own head when it exists, else
@@ -673,6 +693,9 @@ def _build_ensure_work(root, branch, base, hook_root=None):
     """
     hook_root = _toplevel_of(hook_root if hook_root is not None else root)
     root = str(_resolve_main_root(root))
+    bad = [name for name in (branch, base) if not _is_branch_name(name, root)]
+    if bad:
+        return None, [], _branch_name_refusal("ensure --work", bad, {"branch": branch, "base": base})
     # No root-freshness gate and no fast-forward: v3.x never inspects or mutates the operator's
     # checkout. The branch/dirty/diverged state of wherever they are standing is their business —
     # what this call needs is `origin/<base>`, which the fetch below makes current regardless of
@@ -795,11 +818,13 @@ def _cmd_ensure_work(args):
 def _build_ensure_read(root, ref):
     """Pure ``ensure --read`` core (S8 pattern lock): create/refresh the detached read workspace at
     ``origin/<ref>`` and return ``(payload, notices, decision)`` — **never emits**. ``ensure
-    --read`` has no root-freshness gate and no ``needs_decision`` path (it grounds directly at a
-    freshly fetched ``origin/<ref>``), so ``decision`` is always ``None`` here; the tuple shape is
-    kept uniform with every other retrofitted core. A hard `git` failure still ``sys.exit(1)`` with
+    --read`` has no root-freshness gate (it grounds directly at a freshly fetched ``origin/<ref>``);
+    its one ``needs_decision`` is the ``AMBIGUOUS`` refusal of a ``ref`` that is not a branch name,
+    taken before the fetch (#255). A hard `git` failure still ``sys.exit(1)`` with
     faithful stderr and no envelope (§3 — unchanged)."""
     root = str(_resolve_main_root(root))
+    if not _is_branch_name(ref, root):
+        return None, [], _branch_name_refusal("ensure --read", [ref], {"ref": ref})
 
     fetch_result = _git(["fetch", "origin", ref], root)
     if fetch_result.returncode != 0:
@@ -845,7 +870,7 @@ def _build_ensure_read(root, ref):
 
 def _cmd_ensure_read(args):
     payload, notices, decision = _build_ensure_read(args.root, args.ref)
-    if decision is not None:  # pragma: no cover — ensure --read has no decision path today
+    if decision is not None:
         emit_needs_decision(decision, notices=notices)
         return EXIT_OK
     emit_ok(payload=payload, notices=notices)
@@ -1379,7 +1404,7 @@ def _build_sync_base(root, branch, base):
     root = str(_resolve_main_root(root))
     # ``branch`` is pinned by the worktree lookup below (it must name a real worktree's branch); ``base``
     # reaches ``git fetch`` as a positional argument, where a leading ``-`` would parse as an option.
-    if base.startswith("-") or _git(["check-ref-format", "refs/heads/%s" % base], root).returncode != 0:
+    if not _is_branch_name(base, root):
         return None, [], needs_decision(
             AMBIGUOUS,
             summary="%r is not a valid branch name — refusing to merge it as the base" % base,
