@@ -251,6 +251,13 @@ the `file:line` where the contradiction surfaced. If a draft PR was opened befor
 surfaced, the PR line carries `state: draft` and stays open so the resolver can continue from the same
 branch after the plan is refreshed.
 
+**After a shipped phase** (`phase-continuation.md` §2's re-route end: an answer this session gave let a non-final phase
+ship, then sends the plan back), the phase line and `## Session summary` print before this block, and when a review
+trigger held, the `Why:` also says that phase `<P>` still owes a human review, posted as its pause review on the PR, with
+`/ctrl-freaq:review #<N> --phase <P>` when threads wait — the next resolver session will not ask for it
+(`phase-continuation.md` §4.5). The same holds for a re-route to the drafter, whose block then carries the `PR:` and
+`Changes:` lines too, since this session pushed.
+
 ```
 ## Handoff
 

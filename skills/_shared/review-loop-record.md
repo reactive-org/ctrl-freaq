@@ -160,8 +160,9 @@ a pause's reason can be audited across PRs. The line's shape is unchanged.
 whether the operator continued is not known when the comment posts, so it lands in the session summary
 and in whether a next pass exists. A changes-required pass of a shipped phase records
 `Checkpoint: phase <N> · review — changes required`, or `end — context; review required: changes required` when its
-context leaves no room. `end` records `--pause` (with `; review required: <trigger>` when a trigger also held, #170), a terminating answer (which stages the line on a final pass too), an
-operator-phase hard stop, a `context` end (the session's context usage leaves no room for another phase; with
+context leaves no room. `end` records `--pause` (with `; review required: <trigger>` when a trigger also held, #170), a terminating answer (which stages the line on a final pass too), a re-route
+after the phase shipped (`re-route to <the planner|the drafter> (<the answer that sent it>)`, with `; review required:
+<trigger>` when a trigger also held), an operator-phase hard stop, a `context` end (the session's context usage leaves no room for another phase; with
 `; review required: <trigger>` when a trigger also held), or, on a host with no usage reading, `no usage reading;
 review required: <trigger>` — the `<why>` forms are `resolver/references/phase-continuation.md` §2.1's. The reader
 skips this line as well.

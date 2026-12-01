@@ -356,12 +356,15 @@ class ReviewSessionTests(unittest.TestCase):
         self.assertIn("While that review runs, start no stage for that issue; its end re-runs prep and takes §4", self.spine)
         self.assertIn("the first button is `Start review #<N> --phase <P> in <routes.review>` and the second this step's "
                       "own start, adding `, skipping the review`", self.spine)
-        self.assertIn("A held `review owed:` (§6) takes the place of that story's resolver start", self.spine)
+        self.assertIn("A held `review owed:` (§6) takes the place of that story's next start (its resolver, or its planner "
+                      "after a resolver re-route)", self.spine)
+        self.assertIn("at a phase checkpoint, or on a re-route after the phase shipped", self.spine)
         self.assertIn("Each names a held `review owed:` (§6) and its command and folder, which spends it", self.spine)
         self.assertIn("for an owed review (§6) no card waits, so `Done` and `Skip the review` each spend it and take §4",
                       self.spine)
-        self.assertIn("on a `review owed:` `no stage waits on you: the coordinator offers resolver #<N> when you finish, and "
-                      "that run reads the decisions you record on the threads`", self.brief)
+        self.assertIn("on a `review owed:` `no stage waits on you: the coordinator offers the issue's next stage when you "
+                      "finish (the planner, after a resolver re-route), and the next resolver run reads the decisions you "
+                      "record on the threads`", self.brief)
 
     def test_the_folder_is_the_script_fact(self):
         self.assertIn("(a story: its entry's `worktree.path`;", self.spine)

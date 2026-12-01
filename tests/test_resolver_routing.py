@@ -2144,7 +2144,8 @@ class PhaseContinuationTests(unittest.TestCase):
             "without the `(provisional: …)` line",
             "the finishing message to the coordinator is that handoff, verbatim",
             "the host's question timeout",
-            "**`end`** (`--pause`, a `context` end, or a trigger on the no-usage path) asks nothing and ends the session",
+            "**`end`** (`--pause`, a `context` end, a trigger on the no-usage path, or a re-route end) asks nothing and ends "
+            "the session",
             "A \"more\" answer re-asks the same card.",
         ):
             self.assertIn(phrase, self.flat, phrase)
@@ -3439,6 +3440,90 @@ class PauseReviewTests(unittest.TestCase):
         # The shipped-diff call saves the envelope §2.2 reads.
         level = (REFERENCES_DIR / "review-level.md").read_text(encoding="utf-8")
         self.assertIn('> "<facts.scratch>/assess-shipped.json"', level)
+
+
+class OwedReviewSurvivesRerouteTests(unittest.TestCase):
+    """A phase that shipped and then re-routed still gets its review, raised by the session that shipped it.
+
+    PR #256: phase 1 shipped, an Audit answer sent the plan back to the planner, and the loop comment recorded
+    `end — re-route …; review required: …` — but §2.2 skipped the pause review on a re-route, no `review owed:`
+    update went to the coordinator, and the next resolver session improvised a Review card. The re-route end now
+    owes the review exactly as a `context` end does, and a later session never raises it again.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = " ".join((REFERENCES_DIR / "phase-continuation.md").read_text(encoding="utf-8").split())
+        cls.spine = " ".join((PLAYBOOKS_DIR / SPINE).read_text(encoding="utf-8").split())
+
+    @staticmethod
+    def _section(text, start, end):
+        head = text.index(start)
+        return text[head:text.index(end, head)]
+
+    def test_section_2_records_a_re_route_end_that_owes_the_review(self):
+        section = self._section(self.text, "## 2. Review, continue or end", "### 2.1 The record")
+        self.assertIn("a **re-route** end — S5.1 exited by settle, `budget` or **Accept current**, so the phase shipped, "
+                      "and an answer this session already gave sends the plan or the issue back before the next phase",
+                      section)
+        self.assertIn("An `end` of these four kinds — `--pause`, `context`, the no-usage path, or a **re-route** end — "
+                      "still owes the review when one of the **review** value's triggers also held.", section)
+        # A mid-loop terminating answer leaves an unsettled phase: nothing to review until the phase ships.
+        self.assertIn("A terminating answer's `end` never owes it", section)
+        record = self._section(self.text, "### 2.1 The record", "### 2.2 The pause review")
+        self.assertIn("a re-route end as `re-route to <the planner|the drafter> (<the answer that sent it>)` (with "
+                      "`; review required: <trigger>` when a trigger also held)", record)
+
+    def test_the_pause_review_posts_on_a_re_route_end_before_its_handoff(self):
+        section = self._section(self.text, "### 2.2 The pause review", "## 3. The phase link")
+        self.assertIn("or a re-route end carrying `review required:`, §4)", section)
+        self.assertIn("A re-route end posts it before the re-route handoff", section)
+        self.assertIn("on a `--pause`, operator-phase or re-route `end` with no trigger, or on a terminating answer",
+                      section)
+        # The old exclusion that let a triggered re-route skip the review is gone.
+        self.assertNotIn("on a `--pause` or operator-phase `end` with no trigger", section)
+        hard_stops = self._section(self.text, "## 1. Hard stops", "## 2. Review, continue or end")
+        self.assertIn("A re-route after this pass's phase shipped still owes the review §2 finds", hard_stops)
+
+    def test_the_re_route_end_reports_the_review_owed(self):
+        section = self._section(self.text, "## 4. A trigger raises a review", "**review**, in this order:")
+        self.assertIn("(`--pause`, a `context` end, a trigger on the no-usage path, or a re-route end) asks nothing",
+                      section)
+        self.assertIn("· ended: re-route to <the planner|the drafter>[ · review required: <trigger>]", section)
+        self.assertIn("the non-final handoff, or a re-route end's re-route handoff", section)
+        # The `review owed:` update the coordinator turns into a button covers every `end` that owes the review.
+        self.assertIn("A trigger ending the session this way still owes the operator the review", section)
+        self.assertIn("`review owed: /ctrl-freaq:review #<issue> --phase <N> in <facts.workspace.path>`", section)
+        ending = self._section(self.text, "## 6. Ending the session", "re-route handoff, its `Why:`")
+        self.assertIn("A re-route end (§2) ends with the routed playbook's", ending)
+
+    def test_a_later_session_never_raises_an_earlier_sessions_review(self):
+        section = self._section(self.text, "### 4.5 A review an earlier session owed",
+                                "### The `## Session summary` block")
+        self.assertIn("The session that shipped a phase is the only one that raises its review.", section)
+        self.assertIn("never raises that review again: no Review card at its start and no wait before building",
+                      section)
+        self.assertIn("the `review owed:` update (§4)", section)
+        self.assertIn("\"Resume hint\"", section)
+        self.assertIn("when it names that command, since it does only when threads wait", section)
+        # The re-entry reads the rule where it starts, not only at the phase checkpoint.
+        self.assertIn("Never raise a review an earlier session owed: it is on the PR as its phase's pause review", self.spine)
+        self.assertIn("§4.5", self.spine)
+        self.assertIn("a re-route after a non-final phase shipped is [`phase-continuation.md`]"
+                      "(../references/phase-continuation.md)'s re-route end (§2)", self.spine)
+
+    def test_the_shared_record_and_the_handoff_name_the_re_route_end(self):
+        record = " ".join((REPO_ROOT / "skills" / "_shared" / "review-loop-record.md").read_text(encoding="utf-8").split())
+        self.assertIn("a re-route after the phase shipped (`re-route to <the planner|the drafter> (<the answer that sent "
+                      "it>)`, with `; review required: <trigger>` when a trigger also held)", record)
+        renderings = " ".join((REFERENCES_DIR / "handoff-renderings.md").read_text(encoding="utf-8").split())
+        self.assertIn("**After a shipped phase** (`phase-continuation.md` §2's re-route end", renderings)
+        self.assertIn("the next resolver session will not ask for it", renderings)
+        self.assertIn("whose block then carries the `PR:` and `Changes:` lines too, since this session pushed", renderings)
+        for playbook in ("standard.md", "story.md"):
+            text = " ".join((PLAYBOOKS_DIR / playbook).read_text(encoding="utf-8").split())
+            self.assertIn("an answer that let a non-final phase ship first — its owed review posted before the handoff",
+                          text, playbook)
 
 
 class ThreadWalkAuthorRuleTests(unittest.TestCase):

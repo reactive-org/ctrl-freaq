@@ -32,7 +32,8 @@ the in-flight work prep asserted): you are resuming an in-flight PR. The distill
 record of which phases **shipped**. It is not authoritative for which phases *exist*: the plan's
 `## Phases` (`facts.phases`) owns the row set, and S4 reconciles the two before anything is built.
 Reconcile the issue-body DoD ticks against it per S6 before shipping the next phase. Skip the
-S2 audit on continue mode (the audit is a fresh-implementation-start gate, not a per-push gate).
+S2 audit on continue mode (the audit is a fresh-implementation-start gate, not a per-push gate). Never raise a
+review an earlier session owed: it is on the PR as its phase's pause review ([`phase-continuation.md`](../references/phase-continuation.md) §4.5).
 
 ## S1.5 — Plan summary
 
@@ -426,7 +427,8 @@ A phase shipped and an unshipped phase remains: read [`../references/phase-conti
 
 On a re-route exit (audit blocker → drafter, plan drift, a revision run's vetoed DoD or a finalisation
 Re-plan → planner, doc conflict → drafter), skip straight to the routed playbook's re-route handoff — no
-ready flip. Otherwise, multi-phase last-planned-phase shipped, or a revision run (S4): flip the PR draft →
+ready flip — but a re-route after a non-final phase shipped is [`phase-continuation.md`](../references/phase-continuation.md)'s re-route end (§2), whose §4 prints its
+summary and owed review first. Otherwise, multi-phase last-planned-phase shipped, or a revision run (S4): flip the PR draft →
 ready with `gh pr ready <N> --repo <owner/repo>` **immediately before** the handoff (without the flip the
 evaluator's draft-PR guard deadlocks the handoff). Then continue in the routed playbook (`standard.md` /
 `story.md`) for its handoff shape.

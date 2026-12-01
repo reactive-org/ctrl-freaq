@@ -31,7 +31,8 @@ outcome to its rubric:
 - **Revision run** (every phase already shipped — spine S4): PR flipped back to ready, no phase count,
   `Next: /ctrl-freaq:evaluator #<PR>`; `Why:` names what the run revised (the review's findings,
   the ledger's `apply` items).
-- **Re-route → planner** (plan drift / thread-supersedes-plan / a revision run's vetoed DoD bullet):
+- **Re-route → planner** (plan drift / thread-supersedes-plan / a revision run's vetoed DoD bullet / an answer
+  that let a non-final phase ship first — its owed review posted before the handoff, `../references/phase-continuation.md` §2):
   `plan: stale`, `Next: /ctrl-freaq:planner revise #<N>`; `Why:` quotes the locked decision +
   `file:line`, or the `… evaluator rejected: …` annotation.
 - **Re-route → drafter** (audit blocker or doc conflict): `Next: /ctrl-freaq:drafter revise #<N>`;

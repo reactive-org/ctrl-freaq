@@ -28,7 +28,9 @@ satisfied — never selected by title.
   operator-phase handoff. The resolver cannot run it, and the PR stays draft: the ready flip waits for
   every phase to be ticked (the spine's "Return to the routed playbook").
 - The run is exiting on a re-route, or is a revision run → that run's own handoff; there is nothing to
-  chain.
+  chain. A re-route after this pass's phase shipped still owes the review §2 finds: §2 records it as a
+  **re-route** end, and §2.2 posts it and §4 reports it before that handoff, because the session that shipped the
+  phase is the only one that raises its review (§4.5).
 
 Only a shipped **last planned** phase skips this file — nothing remains, and the spine's ready flip and
 forward handoff own it.
@@ -40,7 +42,11 @@ the loop comment posts, and record it there as the pass's `Checkpoint:` line (§
 
 - `end` when the session ends here whatever the answer: it holds `--pause` (SKILL.md §1), the operator
   asked to stop after every phase; the pass is leaving on a terminating answer (**Re-plan**,
-  **Restructure**, **Abort**, **Abort loop**), so its routed playbook's handoff follows; the next
+  **Restructure**, **Abort**, **Abort loop**), so its routed playbook's handoff follows; a **re-route** end —
+  S5.1 exited by settle, `budget` or **Accept current**, so the phase shipped, and an answer this session already
+  gave sends the plan or the issue back before the next phase (an `Audit` override whose reason lets this phase
+  ship and re-routes to the planner before the next, as on PR #256), so the routed playbook's re-route handoff
+  follows; the next
   unshipped phase in `facts.phases` (by `depends-on`) is `operator` / `decision-only`, §1's hard stop; or
   **`context`** — the `end` reading's band is `finish` or `wrap`, or its `projection_crosses_wrap` is true:
   the session has no room for another phase (§4.2).
@@ -67,6 +73,10 @@ the loop comment posts, and record it there as the pass's `Checkpoint:` line (§
     phase. Below `full` a raise means the pass is on `full` rules (a sensitive path, or a failed sensitive read), so a
     pass §5 switched to `full` rules reads `full`'s value.
 - Otherwise `continue`.
+
+An `end` of these four kinds — `--pause`, `context`, the no-usage path, or a **re-route** end — still owes the
+review when one of the **review** value's triggers also held. A terminating answer's `end` never owes it: the phase it leaves never
+settled, so the pass that finishes the phase reviews it when it ships.
 
 **The build-check phase** (#206). When the shipped phase is `facts.design.check_phase` and it is not the final
 pass, and the pass owes the review (a **review** value, or an `end` that still owes it), run the design check
@@ -127,7 +137,8 @@ Checkpoint: phase <N> · <continue|review|end> — <why>
 (`checkpoint_category` set), `checkpoint pause (no category)` (a bare `pause`, a plan authored before #219) or
 `no checkpoint key` (the key absent) — each warning sign (the card's header, the record's
 heading, `budget` for that exit, or `left open: <R ids>` for a defect the pass left open), and the S5.2 call's `why` when it raised. `end` names which ending: `--pause` (with `; review required: <trigger>` when a trigger also held,
-so the record shows the pause review §2.2 posted), the terminating answer, §1's operator-phase hard stop, `context` (with the reading's share, and `; review required:
+so the record shows the pause review §2.2 posted), the terminating answer, a re-route end as `re-route to
+<the planner|the drafter> (<the answer that sent it>)` (with `; review required: <trigger>` when a trigger also held), §1's operator-phase hard stop, `context` (with the reading's share, and `; review required:
 <trigger>` when a trigger also held), or the no-usage path's `no usage reading; review required: <trigger>`.
 The **review** value records that a Review card was raised; a changes-required pass records `review — changes required`,
 or `end — context; review required: changes required` (§4.1 step 6). The operator's answer is not known when the comment posts, so it lands in the session summary and in
@@ -140,8 +151,10 @@ A review the operator owes is left on the PR, as review threads a person resolve
 ([`../../_shared/review-threads.md`](../../_shared/review-threads.md), #170). **It posts exactly when the pass owes the
 operator a review**: one of §2's triggers held — the `Checkpoint:` value is **review** (`review — changes required`
 included), or an `end` that still owes the review (a `context` end carrying `review required:`, the no-usage path's
-trigger end, or a `--pause` end while a trigger also held, §4). It never posts on a final pass (the evaluator posts
-there) — bar one exception, the **design-only review** below — on `continue`, on a `--pause` or operator-phase `end` with no trigger, or on a terminating answer. It runs **last in S5.2**, after the thread replies: a reply re-bases the thread it answers
+trigger end, a `--pause` end while a trigger also held, or a re-route end carrying `review required:`, §4). A re-route
+end posts it before the re-route handoff: no later session raises an earlier session's review (§4.5), so a review
+skipped here would reach a person only at the evaluator. It never posts on a final pass (the evaluator posts
+there) — bar one exception, the **design-only review** below — on `continue`, on a `--pause`, operator-phase or re-route `end` with no trigger, or on a terminating answer. It runs **last in S5.2**, after the thread replies: a reply re-bases the thread it answers
 (the contract's §6), so the pause reads a thread the round just fixed as `unreviewed` at its new reference, never
 as `superseded`, which would post a needless successor.
 
@@ -309,7 +322,7 @@ the next one builds on it. The card says so in its header and question, so an op
 of cards cannot read it as a routine "carry on?". Whether the session then has room to go on is not the
 card's question; the context rule answers it from the usage reading at the answer (§4.2).
 
-**`end`** (`--pause`, a `context` end, or a trigger on the no-usage path) asks nothing and ends the
+**`end`** (`--pause`, a `context` end, a trigger on the no-usage path, or a re-route end) asks nothing and ends the
 session. Print one line, so the link is clickable in the transcript, ending in the one that applies:
 
 > **Phase <N> — <title> shipped** (<K> of <M>) · <phase link> · paused: `--pause`
@@ -317,10 +330,13 @@ session. Print one line, so the link is clickable in the transcript, ending in t
 > **Phase <N> — <title> shipped** (<K> of <M>) · <phase link> · ended: context at <share>% of auto-compact[ · review required: <trigger>]
 >
 > **Phase <N> — <title> shipped** (<K> of <M>) · <phase link> · review required: <trigger>
+>
+> **Phase <N> — <title> shipped** (<K> of <M>) · <phase link> · ended: re-route to <the planner|the drafter>[ · review required: <trigger>]
 
-The second form adds `· review required: <trigger>` when a trigger also held; the third is the no-usage
+The second and fourth forms add `· review required: <trigger>` when a trigger also held; the third is the no-usage
 path's. Then the
-`## Session summary` block ("The `## Session summary` block"), then the non-final handoff (§6). Nothing
+`## Session summary` block ("The `## Session summary` block"), then the handoff (§6) — the non-final handoff, or a
+re-route end's re-route handoff. Nothing
 follows the handoff. A trigger ending the session this way still owes the operator the review: the summary's
 "What to check" carries the phase link and its file links, and, when §2.2 posted the pause review and threads wait,
 `/ctrl-freaq:review #<issue> --phase <N>` with its folder — the in-chat review the card would have offered. In a coordinator-started session, send that
@@ -578,6 +594,22 @@ checkpoint, which would lose it.
 4. Act on the Review answer (§4 step 3), whatever the filing returned — a filing error included. The changes-required notes still go to §4.1
    unchanged, and the doc edit never joins §4.1's change set: it lands only through the follow-up's own PR.
 
+### 4.5 A review an earlier session owed
+
+The session that shipped a phase is the only one that raises its review. When it ends owing it — any `end` §2 says
+still owes the review, a re-route end included — it leaves the review where a later session and the coordinator can
+both find it: the phase's pause review on the PR (§2.2), whose threads gate the PR until each is `accepted`, the
+`Checkpoint:` line's `review required:` in its loop comment (§2.1), and, in a coordinator-started session, the
+`review owed:` update (§4), which the coordinator offers as a button ahead of the next session.
+
+A later session — a resolver re-entry after the planner's revise, say — never raises that review again: no Review
+card at its start and no wait before building the next phase, as after a `context` end. The threads carry it: a
+person resolves or accepts them in GitHub or through `/ctrl-freaq:review #<issue> --phase <N>`, a reply asking for
+changes reaches this session's review loop through the resume hint ([`review-fix-round.md`](review-fix-round.md)
+"Resume hint"), and the evaluator approves nothing while one gates. When this session's opening prompt or a
+handoff it was given names the owed review, say so in one line — with `/ctrl-freaq:review #<issue> --phase <N>` and
+the folder (`facts.workspace.path`) when it names that command, since it does only when threads wait — and go on.
+
 ### The `## Session summary` block
 
 The operator reads it cold, so it stands alone, each section a few bullets. Written per
@@ -593,7 +625,9 @@ The operator reads it cold, so it stands alone, each section a few bullets. Writ
   counts as a raise). Before a Review card it says a human review is required before the next phase, and
   that the session goes on only on **Reviewed, continue** while its context usage leaves room. A context end
   says the session's context reached `<share>%` of the auto-compact point (or that the next phase would
-  likely cross 90%); a 90% wrap-up says where the phase stopped.
+  likely cross 90%); a 90% wrap-up says where the phase stopped. A re-route end names the answer that sent the
+  plan or the issue back, and, when a trigger held, that the shipped phase still needs a human review, which
+  the next session will not ask for (§4.5).
 - **What changed** — per phase this session shipped: what it does now that it didn't before, its phase link,
   and the DoD bullets it ticked.
 - **Decisions and deviations** — every answer the operator gave on a card this session, every
@@ -650,4 +684,6 @@ the routed playbook's handoff, composed per
 [`handoff-renderings.md`](handoff-renderings.md): it owns the session-wide `Changes:` line (anchored on
 the value step 2 carried, with per-phase ranges when the session shipped more than one phase) and the
 trailing `--pause` on resolver re-entry commands. A 90% wrap-up (§4.2) ends with the re-entry handoff
-too, its `Why:` naming the interrupted phase and where it stopped.
+too, its `Why:` naming the interrupted phase and where it stopped. A re-route end (§2) ends with the routed
+playbook's re-route handoff, its `Why:` also naming the review the shipped phase still owes, when a trigger held,
+and where it waits (the pause review, §2.2).

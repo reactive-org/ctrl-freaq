@@ -266,7 +266,11 @@ ground these are produced by implementation step S1. Lettered items are individu
     interrupted, and hands off to a resolver re-entry that resumes it. A host without a usage tool
     ends the session at every review, with the review printed. An End answer or the host's question
     timeout ends it, and the printed handoff stands. `--pause` ends the session after every phase
-    without asking.
+    without asking. A session that re-routes after a phase shipped (an answer it was given lets the phase
+    ship, then sends the plan or the issue back) still owes that phase's review when a pause signal held: it
+    posts the phase's review threads and reports the review owed before its re-route handoff, as a session
+    ending on context or `--pause` does. The session that shipped a phase is the only one that raises its
+    review; a later session never asks for it again, since the threads gate the PR until a person accepts them.
     **The build check** (#206). When the plan cites an approved design record (its `## UI decisions`
     `Design target:` line, §5.3 (l)), it names the phase where the target's states first appear in the
     real build on a `- Build check: phase <N>` line, and when that phase is not the last it pauses as

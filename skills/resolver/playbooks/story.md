@@ -29,7 +29,8 @@ Epic-variant rules — otherwise the rubric matches `standard.md`:
   /ctrl-freaq:evaluator #<PR>`, `Why:`.
 - **Multi-phase** and **revision run** — the same shapes as `standard.md` (non-final code phase /
   operator phase / last planned phase shipped / revision run), with the `Story:`/`Epic:` heading.
-- **Re-route → planner** (plan drift / thread-supersedes-plan / a revision run's vetoed DoD bullet):
+- **Re-route → planner** (plan drift / thread-supersedes-plan / a revision run's vetoed DoD bullet / an answer
+  that let a non-final phase ship first — its owed review posted before the handoff, `../references/phase-continuation.md` §2):
   `plan: stale`, `Next: /ctrl-freaq:planner revise #<N>`; `Why:` quotes the locked decision +
   `file:line`, or the `… evaluator rejected: …` annotation.
 - **Re-route → drafter** (audit blocker incl. a dimension-5 sibling contract conflict, or a doc
