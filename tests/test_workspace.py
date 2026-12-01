@@ -612,6 +612,37 @@ class EnsureWorkTests(WorkspaceGitSandboxTestCase):
         self.assertEqual(out, "")
 
 
+class EnsureBranchNameGuardTests(WorkspaceGitSandboxTestCase):
+    """P1.1 (#255): `ensure --work` and `ensure --read` refuse a name that is not a branch name before any
+    `git fetch`, as `sync-base` does — a leading `-` would reach the fetch as an option."""
+
+    def _assert_refused_before_fetch(self, argv_for):
+        import shutil
+        import tempfile
+        marker_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, marker_dir, True)
+        marker = Path(marker_dir) / "upload-pack-ran"
+        for name in ("--upload-pack=touch %s" % marker, "main..x"):
+            envelope = self._envelope(argv_for(name))
+            self.assertEqual(envelope["status"], "needs_decision", name)
+            self.assertEqual(envelope["decision"]["code"], "AMBIGUOUS")
+            self.assertIn("not a valid branch name", envelope["decision"]["summary"])
+        self.assertFalse(marker.exists(), "the option-shaped name never reached git fetch")
+
+    def test_ensure_work_refuses_an_invalid_base(self):
+        self._assert_refused_before_fetch(lambda name: ["ensure", "--work", "feature-x", "--base=%s" % name])
+        self.assertFalse((Path(self.root) / ".worktrees" / "feature-x").exists(), "no worktree created")
+
+    def test_ensure_work_refuses_an_invalid_branch(self):
+        self._assert_refused_before_fetch(lambda name: ["ensure", "--work=%s" % name, "--base", "main"])
+
+    def test_ensure_read_refuses_an_invalid_ref(self):
+        self._assert_refused_before_fetch(lambda name: ["ensure", "--read=%s" % name])
+
+    def test_a_valid_name_still_fetches(self):
+        self.assertEqual(self._envelope(["ensure", "--read", "main"])["status"], "ok")
+
+
 class EnsureReadTests(WorkspaceGitSandboxTestCase):
     def test_create_is_detached_at_origin_ref_and_reports_sha(self):
         expected_sha = _git(["rev-parse", "origin/main"], self.root)
@@ -1397,6 +1428,299 @@ class SyncWorkTests(WorkspaceGitSandboxTestCase):
         rc, out, err = _run_cli(["sync", "--work", "epic/7-journal", "--root", "."], cwd=str(wt))
         self.assertEqual(rc, EXIT_OK, "stderr: %s" % err)
         self.assertEqual(_parse_one_envelope(out)["sync"]["after"], tip)
+
+
+class SyncBaseTests(WorkspaceGitSandboxTestCase):
+    """`sync-base --work`: merge a moved base into a PR branch's work worktree and push it (#255) —
+    the evaluator's base update. Always a `--no-ff` merge commit, never a rebase; dirty, ahead,
+    behind and diverged refuse before anything merges; a conflict aborts with the worktree as it
+    was; a rejected push resets the worktree to the PR head; no setup hook runs."""
+
+    BRANCH = "7-feature"
+
+    def _mk_pr_worktree(self):
+        envelope = self._envelope(["ensure", "--work", self.BRANCH, "--base", "main"])
+        wt = Path(envelope["path"])
+        _write(wt / "feature.txt", "the PR's own change\n")
+        _git(["add", "feature.txt"], wt)
+        _git(["commit", "-m", "the PR's work"], wt)
+        _git(["push", "-u", "origin", self.BRANCH], wt)
+        return wt
+
+    def _commit_elsewhere(self, branch, name, text, create=False):
+        other = gitsandbox.mk_clone(self.origin)
+        self.addCleanup(other.cleanup)
+        if branch != "main":
+            _git(["fetch", "origin", branch], other.path)
+            _git(["checkout", "-b", branch, "origin/%s" % branch], other.path)
+        _write(Path(other.path) / name, text)
+        _git(["add", name], other.path)
+        _git(["commit", "-m", "%s moved" % branch], other.path)
+        _git(["push", "origin", branch], other.path)
+        return _git(["rev-parse", "HEAD"], other.path)
+
+    def _remote_tip(self):
+        return _git(["rev-parse", "refs/heads/%s" % self.BRANCH], self.origin.path)
+
+    def _assert_refused(self, envelope, wt, head, remote, relation=None):
+        self.assertEqual(envelope["status"], "needs_decision")
+        self.assertEqual(envelope["decision"]["code"], "AMBIGUOUS")
+        if relation is not None:
+            self.assertEqual(envelope["decision"]["context"]["relation"], relation)
+        self.assertEqual(_git(["rev-parse", "HEAD"], wt), head, "nothing merged")
+        self.assertEqual(self._remote_tip(), remote, "nothing pushed")
+
+    def test_a_moved_base_is_merged_as_a_two_parent_commit_and_pushed(self):
+        wt = self._mk_pr_worktree()
+        before = _git(["rev-parse", "HEAD"], wt)
+        root_head = _git(["rev-parse", "HEAD"], self.root)
+        base_tip = self._commit_elsewhere("main", "base.txt", "a base commit\n")
+        envelope = self._envelope(["sync-base", "--work", self.BRANCH, "--base", "main"])
+        self.assertEqual(envelope["op"], "sync-base")
+        self.assertEqual(envelope["base"], "main")
+        result = envelope["sync_base"]
+        head = _git(["rev-parse", "HEAD"], wt)
+        self.assertEqual(result, {
+            "before": before, "base_tip": base_tip, "after": head, "already_current": False,
+            "merged": True, "pushed": True, "conflict": None, "push_error": None,
+        })
+        self.assertEqual(_git(["rev-list", "--parents", "-n", "1", "HEAD"], wt).split(),
+                         [head, before, base_tip], "a --no-ff merge: first parent the PR head, second the base tip")
+        self.assertEqual(self._remote_tip(), head, "the merge is pushed")
+        self.assertEqual(_git(["rev-parse", "origin/%s" % self.BRANCH], wt), head,
+                         "the remote-tracking ref follows, so a later attach is not stale")
+        self.assertEqual(_git(["status", "--porcelain"], wt), "")
+        self.assertEqual(_git(["rev-parse", "HEAD"], self.root), root_head, "the main checkout is never written")
+
+    def test_a_fast_forwardable_base_still_lands_as_a_merge_commit(self):
+        # `--no-ff` is load-bearing: carry_forward.py recognises a base update only as a merge.
+        envelope = self._envelope(["ensure", "--work", self.BRANCH, "--base", "main"])
+        wt = Path(envelope["path"])
+        _git(["push", "-u", "origin", self.BRANCH], wt)
+        before = _git(["rev-parse", "HEAD"], wt)
+        base_tip = self._commit_elsewhere("main", "base.txt", "a base commit\n")
+        result = self._envelope(["sync-base", "--work", self.BRANCH, "--base", "main"])["sync_base"]
+        self.assertTrue(result["merged"])
+        self.assertNotEqual(result["after"], base_tip, "never a fast-forward onto the base tip")
+        self.assertEqual(_git(["rev-list", "--parents", "-n", "1", "HEAD"], wt).split()[1:], [before, base_tip])
+
+    def test_a_base_already_contained_is_a_noop_that_pushes_nothing(self):
+        wt = self._mk_pr_worktree()
+        before = _git(["rev-parse", "HEAD"], wt)
+        base_tip = _git(["rev-parse", "origin/main"], wt)
+        envelope = self._envelope(["sync-base", "--work", self.BRANCH, "--base", "main"])
+        self.assertEqual(envelope["sync_base"], {
+            "before": before, "base_tip": base_tip, "after": before, "already_current": True,
+            "merged": False, "pushed": False, "conflict": None, "push_error": None,
+        })
+        self.assertEqual(_git(["rev-parse", "HEAD"], wt), before)
+        self.assertEqual(self._remote_tip(), before)
+
+    def test_a_conflict_aborts_leaves_the_worktree_as_it_was_and_pushes_nothing(self):
+        wt = self._mk_pr_worktree()
+        before = _git(["rev-parse", "HEAD"], wt)
+        self._commit_elsewhere("main", "feature.txt", "the base's different change\n")
+        envelope = self._envelope(["sync-base", "--work", self.BRANCH, "--base", "main"])
+        result = envelope["sync_base"]
+        self.assertEqual(result["conflict"], {"files": ["feature.txt"]})
+        self.assertFalse(result["merged"])
+        self.assertFalse(result["pushed"])
+        self.assertEqual(result["after"], before)
+        self.assertEqual(_git(["rev-parse", "HEAD"], wt), before)
+        self.assertEqual(_git(["status", "--porcelain"], wt), "", "the merge is aborted, the tree clean")
+        self.assertEqual((wt / "feature.txt").read_text(encoding="utf-8"), "the PR's own change\n")
+        self.assertEqual(self._remote_tip(), before)
+
+    def test_a_rejected_push_resets_the_worktree_to_the_pr_head(self):
+        wt = self._mk_pr_worktree()
+        before = _git(["rev-parse", "HEAD"], wt)
+        self._commit_elsewhere("main", "base.txt", "a base commit\n")
+        hook = Path(self.origin.path) / "hooks" / "pre-receive"
+        _write(hook, "#!/bin/sh\necho 'rejected by the test hook' >&2\nexit 1\n")
+        os.chmod(str(hook), 0o755)
+        envelope = self._envelope(["sync-base", "--work", self.BRANCH, "--base", "main"])
+        result = envelope["sync_base"]
+        self.assertFalse(result["pushed"])
+        self.assertFalse(result["merged"])
+        self.assertIn("rejected by the test hook", result["push_error"])
+        self.assertEqual(result["after"], before)
+        self.assertEqual(_git(["rev-parse", "HEAD"], wt), before, "never left ahead of the PR head")
+        self.assertEqual(_git(["status", "--porcelain"], wt), "")
+        self.assertEqual(self._remote_tip(), before)
+
+    def test_a_failed_fetch_is_a_hard_exit_with_no_envelope(self):
+        wt = self._mk_pr_worktree()
+        before = _git(["rev-parse", "HEAD"], wt)
+        rc, out, err = self._run(["sync-base", "--work", self.BRANCH, "--base", "no-such-base"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(out.strip(), "", "no envelope")
+        self.assertIn("no-such-base", err)
+        self.assertEqual(_git(["rev-parse", "HEAD"], wt), before)
+        self.assertEqual(self._remote_tip(), before)
+
+    def test_a_merge_failing_without_a_conflict_aborts_and_hard_exits(self):
+        wt = self._mk_pr_worktree()
+        before = _git(["rev-parse", "HEAD"], wt)
+        self._commit_elsewhere("main", "base.txt", "a base commit\n")
+        hooks = Path(_git(["rev-parse", "--git-common-dir"], wt))
+        if not hooks.is_absolute():
+            hooks = (wt / hooks).resolve()
+        hook = hooks / "hooks" / "pre-merge-commit"
+        _write(hook, "#!/bin/sh\necho 'merge refused by the test hook' >&2\nexit 1\n")
+        os.chmod(str(hook), 0o755)
+        rc, out, err = self._run(["sync-base", "--work", self.BRANCH, "--base", "main"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(out.strip(), "", "no envelope")
+        self.assertIn("merge refused by the test hook", err)
+        self.assertEqual(_git(["rev-parse", "HEAD"], wt), before)
+        self.assertEqual(_git(["status", "--porcelain"], wt), "", "the half-made merge is aborted")
+        rc_head = subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=str(wt),
+                                 capture_output=True).returncode
+        self.assertNotEqual(rc_head, 0, "no merge left in progress")
+        self.assertEqual(self._remote_tip(), before)
+
+    def test_a_base_name_that_is_not_a_branch_refuses_before_any_fetch(self):
+        import shutil
+        import tempfile
+        wt = self._mk_pr_worktree()
+        before = _git(["rev-parse", "HEAD"], wt)
+        marker_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, marker_dir, True)
+        marker = Path(marker_dir) / "upload-pack-ran"
+        for base in ("--upload-pack=touch %s" % marker, "main..x", ""):
+            envelope = self._envelope(["sync-base", "--work", self.BRANCH, "--base=%s" % base])
+            self.assertEqual(envelope["status"], "needs_decision", base)
+            self.assertEqual(envelope["decision"]["code"], "AMBIGUOUS")
+        self.assertFalse(marker.exists(), "the option-shaped base never reached git fetch")
+        self.assertEqual(_git(["rev-parse", "HEAD"], wt), before)
+
+    def test_a_push_that_lands_but_exits_non_zero_is_reported_pushed_not_reset(self):
+        from pipelib.process import CommandResult
+        wt = self._mk_pr_worktree()
+        before = _git(["rev-parse", "HEAD"], wt)
+        self._commit_elsewhere("main", "base.txt", "a base commit\n")
+        real_git = workspace._git
+
+        def push_lands_then_the_client_fails(argv, cwd):
+            result = real_git(argv, cwd)
+            if argv and argv[0] == "push":
+                return CommandResult(1, result.stdout, "connection reset after the ref update")
+            return result
+
+        workspace._git = push_lands_then_the_client_fails
+        self.addCleanup(setattr, workspace, "_git", real_git)
+        payload, _notices, decision = workspace._build_sync_base(str(self.root), self.BRANCH, "main")
+        self.assertIsNone(decision)
+        result = payload["sync_base"]
+        head = _git(["rev-parse", "HEAD"], wt)
+        self.assertNotEqual(head, before, "the worktree keeps the merge the remote holds")
+        self.assertEqual(self._remote_tip(), head)
+        self.assertTrue(result["pushed"])
+        self.assertTrue(result["merged"])
+        self.assertEqual(result["after"], head)
+        self.assertEqual(_git(["rev-parse", "origin/%s" % self.BRANCH], wt), head)
+
+    def test_the_merge_takes_the_base_tip_it_reports_even_if_the_shared_ref_moves(self):
+        # Every worktree shares refs/remotes/origin/<base>: another session's fetch can move it
+        # between sync-base's read and its merge. Simulate that fetch just before the merge.
+        wt = self._mk_pr_worktree()
+        self._commit_elsewhere("main", "base.txt", "a base commit\n")
+        real_git = workspace._git
+        moved = {}
+
+        def git_with_a_concurrent_fetch(argv, cwd):
+            if argv and argv[0] == "merge" and not moved:
+                moved["tip"] = self._commit_elsewhere("main", "later.txt", "a later base commit\n")
+                real_git(["fetch", "origin", "main"], cwd)
+            return real_git(argv, cwd)
+
+        workspace._git = git_with_a_concurrent_fetch
+        self.addCleanup(setattr, workspace, "_git", real_git)
+        payload, _notices, decision = workspace._build_sync_base(str(self.root), self.BRANCH, "main")
+        self.assertIsNone(decision)
+        result = payload["sync_base"]
+        self.assertTrue(moved, "the simulated fetch ran")
+        self.assertNotEqual(result["base_tip"], moved["tip"])
+        self.assertEqual(_git(["rev-parse", "HEAD^2"], wt), result["base_tip"],
+                         "the commit merged is the base tip the payload reports")
+        self.assertEqual(_git(["log", "-1", "--format=%s"], wt),
+                         "Merge remote-tracking branch 'origin/main' into %s" % self.BRANCH)
+
+    def test_a_local_branch_named_like_the_remote_ref_does_not_shadow_it(self):
+        wt = self._mk_pr_worktree()
+        stale = _git(["rev-parse", "origin/main"], wt)
+        _git(["branch", "origin/main", stale], self.root)  # refs/heads/origin/main: shadows the short name
+        base_tip = self._commit_elsewhere("main", "base.txt", "a base commit\n")
+        result = self._envelope(["sync-base", "--work", self.BRANCH, "--base", "main"])["sync_base"]
+        self.assertEqual(result["base_tip"], base_tip)
+        self.assertTrue(result["merged"])
+        self.assertEqual(_git(["rev-parse", "HEAD^2"], wt), base_tip)
+
+    def test_dirty_refuses_before_merging(self):
+        wt = self._mk_pr_worktree()
+        before = _git(["rev-parse", "HEAD"], wt)
+        self._commit_elsewhere("main", "base.txt", "a base commit\n")
+        _write(wt / "scratch.txt", "uncommitted\n")
+        envelope = self._envelope(["sync-base", "--work", self.BRANCH, "--base", "main"])
+        self._assert_refused(envelope, wt, before, before)
+        self.assertTrue(envelope["decision"]["context"]["dirty"])
+
+    def test_ahead_of_the_remote_branch_refuses_before_merging(self):
+        wt = self._mk_pr_worktree()
+        remote = _git(["rev-parse", "HEAD"], wt)
+        self._commit_elsewhere("main", "base.txt", "a base commit\n")
+        _write(wt / "local.txt", "local\n")
+        _git(["add", "local.txt"], wt)
+        _git(["commit", "-m", "unpushed"], wt)
+        head = _git(["rev-parse", "HEAD"], wt)
+        envelope = self._envelope(["sync-base", "--work", self.BRANCH, "--base", "main"])
+        self._assert_refused(envelope, wt, head, remote, relation="ahead")
+
+    def test_behind_the_remote_branch_refuses_before_merging(self):
+        wt = self._mk_pr_worktree()
+        before = _git(["rev-parse", "HEAD"], wt)
+        self._commit_elsewhere("main", "base.txt", "a base commit\n")
+        remote = self._commit_elsewhere(self.BRANCH, "pushed.txt", "the PR head moved remotely\n")
+        envelope = self._envelope(["sync-base", "--work", self.BRANCH, "--base", "main"])
+        self._assert_refused(envelope, wt, before, remote, relation="behind")
+        # The card names the short ref the operator types, never the full ref the git calls use.
+        decision = envelope["decision"]
+        self.assertIn("is behind origin/%s" % self.BRANCH, decision["summary"])
+        self.assertIn("bring the worktree to origin/%s yourself, then re-run" % self.BRANCH, decision["options"])
+        self.assertNotIn("refs/remotes/", decision["summary"] + " ".join(decision["options"]))
+
+    def test_diverged_from_the_remote_branch_refuses_before_merging(self):
+        wt = self._mk_pr_worktree()
+        self._commit_elsewhere("main", "base.txt", "a base commit\n")
+        remote = self._commit_elsewhere(self.BRANCH, "pushed.txt", "the PR head moved remotely\n")
+        _write(wt / "local.txt", "local\n")
+        _git(["add", "local.txt"], wt)
+        _git(["commit", "-m", "local work"], wt)
+        head = _git(["rev-parse", "HEAD"], wt)
+        envelope = self._envelope(["sync-base", "--work", self.BRANCH, "--base", "main"])
+        self._assert_refused(envelope, wt, head, remote, relation="diverged")
+
+    def test_no_worktree_for_the_branch_refuses(self):
+        envelope = self._envelope(["sync-base", "--work", self.BRANCH, "--base", "main"])
+        self.assertEqual(envelope["status"], "needs_decision")
+        self.assertEqual(envelope["decision"]["code"], "AMBIGUOUS")
+
+    def test_no_setup_hook_runs(self):
+        import tempfile
+        log_dir = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(log_dir, ignore_errors=True))
+        log = Path(log_dir) / "hook.log"
+        _seed_repo_with_hooks(self.clone.path, setup_block=["- `echo ran >> %s`" % log])
+        self._mk_pr_worktree()
+        self._commit_elsewhere("main", "base.txt", "a base commit\n")
+        envelope = self._envelope(["sync-base", "--work", self.BRANCH, "--base", "main"])
+        self.assertTrue(envelope["sync_base"]["pushed"])
+        self.assertEqual(log.read_text(encoding="utf-8").count("ran"), 1, "once at ensure, never at sync-base")
+
+    def test_a_missing_base_is_a_usage_error(self):
+        rc, out, _err = self._run(["sync-base", "--work", self.BRANCH])
+        self.assertEqual(rc, 2)
+        self.assertEqual(out.strip(), "")
 
 
 class RemoveWorkGuardTests(WorkspaceGitSandboxTestCase):

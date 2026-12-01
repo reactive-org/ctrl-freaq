@@ -327,7 +327,8 @@ ground these are produced by implementation step S1. Lettered items are individu
   - (e) Issues APPROVE or COMMENT review actions and never approves its own PR.
     It never approves while a security finding is open: each finding clears only by a fix or by
     a person's dismissal with a recorded reason, and it reruns the security pass unless the PR
-    body records one at the gated head on a PR the evaluator's own account opened. It posts the code
+    body records one at the gated head, or at an earlier head whose own changes a base-only update
+    carried unchanged to the gated head, on a PR the evaluator's own account opened. It posts the code
     most worth a look — sensitive-path matches, files outside the plan, sites the blast-radius
     judgment cites, open security findings — as review threads at the gated head, chosen by script and
     capped. It also posts, uncapped and at every rigor level, a `highlight` thread for each phase the plan
@@ -397,10 +398,18 @@ ground these are produced by implementation step S1. Lettered items are individu
     the base tip at its last pre-merge refresh (`--match-head-commit` pins the head through the
     merge; the base is not re-checked after that refresh, nor by the head-pinned manual command
     printed for a BLOCKED or deferred merge); otherwise it skips the merge with a named reason
-    (`head-moved` / `base-moved`), and a fresh evaluator session re-gates the new head. A conflicting
+    (`head-moved` / `base-moved`), and a fresh evaluator session re-gates the new head. On a standard
+    or story PR the evaluator brings a moved base in itself (#255): it merges the base into the PR
+    branch in its own worktree (`workspace.py sync-base`, never a rebase), gates the new head — health,
+    live review threads, the merge guard and policy — and reviews a **base-only update** by
+    carry-forward: when a script fact proves every commit since the head this account approved is a
+    clean merge of base commits touching none of the PR's files, with its issues, plans and rigor
+    unchanged, the earlier evaluation is carried instead of repeated, recorded in an
+    `<!-- evaluator-verdict:v1 -->` PR comment (§7). It updates at most three times a session, so
+    `base-moved` ends one only past that bound or when the update cannot run. A conflicting
     branch (`DIRTY`) clears the same way, once the conflict is resolved and pushed — on the
     epic-integration PR, `base-moved` and `DIRTY` route through the resolver's epic drift
-    rectification first. A PR whose changed paths match the repo's declared sensitive paths
+    rectification first, with no base update and no carry. A PR whose changed paths match the repo's declared sensitive paths
     (`<!-- pr-evaluator-sensitive-paths -->`), or that changes that declaration itself, merges only
     through the operator gate, whatever its type's policy (#96); so does any PR when the declaration
     cannot be read, or carries a line no pattern parses from, any PR that changes the rigor block
@@ -602,8 +611,8 @@ replies in review threads and follow-up issues through the drafter.
   is a card or a one-click button, never only running output. Each stage relays its human-readable
   summaries into the coordinator's chat verbatim (§2 "Session"). For an epic, every story carries
   its own stage; the coordinator follows the epic plan's declared concurrency gate by gate,
-  drives several in-flight stories at once with their merges kept serial, and re-gates a ready
-  story PR whose base moved. After a unit's worktree closes it offers, as a one-click button where
+  drives several in-flight stories at once with their merges kept serial, and starts the evaluator
+  on a ready standalone or story PR whose base moved, which brings the base in itself (#255). After a unit's worktree closes it offers, as a one-click button where
   the host has an archive tool, to archive that unit's stage sessions, at a point where the host's
   cascading archive loses no history an in-flight unit needs. A run's first open points the operator at the workspace-trust guidance. An optional,
   read-only board mod draws prep's facts (§4.1) as a `ctrl-freaq-overview` pane, the text board on
@@ -678,7 +687,7 @@ an artifact written by a v1 skill is consumed correctly by its v2 counterpart, a
 
 | Artifact | Where it lives |
 |---|---|
-| `<!-- implementation-plan:v1 -->` plan comment — since 4.35.0 the main one of three; its `<!-- implementation-plan-part:v1:build -->` / `:references -->` parts carry the build and citation sections, and only the pipeline's own preps reassemble them (a reader of the main comment alone sees stub links); since #97 it may carry an additive `## Review level` section, and a plan without one is reviewed at `high` (at `full` rigor; `medium` reviews it at `medium` and `light` at `low`, #198); since #205 its `## UI decisions` may open with an additive `- Design target: <record url> · fingerprint <12 hex> · approved <YYYY-MM-DD>` line citing an approved design record, which `design_record.cited_target` reads; since #219 a phase's `checkpoint: pause` may name a pause category (`pause · <category>`); a `pause` naming none still parses; a reader older than 5.14.0 refuses a plan carrying a category (`PHASES_MALFORMED`); since #257 `highlight` (`highlight · <category>`, or bare) is a `checkpoint:` value too, which the planner writes, and a persisted `pause` reads as `highlight` with its category — a highlight, never a stop — so no posted plan needs a revise; a reader older than 5.26.0 refuses a plan carrying `highlight` (`PHASES_MALFORMED`); since #206 the `Design target:` line may be followed by an additive `- Build check: phase <N>` line naming the phase whose build is compared with the record, which `design_record.cited_check` reads, and the category set includes `experience`, which a reader older than the release carrying #206 refuses (`PHASES_MALFORMED`) | issue comment |
+| `<!-- implementation-plan:v1 -->` plan comment — since 4.35.0 the main one of three; its `<!-- implementation-plan-part:v1:build -->` / `:references -->` parts carry the build and citation sections, and only the pipeline's own preps reassemble them (a reader of the main comment alone sees stub links); since #97 it may carry an additive `## Review level` section, and a plan without one is reviewed at `high` (at `full` rigor; `medium` reviews it at `medium` and `light` at `low`, #198); since #205 its `## UI decisions` may open with an additive `- Design target: <record url> · fingerprint <12 hex> · approved <YYYY-MM-DD>` line citing an approved design record, which `design_record.cited_target` reads; since #219 a phase's `checkpoint: pause` may name a pause category (`pause · <category>`); a `pause` naming none still parses; a reader older than 5.14.0 refuses a plan carrying a category (`PHASES_MALFORMED`); since #257 `highlight` (`highlight · <category>`, or bare) is a `checkpoint:` value too, which the planner writes, and a persisted `pause` reads as `highlight` with its category — a highlight, never a stop — so no posted plan needs a revise; a reader older than 5.27.0 refuses a plan carrying `highlight` (`PHASES_MALFORMED`); since #206 the `Design target:` line may be followed by an additive `- Build check: phase <N>` line naming the phase whose build is compared with the record, which `design_record.cited_check` reads, and the category set includes `experience`, which a reader older than the release carrying #206 refuses (`PHASES_MALFORMED`) | issue comment |
 | `<!-- implementation-plan-shipped:v1:phase:<N> -->` shipped-phase record, one comment per shipped phase, keyed (PR, phase) — legacy since 4.35.0: no longer written, read until the plan's next revise folds it back | issue comment |
 | `<!-- issue-research:v1 -->` dossier comment | issue comment |
 | `<!-- ux-design:v1 -->` design record — the operator-approved user-interface design: `Prototype:`, the `## States` lines with one capture each, `Approval:` (designer-written, #204; read through `scripts/design_record.py`; `skills/_shared/design-record.md`); since #227 `Prototype:` may name an adopted existing file as `` `<path>` — existing, read at `<branch>@<sha>` ``, free text the grammar already accepts; since #241 each state line is read as the intent agreed before planning and its capture as an illustration of it to the `ui-prototype` block's declared fidelity, the record's grammar unchanged | issue comment |
@@ -689,6 +698,7 @@ an artifact written by a v1 skill is consumed correctly by its v2 counterpart, a
 | `<!-- open-question-links:v1 -->` section + closed disposition set | build-issue body |
 | Definition-of-done checkbox annotations (closed set) | issue body |
 | `<!-- pr-evaluator-health-cache:v1 -->` health-cache comment | PR comment |
+| `<!-- evaluator-verdict:v1 -->` verdict record — the head an APPROVE was reached at, the verdict, its rigor, an inputs digest and up to three carried judgment files; one per PR, replaced on each APPROVE and rewritten to `COMMENT` when a later verdict voids it; counted only when this account wrote it with a trusted association (evaluator-written and -read through `scripts/carry_forward.py`, #255) | PR comment |
 | `## Phase tracker` section (multi-phase issues) | PR body |
 | `## Decided deviations` section — one `` - `<path>` — <deviation> — operator: <answer> `` line per plan deviation the operator decided on a resolver card (resolver-written, evaluator-read, #181; `skills/_shared/review-threads.md` §12) | PR body |
 | `## Design departures` section — one `` - D<n> · `<state-id>` · <aspect> — <what the build does instead> — reason: <what was found after the design> `` line per recorded design state the build departs from on purpose (`<aspect>` one of `flow` / `state` / `copy` / `layout`, `parse.DESIGN_ASPECTS`; the reason after the last ` — reason: `; ids never reused), resolver-written, read through `parse.scan_design_departures` by the resolver's and evaluator's preps on the PR body's trust terms (#241; `skills/_shared/design-check.md` "The departures section"). The design threads it feeds carry two additive root-stamp fields, ` · summary <12 hex>` on the one design summary (keys `design-departure:<id>`) and ` · group design` on a design group; a thread posted without them reads as before | PR body |

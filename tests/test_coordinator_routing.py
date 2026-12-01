@@ -480,18 +480,27 @@ class ConcurrentDrivingLanguageTests(unittest.TestCase):
         self.assertIn("`planner #M` also reads M's entry, never a pick", self.spine)
         self.assertIn("its entry's `worktree.path`", self.spine)
 
-    def test_a_moved_base_re_enters_the_resolver_and_the_evaluator_checks_it(self):
-        self.assertIn("a ready PR whose base moved — `next.base_moved`", self.router)
-        # The evaluator's own `merge_guard` owns the base check: the brief hands it no ref arithmetic.
+    def test_a_moved_base_goes_to_the_evaluator_which_brings_it_in(self):
+        # #255: a ready PR whose base moved is `pr-ready`, never a resolver re-entry.
+        self.assertIn("a ready PR whose base moved too (`next.base_moved`): the evaluator brings the base in "
+                      "itself and re-gates the new head", self.router)
+        resolving = next(line for line in self.router.split("| `resolving` |")[1:2])
+        self.assertNotIn("base moved", resolving.split("| `pr-ready` |")[0])
         self.assertNotIn("merge-base", self.brief)
-        self.assertIn("An evaluator needs no line: its own `merge_guard` skips a merge", self.brief)
-        # Its `base-moved` re-gate handoff and the entry's resolver re-entry are one step, never a card.
+        # Its `base-moved` re-gate handoff and the entry's evaluator `next` are one step, never a card.
         self.assertIn("**The evaluator skipped a story merge as `base-moved`**", self.spine)
-        self.assertIn("the entry's resolver `next.base_moved` agree, never a card", self.spine)
-        self.assertIn("a `base_moved` resolver re-entry: merge the epic tip into the story branch (never rebase)",
-                      self.brief)
+        self.assertIn("the entry's evaluator `next` (`next.base_moved`) agree, never a card", self.spine)
+        self.assertIn("offer the evaluator restart", self.spine)
+        # A conflicting base update is the one moved-base case the evaluator cannot clear (#255 R4.3).
+        self.assertIn("**Except a conflict**: a skip as `DIRTY` after its base update conflicted", self.spine)
+        self.assertIn("offer, on one card, a resolver re-entry in that worktree", self.spine)
+        epic = " ".join((SKILL_DIR / "playbooks" / "epic.md").read_text(encoding="utf-8").split())
+        self.assertIn("A ready story PR whose base moved is `pr-ready` too (`next.base_moved`): its evaluator brings the epic "
+                      "tip in itself", epic)
+        # The stage brief's Base check line is gone.
         background = self.brief[self.brief.index("Background"):self.brief.index("How to report")]
-        self.assertIn("- Base check:", background)
+        self.assertNotIn("- Base check:", background)
+        self.assertNotIn("base_moved", self.brief)
 
     def test_the_archive_point(self):
         self.assertIn("**The archive point.** After a unit's worktree closes, offer as the turn's button (never a "

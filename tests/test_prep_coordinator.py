@@ -104,12 +104,14 @@ class StageTableTests(unittest.TestCase):
         self._derive(_standalone(unit), pc.STAGE_PR_READY, pc.NEXT_SESSION,
                      command="/ctrl-freaq:evaluator #7", folder=wt["path"])
 
-    def test_a_ready_pr_whose_base_moved_goes_back_to_the_resolver(self):
-        """A parallel story merged into the epic branch first: the PR's gate ran on a stale base."""
+    def test_a_ready_pr_whose_base_moved_is_the_evaluators(self):
+        """A parallel story merged into the epic branch first: the PR's gate ran on a stale base, and the
+        evaluator brings the base in itself (#255). `base_moved` stays on the `next`, never a resolver
+        re-entry."""
         wt = _wt("100-fix")
         unit = _unit(worktree=wt, pr={"number": 7, "draft": False, "merged": False, "base_moved": True})
-        self._derive(_standalone(unit), pc.STAGE_RESOLVING, pc.NEXT_SESSION,
-                     command="/ctrl-freaq:resolver #100", folder=wt["path"], base_moved=True)
+        self._derive(_standalone(unit), pc.STAGE_PR_READY, pc.NEXT_SESSION,
+                     command="/ctrl-freaq:evaluator #7", folder=wt["path"], base_moved=True)
 
     def test_a_ready_pr_on_an_unmoved_or_unknown_base_is_the_evaluators(self):
         for moved in (False, None):
@@ -419,10 +421,10 @@ class StoryStageTests(unittest.TestCase):
                           160: {"number": 170, "url": None, "draft": False},
                           156: {"number": 166, "url": None, "draft": False}})
 
-    def test_a_base_moved_entry_is_a_resolver_re_entry(self):
+    def test_a_base_moved_entry_is_the_evaluators(self):
         stories, records = self._mixed_epic()
         _state, stages = self._stages(stories, records)
-        self._assert(stages[160], pc.STAGE_RESOLVING, pc.NEXT_SESSION, command="/ctrl-freaq:resolver #160",
+        self._assert(stages[160], pc.STAGE_PR_READY, pc.NEXT_SESSION, command="/ctrl-freaq:evaluator #170",
                      base_moved=True)
         self._assert(stages[154], pc.STAGE_PR_READY, pc.NEXT_SESSION, command="/ctrl-freaq:evaluator #164")
 
@@ -2281,14 +2283,16 @@ class BaseMovedTests(CoordinatorSandboxTestCase):
         envelope = self._envelope(150, "prep_coordinator_epic_in_flight")
         return {s["number"]: s for s in envelope["epic"]["stories"]}[number]
 
-    def test_a_ready_pr_missing_the_epic_tip_is_re_gated_then_evaluated_once_merged_in(self):
+    def test_a_ready_pr_missing_the_epic_tip_goes_to_the_evaluator_flagged_until_merged_in(self):
+        # #255: the evaluator brings the epic tip in itself, so a moved base is `pr-ready`, never a
+        # resolver re-entry; `base_moved` rides on the `next` until the branch holds the tip.
         wt = self.wts[152]
         for fetched in (False, True):  # never fetched (an unanswerable probe), then genuinely behind
             if fetched:
                 _git(["fetch", "origin", "epic/150-inbox"], wt)
             entry = self._entry(152)
-            self.assertEqual(entry["stage"], pc.STAGE_RESOLVING, fetched)
-            self.assertEqual(entry["next"]["command"], "/ctrl-freaq:resolver #152")
+            self.assertEqual(entry["stage"], pc.STAGE_PR_READY, fetched)
+            self.assertEqual(entry["next"]["command"], "/ctrl-freaq:evaluator #160")
             self.assertEqual(entry["next"]["folder"], str(wt))
             self.assertIs(entry["next"]["base_moved"], True)
         _git(["merge", "--no-edit", "origin/epic/150-inbox"], wt)

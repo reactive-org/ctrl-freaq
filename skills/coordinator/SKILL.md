@@ -57,8 +57,8 @@ The closed `stage` set, and what each asks for:
 | `needs-slicing` | start the slicer (an epic with no stories) |
 | `needs-plan` | start the planner — a story's in the epic worktree, after the sync when `next.sync_first` |
 | `needs-workspace` | the open, folded into the next stage's go-ahead → `--open <next.issue>` |
-| `resolving` | start the resolver (no PR yet, a draft: a session that ended before the last phase — `--pause`, its context, an operator phase — or a revision, or a ready PR whose base moved — `next.base_moved`) |
-| `pr-ready` | start the evaluator on `next.command`'s PR |
+| `resolving` | start the resolver (no PR yet, or a draft: a session that ended before the last phase — `--pause`, its context, an operator phase — or a revision) |
+| `pr-ready` | start the evaluator on `next.command`'s PR — a ready PR whose base moved too (`next.base_moved`): the evaluator brings the base in itself and re-gates the new head (#255) |
 | `merged-needs-close` | routine close, announced, once no stage runs in it → `--close <next.branch>` |
 | `stories` | act on every `epic.stories[]` entry's own `next`, as its gates allow (`epic.md` §2, spine §4) |
 | `epic-integration` | start the resolver's epic route in the epic worktree |

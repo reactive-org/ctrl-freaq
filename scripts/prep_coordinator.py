@@ -230,8 +230,10 @@ def derive_unit(unit, plan_folder, sync_first=False):
     if pr.get("number") and not pr.get("draft"):
         if pr.get("base_moved") is True:
             # A parallel story merged first: the gate the PR passed ran on a base it no longer has.
-            return STAGE_RESOLVING, _session("resolver", "#%s" % unit["number"], worktree["path"],
-                                             base_moved=True)
+            # The evaluator brings the base in itself and re-gates the new head (#255), so this is
+            # `pr-ready` too; `base_moved` stays on its `next` so the coordinator can say why.
+            return STAGE_PR_READY, _session("evaluator", "#%s" % pr["number"], worktree["path"],
+                                            base_moved=True)
         return STAGE_PR_READY, _session("evaluator", "#%s" % pr["number"], worktree["path"])
     return STAGE_RESOLVING, _session("resolver", "#%s" % unit["number"], worktree["path"])
 
@@ -777,7 +779,8 @@ def build_unit(g, envelope, branches, base_tip=None):
     ``base_tip`` is the remote tip of the epic branch the issue's PR bases on (``None`` for a
     standalone issue, or when it can't be read). An open, ready PR with a worktree gets
     ``pr.base_moved``: ``True`` when the worktree's HEAD lacks that tip — a parallel story merged
-    first, so the gate the PR passed ran on a stale base — ``None`` when the tip is unknown. An
+    first, so the gate the PR passed ran on a stale base, and the evaluator brings that tip in itself
+    (``derive_unit``'s ``pr-ready`` row, #255) — ``None`` when the tip is unknown. An
     unanswerable probe counts as moved: worktrees share one object store, so a tip that isn't local
     is a tip nobody here has merged."""
     number = int(envelope["number"])
