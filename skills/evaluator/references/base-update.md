@@ -86,8 +86,9 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/prep_evaluator.py <PR> <owner/repo> --after-push <
 refresh would read every refresh as `head-moved`; passing a refresh's own head would disable the pin.
 
 Then go on from **S3** at the new head: the health cache keys on the head, so S3.1 misses and S3.2 reads CI. When
-the CI watch returns at once with no checks — read at the CI join ([`ci-overlap.md`](ci-overlap.md) §4 step 4) — re-run `--refresh --gated-head <new head> --expect-ci` (one bounded
-read, about 150 s). After **three consecutive** `CI_NOT_REGISTERED` reads — the full prep's own `--expect-ci` read counting as the first — end the session on the re-gate handoff
+the CI watch returns at once with no checks — read at the CI join ([`ci-overlap.md`](ci-overlap.md) §4 step 4) — the join re-reads by starting again at its step 1
+(`--refresh --gated-head <new head> --expect-ci`, one bounded read, about 150 s), and routes what it reads there: checks
+registered and running go back to the watch, finished ones on to the re-classification. After **three consecutive** `CI_NOT_REGISTERED` reads — the full prep's own `--expect-ci` read counting as the first — end the session on the re-gate handoff
 with `merge: not run` (the CI-not-registered row of `handoff-renderings.md`) rather than fall through to the local
 gate. Prep never waits for CI to finish: the wait for a result stays S3.2's.
 

@@ -1304,6 +1304,13 @@ class CiOverlapTests(unittest.TestCase):
         self.assertIn("Start the watch again (§2), wait for it to exit, and start the join again at step 1", join)
         self.assertIn("`pending` with `CI_NOT_REGISTERED`", join)
         self.assertIn("`base-update.md` §3's `--expect-ci` re-read and its bound of three consecutive reads", join)
+        # A re-read is a join read: it re-enters at step 1, so registered-but-running checks go back to the watch
+        # and nothing reaches the re-classification with `pending`.
+        self.assertIn("That re-read is this step 1 run again", join)
+        self.assertIn("a read that finds checks registered ends that run of reads", join)
+        self.assertIn("Step 5 is never reached with `pending`", join)
+        self.assertIn("the join re-reads by starting again at its step 1",
+                      " ".join((SKILL_DIR / "references" / "base-update.md").read_text(encoding="utf-8").split()))
 
     def test_the_writes_statement_names_all_five_and_keeps_the_order(self):
         writes = self._section("## §5 Which writes wait", "## §6 Leaving before the verdict")

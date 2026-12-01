@@ -92,7 +92,12 @@ order:
      rule each time it exits.
    - `pending` with `CI_NOT_REGISTERED` (only on a head a base update pushed): `base-update.md` §3's `--expect-ci`
      re-read and its bound of three consecutive reads, which still ends the session on the `merge: not run` re-gate
-     handoff.
+     handoff. That re-read is this step 1 run again, with `--expect-ci` and no watch to wait for (it exited at once
+     with no checks): start the join again at step 1, so the re-read takes every route a join read takes — a moved
+     head or base at steps 2–3, checks registered and still running at this step's first bullet (start the watch
+     again, wait for it to exit, and start the join again at step 1), checks finished at step 5. Only
+     `CI_NOT_REGISTERED` reads in a row count toward the three; a read that finds checks registered ends that run of
+     reads. Step 5 is never reached with `pending`, and under `--expect-ci` never with `none`.
 5. **Re-classify** by the spine's S3.2 `green` / `red` / `none` bullets, unchanged, then S3.3–S3.5: the
    `Health check` card, the local gate, the `CI vs local` card and the cache comment. The local gate's commands
    complete before step 6, even when the stack profile has them run in the background.
