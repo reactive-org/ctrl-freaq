@@ -84,10 +84,19 @@ order:
    runs. The new run applies only an un-tick it staged itself; under `facts.carry_forward.holds` it stages none, since
    S4 is carried, never re-judged. When the update finds the base already in the head (`sync_base.already_current`)
    and `base-update.md` §2's re-read clears the skip, the run goes on at the same head with those files gone: go back
-   to §3 and run the overlap again at that head (S4's un-tick staging and S4.6 §1–§4; a thread it posted before is
-   matched, never posted twice), then start the join again at step 1. An epic-integration PR runs no base update and keeps today's route: the join goes
-   on to step 4, and its `base-moved` skips at S7, routed to the resolver's drift rectification
-   (`../playbooks/epic-integration.md`).
+   to §3 and run the overlap again at that head, only as far as it remakes what this step deleted. S4 stages its
+   un-tick again from the judgments already made, when it staged one (none under `facts.carry_forward.holds`): no
+   dimension is judged again, and no card answered at this head — the catalogue `confirm` — is asked again. S4.5 does
+   not run again: its record, written at this head, stands. S4.6 §1 reuses the judgment, `assess.json` and
+   `narrow.json`, and re-runs only a step that wrote a deleted file, and only if it ran before: step 6's triage
+   (under `facts.carry_forward.holds`, the carried triage copied in place again, never dispatched) and step 7's
+   design check from `design-check.md` step 3, over the record staging and build captures already in the scratch dir,
+   with the opening run's block and fidelity level. Then §2–§4 as **Re-check** runs them, over the re-read's thread
+   read and `facts.highlights`, never the opening prep's: `highlight-sites.txt` is written again from it, and `flags`
+   matches each thread the overlap posted, so none posts twice — a triage or comparison that now reads differently
+   supersedes or retires one as any later run would. Then start the join again at step 1. An epic-integration PR runs
+   no base update and keeps today's route: the join goes on to step 4, and its `base-moved` skips at S7, routed to the
+   resolver's drift rectification (`../playbooks/epic-integration.md`).
 4. **Still `pending`** — whether the watch returned is this refresh's `facts.ci.class`, never the watch's exit code
    or log:
    - `pending` with no `CI_NOT_REGISTERED` notice: the watch was interrupted, or a check registered late. Start the

@@ -1444,6 +1444,17 @@ class CiOverlapTests(unittest.TestCase):
         # A base already in the head leaves the run at the same head with its inputs gone: it re-runs the overlap.
         self.assertIn("When the update finds the base already in the head (`sync_base.already_current`)", step)
         self.assertIn("go back to §3 and run the overlap again at that head", step)
+        # Only what step 3 deleted is remade: nothing re-judged, no card re-asked, and `flags` over the newest read.
+        for token in ("only as far as it remakes what this step deleted", "no dimension is judged again",
+                      "S4.5 does not run again", "re-runs only a step that wrote a deleted file",
+                      "over the re-read's thread read and `facts.highlights`, never the opening prep's",
+                      "the carried triage copied in place again, never dispatched"):
+            self.assertIn(token, step)
+        self.assertNotIn("S4's un-tick staging and S4.6 §1–§4", step)
+        update = " ".join(_between((SKILL_DIR / "references" / "base-update.md").read_text(encoding="utf-8"),
+                                   "## §2 The update", "## §3 The full prep").split())
+        row = update[update.index("| `sync_base.already_current`"):update.index("| `merged` and `pushed`")]
+        self.assertIn("[`ci-overlap.md`](ci-overlap.md) §4 step 3", row)
         # The spine's pointer goes through step 3, never straight to the base update.
         s32 = self._s32()
         self.assertIn("takes `ci-overlap.md` §4 step 3", s32)
