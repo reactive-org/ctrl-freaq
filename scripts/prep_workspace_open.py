@@ -200,7 +200,8 @@ def build_open(issue_number, repo, root=".", scratch_dir=None, cwd=None, design=
         attention.append(
             "the open epic integration PR #%s on `%s` is authored by %s — the worktree opens on its "
             "integration branch"
-            % (prior_pr_fact.get("number"), prior_pr_fact.get("headRefName"), prior_pr_fact.get("author"))
+            % (prior_pr_fact.get("number"), prior_pr_fact.get("headRefName"),
+               prior_pr_fact.get("author") or "an unknown author")
         )
     elif prior_pr_row in branching.GATED_ROWS:
         mode = branching.MODE_GATED

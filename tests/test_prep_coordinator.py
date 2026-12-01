@@ -1136,7 +1136,11 @@ class EpicIntegrationBuildUnitTests(unittest.TestCase):
     def _unit(self, row, head):
         fact = {"number": 9, "isDraft": True, "headRefName": head, "url": "u", "author": "bob"}
         with tempfile.TemporaryDirectory() as scratch:
-            g = PhaseViewTests._gatherer(None, scratch)
+            class G:
+                root = ROOT
+                notices = []
+                scratch_dir = scratch
+            g = G()
             g.current_user = lambda: ("alice", None)
             g.pr_facts = lambda _n: ({"body": "Fixes #7\n"}, None)
             patches = [
@@ -2114,6 +2118,7 @@ class EpicForeignIntegrationPrTests(CoordinatorSandboxTestCase):
         self.assertTrue(integration["draft"])
         self.assertEqual(envelope["stage"], pc.STAGE_EPIC_INTEGRATION)
         self.assertNotEqual(envelope["stage"], pc.STAGE_GATED)
+        self.assertNotIn(pc.NOTICE_BOARD_HISTORY_UNAVAILABLE, envelope["notices"])
 
     def _stamped_active_fixture(self):
         """An ACTIVE foreign PR must be stamped at run time: a fixed recent `updatedAt` rots across

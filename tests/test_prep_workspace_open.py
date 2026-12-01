@@ -301,6 +301,17 @@ class EpicIntegrationPrTests(PrepWorkspaceOpenSandboxTestCase):
         envelope_asserts.assert_full_envelope_conformance(envelope)
         self._assert_opened_on_the_integration_branch(envelope, "open-pr-other-active")
 
+    def test_a_foreign_pr_on_the_epics_own_number_head_still_gates(self):
+        # The narrowing: only the `epic/<N>-<slug>` arm is the integration branch. No pipeline path
+        # mints a `<N>-<slug>` branch for an epic, so a teammate's PR there is a competing claim.
+        envelope = self._envelope(fixture_case="prep_workspace_open_epic_foreign_own_number_head")
+        self.assertEqual(envelope["vector"]["type"], "epic")
+        self.assertEqual(envelope["vector"]["mode"], "gated")
+        self.assertEqual(envelope["vector"]["gate"]["prior_pr"]["headRefName"], "100-sandbox-fixture")
+        self.assertNotIn("workspace", envelope)
+        self.assertNotIn("branch", envelope)
+        self.assertFalse((self.root / ".worktrees").exists())
+
     def test_a_stale_foreign_integration_pr_opens_the_epic_worktree(self):
         # `Start fresh` on an epic would mint a second integration branch, so stale continues too.
         self._push_epic_branch()
