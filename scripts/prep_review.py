@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """prep_review.py — the `review` tool's prep (#171): the PR's review threads still waiting on a person,
 in the order the operator reviews them, each with its thread link, a Files-view link to its change and a
-script-cut code excerpt the walk prints on "more" (#245).
+script-cut code excerpt the walk prints with every item, before its card (#245, #264).
 
     prep_review.py <issue> <owner/repo> [--phase <P>] [--refresh --head <40-hex>] [--scratch-dir PATH] [--cwd PATH]
 
@@ -86,7 +86,7 @@ the file's diff. Every link names its file at the judged head, each path project
 member's `link` is line-anchored only when the member is the thread's anchor path and that range qualifies; a design
 summary keeps its file-level link. `issue.url` and `pr.files_url` serve the walk's orientation.
 
-**Excerpts** (`cut_excerpt`), cut and staged for "more" and the discussion — the walk prints none by default (#245): the PR's diff of the thread's file, merge base to judged head at `-U3`
+**Excerpts** (`cut_excerpt`), cut and staged for the walk, which prints each item's excerpt before its card (#264): the PR's diff of the thread's file, merge base to judged head at `-U3`
 (literal pathspec, no textconv — the lines GitHub numbers), its anchor mapped from the root's commit with
 `review_threads.map_range_between`. A line anchor keeps the hunks its range intersects and centres a
 window on it; a file anchor, a base-side human comment, an unmappable range or one outside every hunk

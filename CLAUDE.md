@@ -142,7 +142,7 @@ behaved, from the record [`skills/_shared/review-loop-record.md`](skills/_shared
 defines. `review` (#171) runs in an issue's worktree and walks the operator through the PR's review
 threads still waiting on a person, one at a time, after a linked orientation and agenda (#245): each item a heading,
 a summary paragraph, its bold **Decide** / **Impact** lines and links first — the thread, and its change in the Files
-view, line-anchored where the thread's lines are in the diff — with a script-cut excerpt only on "more"
+view, line-anchored where the thread's lines are in the diff — then its script-cut excerpt
 (`scripts/prep_review.py` reads and orders them and builds both links, an advisory batch after every gating item; it
 takes each item's **What to decide** and **Impact** verbatim from a pipeline root's thread template, #181 — a root posted before #245 carries **For users**, still read — and shows every
 file a batch, a sensitive group or a file with its riders covers, one link each; for a design item, #237, it reads both captures from
@@ -968,7 +968,9 @@ now the same rule everything else follows rather than an exception.
   lines, the clear/close call, the "more" line), so the card stays answerable when the dialog hides the message.
   Larger blocks — a digest, a diff, a link list — print after the brief in the same message; a block that pastes code
   at an anchor shows a one-line gist and the link `review_threads.py code-links` chose, the code on "more". "more" in
-  Other renders the evidence there and re-asks the same card, brief and blocks reprinted. The recommendation is
+  Other renders the evidence there and re-asks the same card, brief and blocks reprinted. The review tool's `Thread`
+  card is the recorded exception to the "more" line, the code-on-"more" rule and "More context", because its excerpt
+  prints before it (#264). The recommendation is
   reasoned per instance, marked with a `(Recommended)` suffix on option 1 whose description gives its reason, never
   a fixed label. Plus the
   card shape and the rule that a sub-agent returns a §3 decision code instead of asking. The routers'

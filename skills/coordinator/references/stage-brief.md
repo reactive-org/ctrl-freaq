@@ -74,8 +74,9 @@ Background
 How to report — a coordinator session is driving this run, and the operator is watching it there
 - Your Thread cards are mirrored into the coordinator, where the operator may answer them. Follow
   "Relayed cards" in <<contract_path>>: every card prints its brief before it and carries its compact core
-  in its question, which opens with "review · #<<number>> · thread <key>" (a card no thread owns: "review · #<<number>> · <step>") — and the brief, any block the card relies on, and
-  the evidence for "more", print in the same message as the card.
+  in its question, which opens with "review · #<<number>> · thread <key>" (a card no thread owns: "review · #<<number>> · <step>") — and the brief, each item's excerpt and captures, and
+  any block the card relies on, print in the same message as the card. A card no thread owns keeps "more", so
+  its evidence for "more" prints in the same message too.
 - The coordinator's address is the sender of the first message you receive; hold anything you send
   until that message arrives, then reply to it.
 - When you finish, send your plain summary to the coordinator verbatim, as one message: this tool

@@ -263,7 +263,7 @@ class PhaseModeTests(unittest.TestCase):
             self.assertNotIn(retired, self.flow, retired)
             self.assertNotIn(retired, self.router, retired)
         # A resolver building beside the review pushes: that changes nothing already recorded.
-        self.assertIn("but discussion reads the shared checkout (§2 step 4), which may already hold the resolver's later work", self.flow)
+        self.assertIn("but discussion reads the shared checkout (§2 step 5), which may already hold the resolver's later work", self.flow)
         self.assertIn("it changes nothing already recorded, and a `changes` answer stays `changes-requested` until "
                       "the resolver's round replies", self.flow)
         self.assertIn("a checkout ahead of it — a resolver's unpushed commits — passes", self.router)
@@ -275,8 +275,8 @@ class PhaseModeTests(unittest.TestCase):
         # #245: the Thread card's question is the compact core; the heading, summary, Decide / Impact lines and links
         # print before it, and again on every re-ask.
         self.assertIn("the question is the compact core", self.flow)
-        self.assertIn("Steps 1–3 (and a design item's captures) print in the same message, before it", self.flow)
-        self.assertIn("every re-ask (after discussion, or a \"more\") prints them again before the card", self.flow)
+        self.assertIn("Steps 1–4 print in the same message, before it", self.flow)
+        self.assertIn("every re-ask (after discussion) prints them again before the card", self.flow)
 
     def test_the_reread_names_the_asserted_worktree(self):
         # #213: the shell's cwd can drift during §2, so the re-read names the checkout the opening prep asserted.
@@ -288,7 +288,8 @@ class PhaseModeTests(unittest.TestCase):
 
 
 class ItemLayoutTests(unittest.TestCase):
-    """#245: the walk opens with an orientation and agenda; each item leads with its links, the excerpt on "more"."""
+    """#245: the walk opens with an orientation and agenda; each item leads with its links. #264: its excerpt then
+    prints before the `Thread` card on every ask, and the card offers no "more"."""
 
     def setUp(self):
         self.flow = _flat((PLAYBOOKS_DIR / FLOW).read_text(encoding="utf-8"))
@@ -311,23 +312,46 @@ class ItemLayoutTests(unittest.TestCase):
         self.assertIn("one change link per member, `[<path>](<member link>)`", self.flow)
         self.assertIn("in place of `[Change](<link>)`", self.flow)
         order = [self.flow.index(t) for t in ("**Heading:**", "**The summary**", "**Decide, Impact and the links**",
-                                             "**The excerpt, the captures, and discussion.**", "**The `Thread` card**")]
+                                             "**The excerpt and the captures.**", "**The `Thread` card**")]
         self.assertEqual(order, sorted(order))
 
-    def test_the_excerpt_prints_only_on_more_or_in_discussion(self):
-        self.assertIn("The excerpt prints only on \"more\" (with the root text and what the plan said) or when it "
-                      "helps answer a question", self.flow)
-        self.assertIn("its excerpt, cut for \"more\"", self.router)
+    def test_the_excerpt_prints_with_every_item_before_the_card(self):
+        self.assertIn("4. **The excerpt and the captures.** The excerpt prints with every item, after step 3's links "
+                      "and before the `Thread` card, without the operator asking — on the first ask and on every "
+                      "re-ask", self.flow)
+        for rule in ("in a ` ```diff ` block", "A `kind: none` excerpt is one line naming its `reason`",
+                     "a multi-file item shows each member in turn, its path then its excerpt or that line",
+                     "an `elided` member its path only", "Never paste a whole file.",
+                     "A design item prints its excerpt first, then its captures."):
+            self.assertIn(rule, self.flow)
+        self.assertNotIn("prints only on", self.flow)
+        self.assertIn("its excerpt, printed with every item", self.router)
+        self.assertIn("show the code through the item's script-cut excerpt rather than pasting code of your own",
+                      self.router)
 
     def test_the_thread_card_carries_its_own_short_line_and_the_compact_core(self):
         core = [b for b in _fences(PLAYBOOKS_DIR / FLOW) if b.strip().startswith("<key> · <seq> of <of> · <path>")]
         self.assertEqual(len(core), 1)
         self.assertIn("Decide: <step 3's Decide line, markdown markers stripped>", core[0])
-        self.assertIn('Answer "more" in Other for the evidence.', core[0])
-        self.assertIn("and has no clear/close-call line", self.flow)
-        # The core names the block a design item's card relies on (asking-the-user.md "The card's question").
-        self.assertIn("names them: `The approved design and the build are shown above.`", self.flow)
-        self.assertIn("one line after the `Decide:` line and before the closing line names them", self.flow)
+        self.assertNotIn('Answer "more"', core[0])
+        self.assertIn("and has no clear/close-call line and no \"more\" line: its evidence prints before it", self.flow)
+        # Step 2's summary still carries the trigger (the root text) and what the plan said, so no "more" is needed.
+        self.assertIn("its root text, `root_text_path`, in plain words", self.flow)
+        self.assertIn("what the plan said", self.flow)
+        # The core names the block the card relies on (asking-the-user.md "The card's question", item 3): the
+        # printed diff, keyed on a diff block actually printing, and a design item's captures as the last line.
+        self.assertIn("When step 4 printed at least one ` ```diff ` block (the item's own excerpt, or any member's), "
+                      "one line right after the `Decide:` line names it: `The change is shown above.`", self.flow)
+        self.assertIn("An item that printed no `diff` block (a design summary; a `kind: none` excerpt; a multi-file "
+                      "item whose members are all `kind: none` or `elided`) carries no such line.", self.flow)
+        self.assertIn("names them: `The approved design and the build are shown above.` — after the `Decide:` line "
+                      "and the change line, the question's last line.", self.flow)
+        # Typed text is discussion, never a decision, answered from the worktree, the plan and the root text.
+        self.assertIn("Text typed in Other is never mapped to a decision: any text, \"more\", \"why\" and \"I don't "
+                      "understand\" included, is discussion. Answer it from `facts.workspace.path`, the staged plan and "
+                      "the item's root text (`root_text_path`", self.flow)
+        self.assertNotIn('"More context"', self.flow)
+        self.assertIn("the staged plan and the item's staged root text (`root_text_path`)", self.router)
 
     def test_the_router_carries_the_voice_and_the_description_the_new_shape(self):
         self.assertIn("## Voice", ROUTER.read_text(encoding="utf-8"))
@@ -337,6 +361,31 @@ class ItemLayoutTests(unittest.TestCase):
         head = ROUTER.read_text(encoding="utf-8").split("\n---", 1)[0]
         self.assertIn("each with a summary, its Decide and Impact lines and links to the thread and the change", head)
         self.assertNotIn("a script-cut code excerpt", head)
+
+
+class ExcerptSweepTests(unittest.TestCase):
+    """#264: no live description of the review walk presents the excerpt as printed only on "more"."""
+
+    RETIRED = re.compile(r'excerpt[^.]{0,60}(only on "more"|cut for "more"|staged for "more"|when you ask for more)'
+                         r'|walk prints on "more"', re.IGNORECASE)
+
+    def _live_files(self):
+        files = [REPO_ROOT / "CLAUDE.md", REPO_ROOT / "README.md"]
+        files += sorted((REPO_ROOT / "skills").rglob("*.md")) + sorted((REPO_ROOT / "scripts").rglob("*.py"))
+        for path in sorted((REPO_ROOT / "docs").rglob("*.md")):
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            if rel.startswith("docs/specs/") or rel == "docs/implementation.md":
+                continue
+            files.append(path)
+        return files
+
+    def test_no_live_description_prints_the_excerpt_only_on_more(self):
+        for path in self._live_files():
+            hit = self.RETIRED.search(_flat(path.read_text(encoding="utf-8")))
+            self.assertIsNone(hit, "%s: %r" % (path.relative_to(REPO_ROOT), hit and hit.group(0)))
+        # The Polish digest keeps its own code-on-"more" rule; a narrowed pattern must not hide a regression there.
+        polish = _flat((REPO_ROOT / "skills" / "_shared" / "polish-triage.md").read_text(encoding="utf-8"))
+        self.assertIn('and on "more" for any entry', polish)
 
 
 class PrdOrderTests(unittest.TestCase):
@@ -411,7 +460,8 @@ class DesignThreadCardTests(unittest.TestCase):
         self.assertIn("print the page path and both captures' links instead, and go on: an unopened page never "
                       "stops the walk.", flat)
         self.assertIn("name each side whose `staged_path` is `null` with its `error`", flat)
-        self.assertIn("show with steps 1–3, before the `Thread` card, whose options are a non-security item's.", flat)
+        self.assertIn("show with steps 1–3, after the item's excerpt and before the `Thread` card, whose options are a "
+                      "non-security item's.", flat)
         self.assertNotIn("which is unchanged", flat)
         # The card's two option sets are the same four answers each (`test_the_two_option_sets_keep_accept_off_a_security_item`).
         self.assertIn("never writes a page itself", _flat(ROUTER.read_text(encoding="utf-8")))

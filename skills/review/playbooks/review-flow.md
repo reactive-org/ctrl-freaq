@@ -23,7 +23,7 @@ an advisory batch, which holds no approval). Every notice follows (`REVIEW_THREA
 `REVIEW_EXCERPTS_UNAVAILABLE`, `THREAD_PERMISSION_UNAVAILABLE`, `MARKER_UNTRUSTED`, `PAUSE_REVIEW_NOT_FOUND`,
 `REVIEW_CAPTURE_UNSTAGED`, `REVIEW_COMPARE_PAGE_UNWRITTEN`), since each qualifies what follows. In **phase mode**
 (`facts.phase` set) the phase review's bodies come next, each verbatim under the heading `Phase review — phase <P>`:
-context that asks for no decision and gets no card. A resolver may still be building beside this session (#257): its later pushes change nothing this review records or what prep staged, all judged at `<head>`, but discussion reads the shared checkout (§2 step 4), which may already hold the resolver's later work: when an answer turns on code the PR head may not carry, say so. Then the **agenda**,
+context that asks for no decision and gets no card. A resolver may still be building beside this session (#257): its later pushes change nothing this review records or what prep staged, all judged at `<head>`, but discussion reads the shared checkout (§2 step 5), which may already hold the resolver's later work: when an answer turns on code the PR head may not carry, say so. Then the **agenda**,
 one line per item, `<seq>. <key> · <path> — <its kind>`, the kind from its rank in plain words: a security finding · a design difference (the build shows a recorded state differently from the approved design) · a design summary (the departures from the approved design the build declared, or the plan or the operator agreed, to approve at once) · a review-level raise (a sensitive path, or the blast-radius judgment) · a plan deviation · a file the plan never named · a thread no pipeline flag names (your own, answered, or the pipeline's re-post of one) · the routine batch.
 
 ## 2. Each item
@@ -56,13 +56,12 @@ In `items` order, one item at a time. Hold a tally for the summary: each item's 
    group, a file and its riding tests: one thread) gives one change link per member, `[<path>](<member link>)`, an
    `elided` member's too, in place of `[Change](<link>)`: `[Thread](<url>) · [<path>](<member link>) · …`. Its own
    `link` is its anchor member's, so printing it as well would link that file twice. A design summary item (#241) links its thread and its file-level `link`.
-4. **The excerpt, the captures, and discussion.** The operator may ask about the code before answering: answer from
-   `facts.workspace.path` and the staged plan (the router's read-only invariant). The excerpt prints only on "more"
-   (with the root text and what the plan said) or when it helps answer a question: verbatim from its file, in a
+4. **The excerpt and the captures.** The excerpt prints with every item, after step 3's links and before the
+   `Thread` card, without the operator asking — on the first ask and on every re-ask: verbatim from its file, in a
    ` ```diff ` block. A `kind: none` excerpt is one line naming its `reason` (`binary`, `no-hunk`: the PR leaves the
    file unchanged in its range, `unread`); a multi-file item shows each member in turn, its path then its excerpt or
-   that line, an `elided` member its path only. Never paste a whole file. A design summary item (#241) has no excerpt: its subject is its explanations, not code.
-   **A design item's captures** (#237), when its `captures` is not `null`, show with steps 1–3, before the `Thread` card, whose options are a non-security item's. With `captures.compare_page` set, open it once with a tool that opens a URL in a browser pane inside the host, when the session has one (in the Claude desktop app, its built-in browser's `preview_start` with `url` `file://<compare_page>`), then print one line with the page path, so the operator can open it in their own browser if the pane shows it without its **Flip** and **Overlay** controls; with no such tool, or when the call fails or is refused, print the page path and both captures' links instead, and go on: an unopened page never stops the walk. With `compare_page` `null`, print each side's `link` (`record` the approved design's, `build` the build's) and name each side whose `staged_path` is `null` with its `error`. A `link` is a GitHub URL, or `null` for a `local` capture (named by its `ref`, a path on the machine that captured it) and a `none` one; a design item whose `captures` is `null` (a root posted before #237, or with no comparison) shows only what its root text gives.
+   that line, an `elided` member its path only. Never paste a whole file. A design summary item (#241) has no excerpt: its subject is its explanations, not code. A design item prints its excerpt first, then its captures.
+   **A design item's captures** (#237), when its `captures` is not `null`, show with steps 1–3, after the item's excerpt and before the `Thread` card, whose options are a non-security item's. With `captures.compare_page` set, open it once with a tool that opens a URL in a browser pane inside the host, when the session has one (in the Claude desktop app, its built-in browser's `preview_start` with `url` `file://<compare_page>`), then print one line with the page path, so the operator can open it in their own browser if the pane shows it without its **Flip** and **Overlay** controls; with no such tool, or when the call fails or is refused, print the page path and both captures' links instead, and go on: an unopened page never stops the walk. With `compare_page` `null`, print each side's `link` (`record` the approved design's, `build` the build's) and name each side whose `staged_path` is `null` with its `error`. A `link` is a GitHub URL, or `null` for a `local` capture (named by its `ref`, a path on the machine that captured it) and a `none` one; a design item whose `captures` is `null` (a root posted before #237, or with no comparison) shows only what its root text gives.
 5. **The `Thread` card** — a consent card that recommends nothing
    ([`../../_shared/asking-the-user.md`](../../_shared/asking-the-user.md) "Consent vs judgment"): the
    operator's own review is the decision. `header: "Thread"`; the question is the compact core, plain text, a blank line
@@ -72,15 +71,18 @@ In `items` order, one item at a time. Hold a tally for the summary: each item's 
    <key> · <seq> of <of> · <path>
 
    Decide: <step 3's Decide line, markdown markers stripped>
-
-   Answer "more" in Other for the evidence.
    ```
 
    It opens with the identity line `review · #<N> · thread <key>` in a coordinator-started session ("Relayed cards"),
-   and has no clear/close-call line. On a design item whose captures show (step 4), one line after the `Decide:` line
-   and before the closing line names them: `The approved design and the build are shown above.` — the supporting
-   block the card relies on (`asking-the-user.md` "The card's question", item 3). Steps 1–3 (and a design item's captures) print in the same message, before it,
-   and every re-ask (after discussion, or a "more") prints them again before the card. The options are fixed per item kind and listed in this order, which is order, not a recommendation:
+   and has no clear/close-call line and no "more" line: its evidence prints before it
+   ([`../../_shared/asking-the-user.md`](../../_shared/asking-the-user.md) "The review tool's `Thread` card — the one
+   exception"). When step 4 printed at least one ` ```diff ` block (the item's own excerpt, or any member's), one line
+   right after the `Decide:` line names it: `The change is shown above.` — the supporting block the card relies on
+   (`asking-the-user.md` "The card's question", item 3). An item that printed no `diff` block (a design summary; a
+   `kind: none` excerpt; a multi-file item whose members are all `kind: none` or `elided`) carries no such line. On a
+   design item whose captures show (step 4), a further line names them: `The approved design and the build are shown
+   above.` — after the `Decide:` line and the change line, the question's last line. Steps 1–4 print in the same
+   message, before it, and every re-ask (after discussion) prints them again before the card. The options are fixed per item kind and listed in this order, which is order, not a recommendation:
    - **Not a security item** (`security: false`): **Accept** / **Changes required** / **File as follow-up**
      / **Skip for now**.
    - **A security item** (`security: true`): **Changes required** / **Dismiss** / **File as follow-up** /
@@ -88,9 +90,10 @@ In `items` order, one item at a time. Hold a tally for the summary: each item's 
      the evaluator would then ask for the dismissal reason on its own card.
 
    Each option's description says what it posts on this thread. An answer is a pick of one of the four.
-   Text typed in Other is never mapped to a decision: "more" (or "why", "I don't understand") prints the
-   evidence and re-asks the same card (`asking-the-user.md` "More context"); any other text is
-   discussion — answer it, then re-ask the same card.
+   Text typed in Other is never mapped to a decision: any text, "more", "why" and "I don't understand"
+   included, is discussion. Answer it from `facts.workspace.path`, the staged plan and the item's root text
+   (`root_text_path`, quoted verbatim when the operator asks for the thread's own words) — the router's read-only
+   invariant — then re-ask the same card, steps 1–4 printed again before it.
 6. **The write**, at once, before the next item — so a review stopped part-way keeps what it recorded.
    Stage the text after the op's `<decision>: ` prefix to `<facts.scratch>/reply-<seq>-<key>.md`:
 

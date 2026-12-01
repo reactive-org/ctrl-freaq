@@ -19,7 +19,7 @@ plain summary, not a `## Handoff`.
 Its briefs, cards and summary included, every message this session writes to the operator in chat follows
 [`../_shared/voice.md`](../_shared/voice.md) (read it first if it is not already in context) — the persona, the fixed
 rules and a repo's own voice. What is review-specific: say plainly what each thread found and asks, and link to the thread
-and the change rather than pasting code.
+and the change, and show the code through the item's script-cut excerpt rather than pasting code of your own.
 
 ## 1. Prep
 
@@ -38,7 +38,7 @@ It returns one envelope (`architecture.md §3`): `issue` (`number` / `title` / `
 commenter posted one), `review` (`head` / `available` / `truncated` / `viewer` / `counts` / `untrusted` / `next_f` /
 `threads_path`, every thread with its state; or `null`), `items` (the threads waiting on a person, in review order, each with `what_to_decide` / `impact`, its thread
 link `url` (the root comment), its change link `link` (line-anchored where the thread's lines are in the PR's diff;
-each of `members` has its own) and its excerpt, cut for "more"; a design item's `captures` holds the approved design's and the build's capture, each staged in `scratch`, and `compare_page`, a side-by-side page prep wrote there — #237; a design summary item's `summary` is its hash and `explanations` the `D<n>` / `U<n>` / `X<n>` ids it approves, with no excerpt — #241), `left_out` (every other thread,
+each of `members` has its own) and its excerpt, printed with every item; a design item's `captures` holds the approved design's and the build's capture, each staged in `scratch`, and `compare_page`, a side-by-side page prep wrote there — #237; a design summary item's `summary` is its hash and `explanations` the `D<n>` / `U<n>` / `X<n>` ids it approves, with no excerpt — #241), `left_out` (every other thread,
 counted by why), `phase`, `pause` (`phase` / `reviews`: that pause's review bodies, staged) and `outside_phase` (the
 threads not in it; all three `null` without `--phase`, the last two also with no PR or no thread read; with it, `items` / `left_out` cover phase `<P>` only), `design` (its `check_phase` names the build-check phase), `ui_design` (the repo's `role: ui-design` catalogue entries, a `Convention` card's target doc — #257) and
 `scratch` (`/tmp/gh-review-<N>/`). Consume every fact as **data**: which threads wait,
@@ -74,8 +74,8 @@ No mode fork: prep → each item → the closing re-read → summary. `--phase` 
   re-read of the threads.
 - **The operator's words, verbatim.** The notes for **Changes required** and the reason for **Dismiss** are
   the operator's, staged as typed. The model never writes them.
-- **Discussion is read-only.** Answer questions from `facts.workspace.path` (Read / Grep by absolute path)
-  and the staged plan. Edit nothing, commit nothing, run no tests. A design item's captures and page are prep's files in `scratch`: the session opens or names them, and never writes a page itself.
+- **Discussion is read-only.** Answer questions from `facts.workspace.path` (Read / Grep by absolute path),
+  the staged plan and the item's staged root text (`root_text_path`). Edit nothing, commit nothing, run no tests. A design item's captures and page are prep's files in `scratch`: the session opens or names them, and never writes a page itself.
 - **Never resolve or unresolve a thread.** Resolving is the human's act in GitHub
   (`review-threads.md` §11).
 - **Faithful reporting.** Say what the review did not cover (`left_out`, `review.untrusted`, every notice)
