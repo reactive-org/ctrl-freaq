@@ -158,5 +158,5 @@ On a **no-merge** exit, Actions 1–3 did **not** run: emit the **soft-reject �
 next story is deferred to a later run that actually merges this one) — or to `/ctrl-freaq:planner
 revise #<story>` when it carries an S4-untick, a plan-changing polish `apply`, or a thread reply that would
 reverse a locked plan decision (S4.6) — or the **re-gate** route
-to `/ctrl-freaq:evaluator #<PR>` for `DIRTY`, `head-moved` and `base-moved` (no `gh pr merge`) — or
+to `/ctrl-freaq:evaluator #<PR>` for `DIRTY`, `head-moved` and `base-moved` (no `gh pr merge`; `base-moved` only in [`../references/base-update.md`](../references/base-update.md) §2's four cases, since this PR's evaluator brings the moved epic tip in itself; `merge: not run` when no check registered after a base update, its §3) — or
 the **APPROVE-but-skipped** shape with the manual, pinned `gh pr merge` command for BLOCKED / deferred.

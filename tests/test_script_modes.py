@@ -75,6 +75,7 @@ class DispatchedCliScriptsAreExecutableTests(unittest.TestCase):
         scripts = _dispatched_cli_scripts()
         names = {p.name for p in scripts}
         for expected in (
+            "carry_forward.py",
             "prep_setup.py",
             "workspace.py",
             "parse.py",

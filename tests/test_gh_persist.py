@@ -1605,6 +1605,55 @@ class CommentTargetValidationTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, msg=result.stderr)
 
 
+class CommentReceiptCommentIdTests(unittest.TestCase):
+    """#255: the `comment` receipt carries the posted comment's numeric REST id for an `issue` / `pr`
+    target, parsed from the URL's `#issuecomment-<n>` fragment — the id `edit-comment` and
+    `--delete-marker-id` take — and `null` without the fragment."""
+
+    def _post(self, target, url_line):
+        with tempfile.TemporaryDirectory() as tmp:
+            body_path = Path(tmp) / "body.md"
+            body_path.write_bytes(b"a comment")
+            verb = "issue" if target == "issue" else "pr"
+            cmd = [verb, "comment", "9", "--repo", "o/r", "--body-file", str(body_path)]
+            _write_stdout_file(tmp, "url.txt", url_line)
+            _write_manifest(tmp, [{"argv": cmd, "stdout_file": "url.txt"}])
+            result = _run_script(["comment", "o/r", target, "9", str(body_path)], fixtures_dir=tmp)
+            self.assertEqual(result.returncode, 0, msg=result.stderr)
+            env = _parse_envelope(result)
+            envelope_asserts.assert_full_envelope_conformance(env)
+            envelope_asserts.assert_write_receipt_shape(env)
+            return env
+
+    def test_a_pr_comment_receipt_carries_the_numeric_id_from_the_url_fragment(self):
+        env = self._post("pr", b"https://github.com/o/r/pull/9#issuecomment-7290884500\n")
+        self.assertEqual(env["comment_id"], 7290884500)
+        self.assertEqual(env["url"], "https://github.com/o/r/pull/9#issuecomment-7290884500")
+
+    def test_an_issue_comment_receipt_carries_the_numeric_id_too(self):
+        env = self._post("issue", b"https://github.com/o/r/issues/9#issuecomment-12\n")
+        self.assertEqual(env["comment_id"], 12)
+
+    def test_a_url_without_the_fragment_reads_null(self):
+        env = self._post("pr", b"https://github.com/o/r/pull/9\n")
+        self.assertIn("comment_id", env)
+        self.assertIsNone(env["comment_id"])
+
+    def test_a_pr_review_receipt_has_no_comment_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            body_path = Path(tmp) / "body.md"
+            body_path.write_bytes(b"LGTM")
+            cmd = ["pr", "review", "9", "--repo", "o/r", "--comment", "--body-file", str(body_path)]
+            _write_stdout_file(tmp, "url.txt", b"https://github.com/o/r/pull/9#pullrequestreview-1\n")
+            _write_manifest(tmp, [{"argv": cmd, "stdout_file": "url.txt"}])
+            result = _run_script(
+                ["comment", "o/r", "pr-review", "9", str(body_path), "--review-action", "comment"],
+                fixtures_dir=tmp,
+            )
+            self.assertEqual(result.returncode, 0, msg=result.stderr)
+            self.assertNotIn("comment_id", _parse_envelope(result))
+
+
 class CloseReopenIdempotencyTests(unittest.TestCase):
     """architecture.md §7: "close on a closed issue is a no-op"; bodyless, no empty-body gate."""
 

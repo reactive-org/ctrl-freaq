@@ -89,6 +89,6 @@ an S4-untick, a plan-changing polish `apply`, or a thread reply that would rever
 (S4.6); or `/ctrl-freaq:slicer #<epic>` when it carries a
 story deferral that maps to the epic's DoD — the slicer adopts the deferred-to issue as a story, the one
 writer of that edge) — or the **re-gate** route to `/ctrl-freaq:evaluator #<PR>` for `head-moved`, or
-the resolver re-route `/ctrl-freaq:resolver #<epic>` for `base-moved` and `DIRTY` (its epic route
+the resolver re-route `/ctrl-freaq:resolver #<epic>` for `base-moved` and `DIRTY` (this route runs no `sync-base` base update — [`../references/base-update.md`](../references/base-update.md) §1 — and an APPROVE still writes the verdict record, its §5, which nothing reads; its epic route
 owns drift rectification; the PR stays ready), or **APPROVE-but-skipped** with the manual, pinned
 `gh pr merge` command for BLOCKED / deferred.

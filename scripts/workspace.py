@@ -25,6 +25,7 @@ Subcommands
                         [--allow-root] [--pin-sha <sha>] [--expect-remote-sha <sha>]
     workspace.py remove --work <branch>              [--root <path>]
     workspace.py sync --work <branch>                [--root <path>]
+    workspace.py sync-base --work <branch> --base <ref> [--root <path>]
     workspace.py gc [--max-age <days>]               [--root <path>]
     workspace.py root-status                         [--root <path>]
     workspace.py lint <setup|teardown>               [--root <path>]
@@ -192,7 +193,7 @@ def _local_branch_exists(cwd, branch):
 def _upstream_ref(cwd, branch, base_ref):
     """The remote ref a branch's "not yet pushed" state is measured against: ``origin/<branch>``
     when the branch has been published, else ``origin/<base_ref>`` (a never-pushed branch)."""
-    return "origin/%s" % (branch if _remote_branch_exists(cwd, branch) else base_ref)
+    return "refs/remotes/origin/%s" % (branch if _remote_branch_exists(cwd, branch) else base_ref)
 
 
 def _unpushed_commits(cwd, branch, base_ref):
@@ -641,6 +642,26 @@ def branch_in_use_decision(root, branch, worktrees=None):
     )
 
 
+def _is_branch_name(name, root):
+    """Whether ``name`` is a valid branch name — no leading ``-`` and ``git check-ref-format`` passes for
+    ``refs/heads/<name>`` — checked before it reaches ``git fetch`` as a positional argument, where a leading
+    ``-`` would parse as an option. One rule for every fetch of a caller-supplied name (#255)."""
+    return bool(name) and not name.startswith("-") and \
+        _git(["check-ref-format", "refs/heads/%s" % name], root).returncode == 0
+
+
+def _branch_name_refusal(op, names, context):
+    """The ``AMBIGUOUS`` decision for an ``op`` handed a name that is not a branch name (``names`` the
+    offending ones), taken before any fetch."""
+    return needs_decision(
+        AMBIGUOUS,
+        summary="%s: %s not a valid branch name — refusing to fetch it"
+        % (op, ", ".join(repr(name) for name in names) + (" are" if len(names) > 1 else " is")),
+        context=context,
+        options=["re-run with a valid branch name"],
+    )
+
+
 def _build_ensure_work(root, branch, base, hook_root=None):
     """Pure ``ensure --work`` core (architecture.md §2's pure-core pattern, S8 pattern lock):
     create/reuse the work worktree on ``branch`` (checked out at its own head when it exists, else
@@ -672,6 +693,9 @@ def _build_ensure_work(root, branch, base, hook_root=None):
     """
     hook_root = _toplevel_of(hook_root if hook_root is not None else root)
     root = str(_resolve_main_root(root))
+    bad = [name for name in (branch, base) if not _is_branch_name(name, root)]
+    if bad:
+        return None, [], _branch_name_refusal("ensure --work", bad, {"branch": branch, "base": base})
     # No root-freshness gate and no fast-forward: v3.x never inspects or mutates the operator's
     # checkout. The branch/dirty/diverged state of wherever they are standing is their business —
     # what this call needs is `origin/<base>`, which the fetch below makes current regardless of
@@ -711,7 +735,7 @@ def _build_ensure_work(root, branch, base, hook_root=None):
                 sys.stderr.write(add_result.stderr)
                 sys.exit(1)
             reset_result = _git(
-                ["reset", "--hard", "origin/%s" % branch], str(target_path),
+                ["reset", "--hard", "refs/remotes/origin/%s" % branch], str(target_path),
             )
             if reset_result.returncode != 0:
                 sys.stderr.write(reset_result.stderr)
@@ -720,7 +744,7 @@ def _build_ensure_work(root, branch, base, hook_root=None):
             # No local branch at all — create one tracking origin/<branch>, checked out at its
             # head, in the same worktree-add call.
             add_result = _git(
-                ["worktree", "add", "-b", branch, str(target_path), "origin/%s" % branch],
+                ["worktree", "add", "-b", branch, str(target_path), "refs/remotes/origin/%s" % branch],
                 root,
             )
             if add_result.returncode != 0:
@@ -730,7 +754,7 @@ def _build_ensure_work(root, branch, base, hook_root=None):
             # Neither a worktree nor an origin branch — the resolver's fresh-work case: create a
             # new branch at origin/<base> (unchanged from prior behavior).
             add_result = _git(
-                ["worktree", "add", "-b", branch, str(target_path), "origin/%s" % base],
+                ["worktree", "add", "-b", branch, str(target_path), "refs/remotes/origin/%s" % base],
                 root,
             )
             if add_result.returncode != 0:
@@ -794,11 +818,13 @@ def _cmd_ensure_work(args):
 def _build_ensure_read(root, ref):
     """Pure ``ensure --read`` core (S8 pattern lock): create/refresh the detached read workspace at
     ``origin/<ref>`` and return ``(payload, notices, decision)`` — **never emits**. ``ensure
-    --read`` has no root-freshness gate and no ``needs_decision`` path (it grounds directly at a
-    freshly fetched ``origin/<ref>``), so ``decision`` is always ``None`` here; the tuple shape is
-    kept uniform with every other retrofitted core. A hard `git` failure still ``sys.exit(1)`` with
+    --read`` has no root-freshness gate (it grounds directly at a freshly fetched ``origin/<ref>``);
+    its one ``needs_decision`` is the ``AMBIGUOUS`` refusal of a ``ref`` that is not a branch name,
+    taken before the fetch (#255). A hard `git` failure still ``sys.exit(1)`` with
     faithful stderr and no envelope (§3 — unchanged)."""
     root = str(_resolve_main_root(root))
+    if not _is_branch_name(ref, root):
+        return None, [], _branch_name_refusal("ensure --read", [ref], {"ref": ref})
 
     fetch_result = _git(["fetch", "origin", ref], root)
     if fetch_result.returncode != 0:
@@ -806,7 +832,8 @@ def _build_ensure_read(root, ref):
         sys.exit(1)
 
     target_path = _read_path(root, ref)
-    remote_ref = "origin/%s" % ref
+    # The full ref name: a local branch literally named ``origin/<ref>`` would shadow the short form.
+    remote_ref = "refs/remotes/origin/%s" % ref
 
     _ensure_worktrees_excluded(root)
 
@@ -843,7 +870,7 @@ def _build_ensure_read(root, ref):
 
 def _cmd_ensure_read(args):
     payload, notices, decision = _build_ensure_read(args.root, args.ref)
-    if decision is not None:  # pragma: no cover — ensure --read has no decision path today
+    if decision is not None:
         emit_needs_decision(decision, notices=notices)
         return EXIT_OK
     emit_ok(payload=payload, notices=notices)
@@ -1272,7 +1299,8 @@ def _build_sync_work(root, branch):
     if fetch.returncode != 0:
         sys.stderr.write(fetch.stderr)
         sys.exit(1)
-    remote_ref = "origin/%s" % branch
+    # The full ref name: a local branch literally named ``origin/<branch>`` would shadow the short form.
+    remote_ref = "refs/remotes/origin/%s" % branch
     before = _current_sha(path)
     tip = _git_stdout(["rev-parse", remote_ref], path)
 
@@ -1294,8 +1322,8 @@ def _build_sync_work(root, branch):
         if _git(["merge-base", "--is-ancestor", "HEAD", remote_ref], path).returncode != 0:
             return None, [], needs_decision(
                 AMBIGUOUS,
-                summary="work worktree for branch %r has diverged from %s — refusing to sync"
-                % (branch, remote_ref),
+                summary="work worktree for branch %r has diverged from origin/%s — refusing to sync"
+                % (branch, branch),
                 context={"branch": branch, "path": path, "head_sha": before, "remote_sha": tip,
                          "diverged": True},
                 options=[
@@ -1328,6 +1356,175 @@ def _cmd_sync_work(args):
     emit_ok(payload=payload, notices=notices)
     if not payload["setup"]["succeeded"]:
         return 1
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------------------
+# sync-base --work — merge a moved base into a PR branch's work worktree and push it (#255)
+# ---------------------------------------------------------------------------
+
+
+def _hard_fail(result):
+    """A git step whose failure leaves nothing this script can route: stderr, exit 1, no envelope."""
+    sys.stderr.write(result.stderr)
+    sys.exit(1)
+
+
+def _build_sync_base(root, branch, base):
+    """Pure ``sync-base`` core: merge ``origin/<base>`` into the work worktree for ``branch`` and
+    push the PR branch, returning ``(payload, notices, decision)`` — **never emits**.
+
+    Why it exists (#255): when a ready PR's base moves, the evaluator brings the base in itself, in
+    its own asserted worktree, instead of sending the PR back to the resolver. The merge is always
+    ``--no-edit --no-ff`` — never a rebase, which would force-push under the open PR — so a base
+    update is always a two-parent merge commit ``carry_forward.py`` can recognise.
+
+    Every refusal is an ``AMBIGUOUS`` decision, taken before anything merges:
+      - a ``base`` that is not a valid branch name (a leading ``-`` would reach ``git fetch`` as an
+        option), checked before any fetch;
+      - no work worktree for ``branch``;
+      - uncommitted changes;
+      - HEAD not exactly ``origin/<branch>`` after the fetch — ahead, diverged **or behind** (behind
+        means the PR head moved remotely: a fresh gate's case, never this tool's).
+    A base tip HEAD already contains is an ok no-op (``already_current: True``). A conflict is an ok
+    payload: the merge is aborted, nothing is pushed and ``conflict.files`` names the unmerged paths.
+    A rejected push is an ok payload too: ``git reset --keep <before>`` puts the worktree back at the
+    PR head (otherwise every later prep's ``attach`` would refuse it), ``pushed: False`` and
+    ``push_error`` carries git's stderr. A push that exits non-zero is first checked against the
+    remote: when ``origin/<branch>`` already holds the merge (the ref landed, then the client failed),
+    it is reported pushed, not reset — a reset would leave the worktree behind the PR head.
+
+    A failed fetch, a merge that fails without unmerged paths, or a failed recovery
+    (``merge --abort``, ``reset --keep``) is a hard exit with stderr and no envelope. It runs no
+    tests and no setup hooks itself — the caller's next full prep re-runs the hooks — but git still
+    runs the repo's own ``pre-merge-commit`` and ``pre-push`` hooks, whatever they do: they are the
+    repo's policy, so nothing passes ``--no-verify``. A rejecting hook reads as a hard exit (merge)
+    or a rejected push (``push_error`` carries its output).
+    """
+    root = str(_resolve_main_root(root))
+    # ``branch`` is pinned by the worktree lookup below (it must name a real worktree's branch); ``base``
+    # reaches ``git fetch`` as a positional argument, where a leading ``-`` would parse as an option.
+    if not _is_branch_name(base, root):
+        return None, [], needs_decision(
+            AMBIGUOUS,
+            summary="%r is not a valid branch name — refusing to merge it as the base" % base,
+            context={"branch": branch, "base": base},
+            options=["re-run with the PR's base branch name"],
+        )
+    target_path = _work_path(root, branch)
+    entry = _find_worktree_at_path(_list_worktrees(root), target_path)
+    if entry is None or entry["branch"] != branch:
+        return None, [], needs_decision(
+            AMBIGUOUS,
+            summary="no work worktree for branch %r at %s — nothing to bring the base into"
+            % (branch, target_path),
+            context={"branch": branch, "base": base, "path": str(target_path), "main_root": root},
+            options=["open the worktree first (workspace-open), then re-run"],
+        )
+    path = str(target_path)
+
+    if _is_dirty(path):
+        return None, [], needs_decision(
+            AMBIGUOUS,
+            summary="work worktree for branch %r has uncommitted changes — refusing to merge the base"
+            % branch,
+            context={"branch": branch, "base": base, "path": path, "dirty": True},
+            options=[
+                "commit or discard the uncommitted changes, then re-run",
+                "leave the base as it is",
+            ],
+        )
+
+    fetch = _git(["fetch", "origin", branch, base], path)
+    if fetch.returncode != 0:
+        _hard_fail(fetch)
+    # Full ref names: a local branch literally named ``origin/<x>`` would shadow the short form.
+    remote_ref = "refs/remotes/origin/%s" % branch
+    base_ref = "refs/remotes/origin/%s" % base
+    before = _current_sha(path)
+    tip = _git_stdout(["rev-parse", remote_ref], path)
+    base_tip = _git_stdout(["rev-parse", base_ref], path)
+
+    if before != tip:
+        if contains_commit(path, tip) is True:
+            relation = "ahead"
+            summary = "has %s commit(s) %s lacks" % (
+                _git_stdout(["rev-list", "--count", "%s..HEAD" % remote_ref], path), "origin/%s" % branch)
+        else:
+            behind = _git(["merge-base", "--is-ancestor", "HEAD", remote_ref], path)
+            if behind.returncode not in (0, 1):
+                _hard_fail(behind)
+            if behind.returncode == 0:
+                relation = "behind"
+                summary = "is behind origin/%s — the PR head moved remotely" % branch
+            else:
+                relation = "diverged"
+                summary = "has diverged from origin/%s" % branch
+        return None, [], needs_decision(
+            AMBIGUOUS,
+            summary="work worktree for branch %r %s — refusing to merge the base" % (branch, summary),
+            context={"branch": branch, "base": base, "path": path, "head_sha": before,
+                     "remote_sha": tip, "relation": relation},
+            options=[
+                # The operator-facing name; the git calls keep the full ref, which a local branch
+                # literally named ``origin/<branch>`` cannot shadow.
+                "bring the worktree to origin/%s yourself, then re-run" % branch,
+                "leave the base as it is",
+            ],
+        )
+
+    result = {"before": before, "base_tip": base_tip, "after": before, "already_current": False,
+              "merged": False, "pushed": False, "conflict": None, "push_error": None}
+    payload = {"op": "sync-base", "kind": "work", "branch": branch, "path": path, "base": base,
+               "sync_base": result}
+
+    if contains_commit(path, base_tip) is True:
+        result["already_current"] = True
+        return payload, [], None
+
+    # Merge the SHA resolved above, never the ref name: every worktree shares ``origin/<base>``, so
+    # another session's fetch could move it between the read and the merge, and the payload's
+    # ``base_tip`` and the no-op test must describe the commit actually merged.
+    merge = _git(["merge", "--no-edit", "--no-ff", "-m",
+                  "Merge remote-tracking branch 'origin/%s' into %s" % (base, branch), base_tip], path)
+    if merge.returncode != 0:
+        unmerged = _git(["diff", "--name-only", "--diff-filter=U"], path)
+        files = [line for line in unmerged.stdout.splitlines() if line.strip()]
+        in_progress = _git(["rev-parse", "-q", "--verify", "MERGE_HEAD"], path).returncode == 0
+        if in_progress:
+            abort = _git(["merge", "--abort"], path)
+            if abort.returncode != 0:
+                _hard_fail(abort)
+        if unmerged.returncode != 0 or not files:
+            _hard_fail(merge)
+        result["conflict"] = {"files": files}
+        return payload, [], None
+
+    merged_sha = _current_sha(path)
+    push = _git(["push", "origin", "HEAD:refs/heads/%s" % branch], path)
+    if push.returncode != 0:
+        # The exit alone does not say the ref was refused: it can land and the client still fail.
+        landed = _git(["ls-remote", "origin", "refs/heads/%s" % branch], path)
+        if landed.returncode == 0 and landed.stdout.split()[:1] == [merged_sha]:
+            _git(["fetch", "origin", branch], path)  # best effort: refresh origin/<branch> for attach
+            result.update({"after": merged_sha, "merged": True, "pushed": True})
+            return payload, [], None
+        reset = _git(["reset", "--keep", before], path)
+        if reset.returncode != 0:
+            _hard_fail(reset)
+        result["push_error"] = push.stderr.strip()
+        return payload, [], None
+
+    result.update({"after": merged_sha, "merged": True, "pushed": True})
+    return payload, [], None
+
+
+def _cmd_sync_base(args):
+    payload, notices, decision = _build_sync_base(args.root, args.branch, args.base)
+    if decision is not None:
+        emit_needs_decision(decision, notices=notices)
+        return EXIT_OK
+    emit_ok(payload=payload, notices=notices)
     return EXIT_OK
 
 
@@ -1557,6 +1754,11 @@ def _build_parser():
     p_sync.add_argument("--root", default=".")
     p_sync.add_argument("--work", dest="branch", metavar="BRANCH", required=True)
 
+    p_sync_base = sub.add_parser("sync-base")
+    p_sync_base.add_argument("--root", default=".")
+    p_sync_base.add_argument("--work", dest="branch", metavar="BRANCH", required=True)
+    p_sync_base.add_argument("--base", required=True, metavar="REF", help="the PR's base branch, bare")
+
     p_gc = sub.add_parser("gc")
     p_gc.add_argument("--root", default=".")
     p_gc.add_argument("--max-age", dest="max_age", type=int, default=DEFAULT_MAX_AGE_DAYS)
@@ -1591,6 +1793,8 @@ def main(argv):
         return _cmd_remove_work(args)
     if args.subcommand == "sync":
         return _cmd_sync_work(args)
+    if args.subcommand == "sync-base":
+        return _cmd_sync_base(args)
     if args.subcommand == "gc":
         return _cmd_gc(args)
     if args.subcommand == "root-status":

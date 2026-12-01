@@ -475,12 +475,12 @@ def _changed_paths(root, base_ref, head="HEAD"):
     return _diff_from_merge_base(root, "origin/%s" % base_ref, head)
 
 
-def changed_paths_since(root, rev):
-    """``(paths, merge_base, error)`` for ``root``'s ``HEAD`` against the merge base of ``rev`` and
-    ``HEAD`` — for a phase base, ``rev`` itself. No fetch: ``rev`` is a local commit. Never raises,
-    with :func:`changed_paths`' failure shape."""
+def changed_paths_since(root, rev, head="HEAD"):
+    """``(paths, merge_base, error)`` for ``head`` (``root``'s ``HEAD`` by default; ``carry_forward`` passes
+    the PR head's SHA, #255) against the merge base of ``rev`` and ``head`` — for a phase base, ``rev``
+    itself. No fetch: ``rev`` is a local commit. Never raises, with :func:`changed_paths`' failure shape."""
     try:
-        return _diff_from_merge_base(root, rev)
+        return _diff_from_merge_base(root, rev, head)
     except UnicodeDecodeError as exc:
         return [], None, "git output for %s is not UTF-8: %s" % (rev, exc.reason)
 

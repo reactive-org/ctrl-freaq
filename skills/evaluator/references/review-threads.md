@@ -23,10 +23,12 @@ whatever the level.
    unambiguous plan is an extra `--plan`, so its spans count as planned. An `ambiguous` plan has no
    `body_path` and is never passed.
 2. **The diff.** Reuse `<facts.scratch>/security-diff.patch` when S4.5 staged it. Otherwise (the
-   `covers_head` skip) run `git -C "<facts.workspace.path>" fetch origin <facts.pr.baseRefName>` and stage
+   `covers_head` skip, or the carried one on `facts.carry_forward.security_skip`) run `git -C "<facts.workspace.path>" fetch origin <facts.pr.baseRefName>` and stage
    `git diff origin/<base>...HEAD` to `<facts.scratch>/blast-radius-diff.patch`.
 3. **The judgment** — per `facts.rigor.steps.judgment`: true (the `full` value) dispatches it; false dispatches
-   none, and §1's assess call takes no `--judgment`. Dispatch [`../../resolver/references/blast-radius-judgment-prompt.md`](../../resolver/references/blast-radius-judgment-prompt.md)
+   none, and §1's assess call takes no `--judgment`. Under `facts.carry_forward.holds` dispatch none: the carried
+   file is already at `<facts.scratch>/blast-radius-judgment.md`, or, carried `null`, the call takes no `--judgment`
+   ([`base-update.md`](base-update.md) §4). Dispatch [`../../resolver/references/blast-radius-judgment-prompt.md`](../../resolver/references/blast-radius-judgment-prompt.md)
    (`subagent_type: Explore`) over that diff, and write its verdict verbatim to
    `<facts.scratch>/blast-radius-judgment.md`. Fill `<<workspace_path>>` and `<<grounding_path>>` with
    `facts.workspace.path`, `<<diff_path>>` with the diff, `<<base_ref>>` with `origin/<facts.pr.baseRefName>`,
@@ -71,7 +73,7 @@ threads (`../../_shared/review-threads.md` §7).
 
    It is always `ok`. `files_path` is the list of files left, each with its recorded reason only when the
    reasons are trusted, or `null` when none is left; `flags` re-applies the same exemptions itself.
-6. **The triage** (#163), only when `files_path` is not `null`: dispatch
+6. **The triage** (#163), only when `files_path` is not `null` and no triage was carried (`base-update.md` §4): dispatch
    [`out-of-plan-triage-prompt.md`](out-of-plan-triage-prompt.md) (`subagent_type: Explore`), filling
    `<<workspace_path>>` with `facts.workspace.path`, `<<diff_path>>` with the diff of step 2, `<<base_ref>>` with
    `origin/<facts.pr.baseRefName>`, `<<plan_path>>` with the chosen plan's `body_path`, and `<<files_path>>` with
@@ -130,6 +132,7 @@ Write the model inputs, one line each, to files in `facts.scratch`:
   `SEC-<n> <path>:<line>[-<line>]`. An entry with no line takes its anchor's path, as a file signal.
 - `plan-threads.txt` — each finer plan deviation S4 item 5 would otherwise pass:
   `<path>:<line>[-<line>] — <one-line deviation>`. A reversal S4 item 5 soft-rejects on stays a soft-reject.
+  Under `facts.carry_forward.holds` it is the carried file, never rewritten ([`base-update.md`](base-update.md) §4).
   Leave out a deviation you match to a `facts.decided_deviations` entry when `facts.decided_deviations.trusted`
   holds — the operator decided it on a resolver card ([`../../_shared/review-threads.md`](../../_shared/review-threads.md)
   §12) — and list it in the review body instead (when no review posts, §5's PR summary carries it). Untrusted,

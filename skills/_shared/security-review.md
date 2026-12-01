@@ -10,7 +10,8 @@ callers run. Two skills run the pass:
 - `resolver`: at finalisation, on the final pass before its push (`resolver/references/finalisation.md`),
   so a finding is fixed in the session that wrote the code.
 - `evaluator`: at S4.5, before the verdict (`evaluator/playbooks/evaluate-spine.md`), unless the record
-  already covers the head it gates. This is the gate. It is the only stage every PR passes, an
+  already covers the head it gates, or covered an earlier head whose own changes a base-only update carried
+  unchanged to it (`facts.carry_forward.security_skip`, #255). This is the gate. It is the only stage every PR passes, an
   operator-authored PR included, and it **never approves while an entry is `open`**.
 
 ## Why it exists
@@ -42,7 +43,9 @@ because the format is stack-neutral:
   ahead of any unmarked one (#151). A consuming repo's section is read as the record only through the two
   residuals "Which section is the record" names: a verbatim copy of heading and marker, or, on a PR with no
   marked section, an unmarked exact-heading section in the pipeline's grammar.
-- **`Reviewed:`** is the full 40-character HEAD SHA the latest pass was **dispatched at**. Each pass
+- **`Reviewed:`** is the full 40-character HEAD SHA the latest pass was **dispatched at**, or a later head the
+  evaluator carried that pass's coverage to on `facts.carry_forward.security_skip` — whose PR-own changes that fact
+  proves byte-identical (Evaluator, "The skip") — and nothing else. Each pass
   rewrites this line, and entries accumulate. Never write it after a fix commit. A later SHA would claim
   unreviewed code was reviewed, and the evaluator would skip its pass.
 - **`SEC-<n>`** is the stable id. `<n>` continues from the highest existing id, and an id is never reused
@@ -80,7 +83,7 @@ in the pipeline's grammar is read as a legacy record, and the next write marks a
 line is enough, so a consuming repo's partial draft under its template's exact heading qualifies. Placed
 above a record written before the marker existed, that draft is read as the record and the real one goes
 to `other_sections`, so its `open` entries stop gating unless the next pass reports them again. A legacy record never sets
-`covers_head` (Evaluator, "The skip"); a marked verbatim copy can, on a PR this account opened whose head
+`covers_head` or `facts.carry_forward.security_skip` (Evaluator, "The skip"); a marked verbatim copy can, on a PR this account opened whose head
 its `Reviewed:` line names, and S4.5 then re-checks only the copy's entries. The fallback cannot be narrower without dropping legacy records.
 The reader is fence-blind, as every section reader is. `facts.security.present` means the record exists;
 a body holding only a lookalike has none.
@@ -186,7 +189,8 @@ sections at the end of this file give each one's values.
    - new → propose it under a new id.
 3. **Re-check at head** each `open` entry — a `dismissed` one that does not count included — the pass did **not** report. Claim false at head → `fixed`
    with the pass SHA and `not reported at <short-sha>`. Still true → it stays `open` and is re-proposed.
-   When **no pass ran** (the evaluator's `covers_head` skip), nothing was "not reported": an `open` entry
+   When **no pass ran** (the evaluator's `covers_head` skip, or its carried skip on
+   `facts.carry_forward.security_skip`), nothing was "not reported": an `open` entry
    whose claim is false at head is proposed for dismissal as `premise false` (step 4), never fixed
    silently.
 4. **Propose.** Re-check each proposed finding's claim against the code at head, then propose **fix** or
@@ -226,7 +230,8 @@ sections at the end of this file give each one's values.
    note `operator: <reason> · thread: <root comment url>` (`<reason>` the `dismiss:` reply's text), written by the evaluator only once every
    gating thread is `accepted` ([`review-threads.md`](review-threads.md) §9). **Fix**, or an announced fix
    proposal → the caller's Fix. A new `open` entry's note takes the finding's category, severity and
-   exploit path. Rewrite `Reviewed:` to the pass SHA when a pass completed, and write the section through
+   exploit path. Rewrite `Reviewed:` to the pass SHA when a pass completed, or to the new gated head when the evaluator's
+   carried skip ran (Evaluator, "The skip"), and write the section through
    the caller's write (every write goes through `gh_persist.py`). **Rewrite only the record**, the
    section `facts.security.record` names, keeping `<!-- security-review:v1 -->` as its first line, and
    inserting it there when `facts.security.record.basis` is `heading` (a legacy record is marked in place
@@ -290,15 +295,23 @@ sections at the end of this file give each one's values.
   dropping the own-account condition would make the gate skippable by writing one line. A write-access
   collaborator who pushes to an own-account PR and rewrites `Reviewed:` is inside the repo's trust
   boundary already, and that residual is accepted.
+  **The carried skip** (#255): after a base update, `facts.carry_forward.security_skip` is true only when
+  `facts.carry_forward.holds` — every commit since the head this account approved is a clean merge of base commits
+  that touch none of the PR's files, so the PR's own changes are byte-identical — **and** `covers_head`'s three
+  conditions held at that recorded head: `Reviewed:` equals it, `facts.self_review`, and a marked record. Then no pass
+  runs, exactly as under `covers_head`: only the record's `open` entries are re-checked (step 3) and proposed
+  (`evaluator/references/base-update.md` §4). The fact is a script's, never the model's: the evaluator made the merge
+  commit itself.
 - **Fix:** the entry is recorded `open`. Any entry still `open` makes the verdict COMMENT, routed to the
   resolver (`#<issue>`), and the review body lists it (`review-comment.md`). An `open` entry whose dismiss
   proposal waits on its review thread does **not** soft-reject: the operator, not the resolver, answers it,
   so it holds at S4.6's `Threads` card until the thread is resolved, and S4.6 records the dismissal. The
   card, in its two cases, is asked under either merge policy, before the S7-gate card, which never carries it.
-- **Write:** whenever S4.5 ran the pass or changed an entry, stage the whole PR body with the rewritten
+- **Write:** whenever S4.5 ran the pass, changed an entry, or skipped on `facts.carry_forward.security_skip` (the
+  section is written then even when no entry changed), stage the whole PR body with the rewritten
   section to `<facts.scratch>/pr-body-polish.md` and write it with `gh_persist.py edit-pr-body` — **before
   S4.6 posts any thread**, since a thread cites an entry's id and that id must already be in the record
   (an End session at S4.6's card writes nothing else). `Reviewed:` becomes the gated head when the pass
-  completed. S4.6's thread dismissals and S5.5's dispositions are later writes, each restaged from the body
+  completed, or when the carried skip ran, so the next base update in the chain finds `Reviewed:` at its recorded head. S4.6's thread dismissals and S5.5's dispositions are later writes, each restaged from the body
   last written, after their card answers and before the review posts; when they have none, S4.5's write
   stands alone. A playbook's post-merge restage starts from the run's last pre-merge PR-body write.

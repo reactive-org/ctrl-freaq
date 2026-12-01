@@ -1187,6 +1187,12 @@ def _cmd_comment(args, parser):
             )
 
     payload = {"op": "comment", "dry_run": False, "url": url}
+    if args.target in ("issue", "pr"):
+        # The posted comment's numeric REST id (#255), from the URL's `#issuecomment-<n>` fragment —
+        # the id `--delete-marker-id` and `edit-comment` take; `null` without the fragment. Additive:
+        # a caller that rewrites the comment it just posted needs no re-read to find it.
+        match = _ISSUE_COMMENT_ID_RE.search(url or "")
+        payload["comment_id"] = int(match.group(1)) if match else None
     payload.update(_write_receipt_fields(args.body_path))
     payload.update(extra_payload)
     payload.update(_attach_payload(args.attach))

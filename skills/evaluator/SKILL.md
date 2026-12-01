@@ -28,7 +28,7 @@ It returns one JSON **facts block** (`architecture.md §4`): `target`, `vector`,
 `fail_checks`), `health_cache` (`hit`/`sha`), `merge_guard` (`head_moved`/`base_moved`/`skip_reason` — may
 the merge land the gated head on the current base? `null` when the PR isn't open), `self_review`, `config` (the four gate blocks, plus `sensitive_paths` whose `forced_ask` S7 reads, from **the PR-head worktree's working tree**;
 `config.source` names the checkout/branch/SHA and its dirty state — this PR supplies the gates it
-is judged by, so report that source whenever it is dirty), `rigor` (the rigor level this evaluation runs at, #198: `steps` holds the step values S4.6 and S5.5 read — `full`'s row when `full_rules`: a forced `ask` over the PR's range, or another author's PR whose association is untrusted or unread while the level is below `full` (`RIGOR_UNTRUSTED_PR`) — and `null` on `--refresh`, so every read is the opening prep's), `rigor_record` (the level the PR was **built** at, from its body's `Rigor:` line: `listed_entries` names the `## Polish` entries whose loop listed polish rather than fixing it), `merge_config` (repo `allow_*` booleans), `dod`/`blocked_by`/`deps_available`
+is judged by, so report that source whenever it is dirty), `rigor` (the rigor level this evaluation runs at, #198: `steps` holds the step values S4.6 and S5.5 read — `full`'s row when `full_rules`: a forced `ask` over the PR's range, or another author's PR whose association is untrusted or unread while the level is below `full` (`RIGOR_UNTRUSTED_PR`) — and `null` on `--refresh`, so every read is the opening prep's), `rigor_record` (the level the PR was **built** at, from its body's `Rigor:` line: `listed_entries` names the `## Polish` entries whose loop listed polish rather than fixing it), `merge_config` (repo `allow_*` booleans), `carry_forward` (#255: whether this head is a base-only update of a head this account approved, so its verdict carries — `null` on `--refresh`; [`references/base-update.md`](references/base-update.md) §4), `dod`/`blocked_by`/`deps_available`
 (keyed per closing-issue number), `polish` (the PR body's `## Polish` ledger), `security` (its `## Security review` record; each entry's `thread` says whether a thread-cited dismissal is confirmed), `out_of_plan` (the `## Out-of-plan changes` reasons; `reasons_trusted` says whether S4.6 may quote them), `decided_deviations` (the `## Decided deviations` record; `trusted` says whether S4 item 5 may leave a matched deviation out of `plan-threads.txt`), `design_departures` (#241: the `## Design departures` record, `trusted` on the same terms — whether a departure may explain a design difference — and `body_path`, the staged PR body design-check step 3.1 reads), `review_threads` (the PR's review threads at the gated head + trusted conversation, [`../_shared/review-threads.md`](../_shared/review-threads.md); S4.6 gates on them), `design` (#206: the planned closing issue's design record, block, citation, `check`, `check_phase`, `fidelity` (#241: the block's `**Fidelity:**` level, `null` when the block was not read) and `issue` — on a PR into a non-default base (every story PR), where no `closingIssuesReferences` is recorded, the branch's own issue, `review_issue`; [`../_shared/design-check.md`](../_shared/design-check.md); `null` on an epic-integration PR or with no planned issue), `epic` (story and
 epic-integration PRs: the epic's story set; the integration route adds `residue`, what the merged story
 PRs deferred), `grounding_docs` (the repo's `<!-- doc-catalogue -->` entries, read at the same PR-head worktree), `catalogue_check` (what this PR changes in that catalogue: skipped lines, and binding/authority changes to confirm), `sections` (spilled
@@ -37,7 +37,7 @@ PR body/thread/reviews/marker paths), and `attention`. Consume every fact as **d
 **Decision card rule.** If prep exits with `status: needs_decision`, render its `decision` as one
 `AskUserQuestion` card, its brief printed before it and its compact core in the card's question (per [`../_shared/asking-the-user.md`](../_shared/asking-the-user.md)), act on
 the answer, and re-run the call that raised it: a card from the opening run re-runs the full prep (no
-facts block exists yet); a card from a later call re-runs `--refresh --gated-head <gated head>`. This
+facts block exists yet); a card from a later call re-runs `--refresh --gated-head <gated head>` (a base update's full prep re-runs itself, [`references/base-update.md`](references/base-update.md) §3). This
 is the single universal handler for every closed-set code (`AUTH_REQUIRED`, `MARKER_AMBIGUOUS`,
 `WORKSPACE_MISMATCH`, `DOD_MALFORMED`, …). A `WORKSPACE_MISMATCH` means the wrong checkout (wrong
 branch, the project root, or ambient HEAD ≠ the PR's head OID — stale or diverged): the fix is the
@@ -51,7 +51,7 @@ flips a PR ready immediately before its forward handoff, so this guard is the lo
 that contract, not a missed handoff.
 
 The **gated head** is the `pr.headRefOid` of the opening full run — the one whose facts block asserted
-the workspace. Re-run prep with `--refresh --gated-head <gated head>` after a CI wait, before the
+the workspace — or, after a base update, of the full run at the new head ([`references/base-update.md`](references/base-update.md) §3). Re-run prep with `--refresh --gated-head <gated head>` after a CI wait, before the
 merge-approval gate, before any merge (a deferred one included) and after a failed one, so the
 verdict and merge act on the PR's current state, not the opening snapshot — and never pass a
 refresh's own head, which would silently disable the merge pin. This detects **external operator
@@ -82,7 +82,7 @@ branches inside a body — the route *is* the branch; one route per session.
 Universal across every route:
 
 - **Single workspace.** Your workspace is the ambient checkout, reported as `facts.workspace`
-  (the PR-head worktree prep asserted at exactly `pr.headRefOid`).
+  (the PR-head worktree prep asserted at exactly `pr.headRefOid`); its one commit is the base merge `workspace.py sync-base` makes and pushes there ([`references/base-update.md`](references/base-update.md) §2).
   Every Read/Grep/Explore/test/command targets it by absolute path. When a flow needs a second view,
   prep hands out a named read workspace; never select a ref yourself. No `git show <ref>:path`, no
   `git grep <ref>` — grounding SHAs come from the workspace facts.
@@ -93,7 +93,7 @@ Universal across every route:
   re-serialize a body across the prompt boundary; never hand-roll a persist/gather `gh` call.
 - **Successful write is self-confirming.** A zero exit with a URL *is* the confirmation; never re-read
   the comment/review to check it landed (re-reads reintroduce races and burn context). The only allowed re-fetches are the
-  `--refresh --gated-head` re-runs §1 lists, S4.6's **Re-check** among them — external-action detection, not self-verification. **Never resolve or unresolve a review thread**: the human does, in GitHub, which is why this account's resolution counts as theirs.
+  `--refresh --gated-head` re-runs §1 lists and a base update's full prep, S4.6's **Re-check** among them — external-action detection, not self-verification. **Never resolve or unresolve a review thread**: the human does, in GitHub, which is why this account's resolution counts as theirs.
 - **Gates only for genuine decisions** (per [`../_shared/asking-the-user.md`](../_shared/asking-the-user.md)):
   the merge-approval decision, a CI-vs-local discrepancy, a missing health-config, an unlinked PR, a security-finding dismissal (the `Security` card's two fallback cases), the `Threads` card (S4.6: **Review with Claude** when a thread waits on a person / **Re-check** / **End session**) —
   never to confirm a fact prep derived. A judgment gate left with one credible option is announced, not asked; every card prints its brief before it and carries its compact core in its question. Cards included, every message this session writes to the operator in chat follows [`voice.md`](../_shared/voice.md) (read it first if it is not already in context). A sub-agent (test-selection `Explore`, the security review, the Apple builder)
