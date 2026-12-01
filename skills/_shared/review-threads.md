@@ -2,12 +2,13 @@
 
 A **review thread** is a GitHub PR review comment pinned to code, which a person can reply in and
 resolve. The evaluator posts threads on the code most worth the operator's attention and does not propose
-APPROVE until a trusted human has accepted them (#145, #169); the resolver posts its own at a review pause, so a
-phase's review is on the PR as soon as the phase ships (#170). This file is the single source of truth for what
+APPROVE until a trusted human has accepted them (#145, #169); the resolver posts its own at a phase review (#170;
+a review pause until #257 made it a highlight the resolver posts without stopping), so a phase's review is on the PR
+as soon as the phase ships. This file is the single source of truth for what
 the pipeline writes in a thread, how a thread's state is derived, and whose comment or resolution counts.
 
 - **Writers:** the **evaluator**, which posts one review carrying the threads at the head it gates
-  (`gh_persist.py review-post`), the **resolver**, which posts one review per review pause at the head it
+  (`gh_persist.py review-post`), the **resolver**, which posts one review per phase review at the head it
   pushed (`review_threads.py pause`, then `review-post` with the spec's `phase`;
   `skills/resolver/references/phase-continuation.md` §2.2) and replies in each thread its fix or revision round
   addressed (`gh_persist.py review-reply`) — never a decision reply, and it never resolves or unresolves a
@@ -32,7 +33,7 @@ reply a person types there reaches the resolver as data instead of chat.
 A thread is pinned to a line at one commit, so a thread opened mid-flight would go stale as later fix rounds
 and phases move the code. The supersession rules keep it live: an accepted thread whose code moves reads
 `superseded` (§4 rules 2–3), and since #169 so does an unreviewed pipeline thread (rule 7), and the next post — the next pause's or the evaluator's — gives it one
-successor (§7). That is why the resolver can post at a review pause (#170) as well as the evaluator at the head
+successor (§7). That is why the resolver can post at a phase review (#170) as well as the evaluator at the head
 it gates. Otherwise the resolver only replies.
 
 ## 2. Marker and stamp
@@ -58,12 +59,16 @@ reply. `anchor` is where the root sits at that head: a line range, or `file` for
 `flags` lists the flag keys (§7) the thread carries, comma-separated. A key embeds a path, so a `%` or
 `,` inside one is written `%25` / `%2C`; spaces stay as they are.
 
-`phase` (#170) appears only on a resolver **review pause**'s review and on every root it carries: the phase
-whose shipped diff the pause reviewed, a positive integer, last on the line. It is how a reader selects one
-pause's threads and its review body (`threads[].phase`, a review entry's `phase`, Facts). A changes-required
-round's pause posts again for the same phase, so one phase can have several pause reviews: a reader takes the
-union of their threads. A stamp without the field is byte-identical to one written before it, which is what the
-evaluator writes.
+`phase` (#170) appears on a resolver **phase review**'s review and on every root it carries: the phase whose
+shipped diff the phase review read, a positive integer, last on the line. It is how a reader selects one phase's
+threads and its review body (`threads[].phase`, a review entry's `phase`, Facts). One phase can have several phase
+reviews (a review pause before #257 posted again after a changes-required round): a reader takes the union of their
+threads. A **highlight** root (`highlight:<N>`, §7, #257) carries its own phase, `<N>`, the phase it highlights,
+whoever posts it — on a later phase review's successor and on the evaluator's backstop review too — so a highlight
+is always read under the phase it highlights. A phase review's body opens with the line
+`Phase review — phase <N> @ <7-hex head>`, which the resolver writes (a pre-#257 body opens `Review pause — …`);
+readers select by the stamp's `phase`, never by that line. A stamp without the field is byte-identical to one written
+before it, which is what the evaluator writes on every root but a highlight.
 
 `group sensitive` and `advisory` (#181) appear only on a root, after `supersedes` and before `phase`, and only
 where the script writes them: `group sensitive` on a **sensitive group** (§7), every key `sensitive:`, `group design`
@@ -96,7 +101,7 @@ hex. A stamp without it is byte-identical.
 
 ### Thread template
 
-Every pipeline root, the evaluator's and a resolver review pause's alike, has one shape (#181). The script
+Every pipeline root, the evaluator's and a resolver phase review's alike, has one shape (#181). The script
 (`review_threads.stamp_root`, called by `review-post`) writes the fixed lines, and the model writes the body
 between them:
 
@@ -130,7 +135,8 @@ between them:
   check moves to the summary (#241), or change the target in a planner revise, and that resolving alone does not
   clear it (#206); a sensitive group → resolving accepts
   every file; a batch → resolving accepts every file, a reply naming one splits it out, and on an advisory batch
-  that it does not hold approval while it waits; otherwise → resolve once the code is fine, or reply for a change.
+  that it does not hold approval while it waits; otherwise → resolve once the code is fine, or reply for a change
+  (a highlight's, #257, included).
   The script writes it, so a thread's instruction always matches how §4 reads the answer. The model writes no
   closing instruction of its own.
 - **Design captures** (#237). A design root whose spec entry carries `captures` gets three more script parts,
@@ -290,7 +296,7 @@ kept with no verdict this run, keeps the batch gating, and the field is script-w
 because member kinds are not durable and a reader must never infer advisory from them. It is computed afresh on
 every cut, fresh or successor. A run with a readable triage also re-cuts an `unreviewed` advisory batch that is no
 longer advisory (§7) — in that one direction only: a non-advisory batch whose unchanged members became all tests
-and fixtures is not re-cut for that. A run with no readable triage never re-cuts for advisory (a review pause never
+and fixtures is not re-cut for that. A run with no readable triage never re-cuts for advisory (a phase review never
 reaches a batch, #218), and any batch it re-cuts for another reason (a member leaves, the head is superseded) loses the field, since every
 member's kind is unknown that run: its successor gates.
 
@@ -408,11 +414,12 @@ A **flag** is one reason a piece of code gets a thread. Its key names the kind a
 | `routine:<path>` | a member of the batch: an out-of-plan file the triage called routine (#163) |
 | `judgment:<dimension>:<path>` | a site the blast-radius judgment cited (`judgment.signals`) |
 | `security:SEC-<n>` | an `open` `## Security review` entry |
-| `plan:<path>` | a finer plan deviation the evaluator's plan-adherence check proposed, or one the resolver's review pause names |
+| `plan:<path>` | a finer plan deviation the evaluator's plan-adherence check proposed, or one the resolver's phase review names |
 | `design:<state-id>:<path>` | a recorded state with a difference the build check's comparison reports and no explanation covers (#206, #241, [`design-check.md`](design-check.md)), at the build file that renders it; one per member on a design group (#241) |
+| `highlight:<N>` | a highlighted phase `<N>`'s request that a person look at its code (#257): the site a `--highlights` line names (below), or, on the resolver's phase review with no usable line, the phase's first shipped file with new-side lines. It names no path, as a security key names none: identity is the key alone, its hunk check reads only its anchor path (§6) |
 | `design-departure:<id>` | an explanation (`D<n>` a declared departure, `U<n>` a plan's agreed UI deviation, `X<n>` a decided deviation) covering at least one explained difference, one per explanation on the **design summary** (#241). It names no path, as a security key names none: it adds no link line, no hunk-check path (§6) and no excerpt. It is a key kind of the `design` source, never a source of its own |
 
-A resolver **review pause** (#170) reads the same sources for the phase it shipped — S5.2's shipped-diff
+A resolver **phase review** (#170; a review pause until #257) reads the same sources for the phase it shipped — S5.2's shipped-diff
 `assess`, the open `## Security review` entries and the deviations its `## Session summary` names — bar the
 out-of-plan signal (#218): it raises no `out-of-plan:` or `routine:` flag of its own, so it opens no per-file
 out-of-plan thread, no batch and no rider, reads no exemption, and dispatches no triage. Every pipeline chain head whose keys are all
@@ -430,16 +437,16 @@ later flags post no duplicate of it.
 
 **Which kinds post** (#198) is the run's `steps.thread_sources` (`scripts/rigor.py` `STEPS`): `flags` and `pause`
 take `--rigor <level>` and drop every key whose kind is outside it, after the signals are gathered and before the
-flags are built. Its `full` value holds all seven kinds, so nothing drops. The filter keys on the assess payload's
-`full_rules`, never on the sensitive signal (`design` is in the sources at every level, #206, so `--rigor` never
-drops a design flag): when it holds — a sensitive match, or a failed sensitive read, whose
+flags are built. Its `full` value holds all eight kinds, so nothing drops. The filter keys on the assess payload's
+`full_rules`, never on the sensitive signal (`design` and `highlight` are in the sources at every level, #206, #257,
+so `--rigor` never drops a design flag or a highlight): when it holds — a sensitive match, or a failed sensitive read, whose
 signal is empty — every kind is kept, and so is a payload with no `full_rules` key (a failure resolves upward). When
 `out-of-plan` drops, the triage inputs drop with it, so no file joins a batch or rides a thread. A pause reads the
 same filter over its phase's `assess`, after its own out-of-plan drop. A dropped kind is not a gate the run skipped: it posts nothing, and every
 existing thread still gates as §4–§5 say.
 
 A failed sensitive-path read has nothing to anchor, so it gets no flag. It still forces the merge gate to
-`ask`; at a review pause it goes in the review body.
+`ask`; at a phase review it goes in the review body.
 
 - **Out-of-plan exemptions** (#163). Two kinds of out-of-plan file get no `out-of-plan:` flag; each is reported
   in `flags`' `exempt` list as `{path, rule}`, and nothing else about it changes — `blast_radius.out_of_plan` and the
@@ -466,7 +473,7 @@ A failed sensitive-path read has nothing to anchor, so it gets no flag. It still
   itself, so the two lists agree unless one of the two runs' git reads fails (each failure is its notice).
 
 - **Anchoring** reads `git diff -U0` over the gated range (`origin/<base>...HEAD`, at `assess`'s merge base).
-  A review pause anchors on the PR's whole diff too — from the merge base of `origin/<base>` and the pushed
+  A phase review anchors on the PR's whole diff too — from the merge base of `origin/<base>` and the pushed
   head, never `assess`'s phase-scoped range — so an earlier pause's thread whose code this phase moved gets its
   successor rather than retiring, and GitHub accepts every line (it takes a
   review comment only on a line in the PR's diff).
@@ -580,7 +587,7 @@ A failed sensitive-path read has nothing to anchor, so it gets no flag. It still
   a successor and re-cuts no batch or sensitive group — design groups and the summary re-cut as on any run (#241) —
   and needs no `--assess` (the final pass runs no shipped-diff `assess`); with none of the design inputs (a hold) it
   gathers nothing and posts a body-only review naming the hold.
-  That review is a review pause, phase-stamped like any, with no Review card. Each `new` entry carries `target` (a
+  That review is a phase review, phase-stamped like any, with no Review card. Each `new` entry carries `target` (a
   design thread's, `null` on any other), `summary` (a design summary's hash, `null` on any other) and `design`
   (`{state, states, difference, differences}` on a design thread or group, `differences` its unexplained ones as
   `[{id, state, aspect, text}]`; `{explanations, covers}` on a summary, `covers` the explained differences with the ids
@@ -631,6 +638,29 @@ A failed sensitive-path read has nothing to anchor, so it gets no flag. It still
   is not applied there (splits are read on chain heads): the resolver's reply points the person to the chain
   head. A routine file whose own `out-of-plan:` chain head exists stays with that head. Members the leave
   rule keeps with no `routine` verdict this run carry `kind: null` in `members`.
+- **Highlights** (#257). A highlighted phase — one the plan marks `checkpoint: highlight · <category>` (a legacy
+  `pause`, or no key, reads the same), or one a warning sign or a raise turned into a highlight — asks a person to
+  look at its code through one **highlight thread**, keyed `highlight:<N>`. Its sites come from `--highlights`, on
+  `flags` and on `pause`: a file of lines, one per site, `<N> <path>:<line>[-<line>] — <what to look at>`
+  (`review_threads._HIGHLIGHT_RE`). The phase's first line that anchors (above) anchors its thread; every anchored
+  line's text reaches the payload's `highlights` entry (`{phase, f, path, subject, start_line, line, supersedes,
+  fallback, texts}`), so the thread body can name each place. A line that does not parse is `rejected` `bad-line`,
+  one whose path is not in the diff `not-in-diff`. On `pause` (the resolver), a line naming another phase or a path
+  outside the phase's shipped diff (the `--assess` payload's `changed_paths`) is `rejected` `not-in-phase`; and when
+  `--highlights` is given and no line for the phase anchors, the highlight anchors on the whole file of the first
+  path, sorted, of the shipped diff that is in the PR's diff with new-side lines, else the first in the diff at all
+  (`fallback: true`), so a highlighted phase posts its highlight thread whenever its shipped diff reads — a script
+  guarantee, never a prompt's; when no path is left to fall back on (an empty or unread `changed_paths`) and no live
+  head carries the key, the payload's `HIGHLIGHT_UNPOSTED` notice says the phase posts no highlight. Without `--highlights` a phase review posts no highlight,
+  and `--design-only` never does. On `flags` (the evaluator's backstop, `facts.highlights`) a line may name any
+  phase and nothing falls back: a rejected line is fixed and the call re-run, never dropped. A highlight matches as a
+  security key does (Idempotence): any live chain head carrying the same `highlight:<N>` matches wherever it is
+  anchored, so a re-run posts nothing; a superseded head matches only on its own file and takes its successor (a
+  site on another file then posts its own thread beside that successor, as a security key's does). It uses the ordinary hunk check (§6): an `accepted` highlight whose code a
+  later phase rewrites is superseded and its successor gates again. It is never hunk-grouped with another flag,
+  adds no signal to a file's sensitive grouping, is exempt from the cap as design threads are, and closes on the
+  `general` line (§2). Every `highlight:<N>` spec entry carries its own `phase`, `<N>` (§10), so the root is stamped
+  with the phase it highlights whoever posts it (§2).
 - **Cap.** At most `THREAD_CAP` (8) new threads per review. Over the cap, a file with several threads
   collapses them into one file thread (never the batch or a sensitive group, each one candidate, #181). If that is
   still over, threads are kept in priority order security > sensitive > judgment > out-of-plan > routine > plan (a
@@ -638,7 +668,7 @@ A failed sensitive-path read has nothing to anchor, so it gets no flag. It still
   `{key: routine, paths}` entry, a new group as one `{key: sensitive, pattern, paths}` entry, a rider beside its
   subject's as `{key, path, subject}`, and a security flag among them joins `unanchored_security`.
 - **Idempotence.** A flag matches a **chain head** — a trusted pipeline thread no successor names
-  (`superseded_by: null`) and no trusted review stamp retired (`retired: null`, §4), carrying a key of the same kind and path (the same `SEC-<n>` for security; a `routine`
+  (`superseded_by: null`) and no trusted review stamp retired (`retired: null`, §4), carrying a key of the same kind and path (the same `SEC-<n>` for security, the same `highlight:<N>` for a highlight, #257; a `routine`
   flag also matches an `out-of-plan:` key on its path, and a batch or group head only through its target set). A file
   signal matches on that alone, since it names a file, not a site; a site
   matches when it lies inside the head's range mapped to the gated head, a file head matching any site, and
@@ -663,7 +693,18 @@ A failed sensitive-path read has nothing to anchor, so it gets no flag. It still
 (`skills/evaluator/references/review-threads.md`). `review_threads.py pause` (#170) runs the same over a pause's
 signals bar the out-of-plan one (#218), after reading the threads itself at the pushed head (the resolver's prep read them before the push),
 and always writes the spec, carrying `phase`, when the read and the diff succeed; a failed read writes none
-(`REVIEW_THREADS_UNAVAILABLE`), since every flag would look new and reuse a live `F` id.
+(`REVIEW_THREADS_UNAVAILABLE`), since every flag would look new and reuse a live `F` id. Its payload's `waiting` is
+the count `/ctrl-freaq:review --phase <N>` will walk once the spec posts: the phase's waiting threads, less those a new
+thread supersedes or the run retires, plus every new entry whose **effective phase** is `<N>` — its own `phase` (a
+highlight's, #257), else the spec's — so a highlight of an earlier phase this run re-cut is walked under that earlier
+phase, never this one. `recut_highlights` (#257) lists those earlier phases, ascending: an accepted highlight whose
+code this phase moved gates again, and the phase-end announcement names each as a re-review.
+
+`review_threads.phase_changes(threads, shipped_phases)` (#257) is the read the resolver's changes round starts from,
+composed by `prep_resolver.py` as `facts.phase_changes` (Facts): one entry per shipped phase (a checked main
+`## Phase tracker` row) that has a pipeline thread stamped with that phase in `changes-requested`, neither `replaced`
+nor `retired`, ascending, each `{phase, threads: [{f, url, path}]}`. A highlight thread is one of these, and so is
+any other thread that phase's review posted. It reads state and writes nothing.
 
 ## 8. `## Out-of-plan changes`
 
@@ -735,10 +776,12 @@ before the first `gh` call, reports its hash in the receipt, and passes it as `-
   durable attachment, `review_threads.is_attachment_url` — `github.com/user-attachments/…` or the public
   `user-images.githubusercontent.com` host, within `design_record.allowed_capture_url`, never a signed
   `private-user-images` URL or another `github.com` page, and holding no whitespace, `(`, `)`, `<`, `>` or `|`. The
-  upload step writes only such URLs into a spec, so an upload outcome never makes the op refuse one. A spec without it stamps a byte-identical root.) `phase` (#170), a positive integer, is a resolver review pause's: the op stamps it on
-  the review and on every root, and the receipt reports it (`null` without). `retires` (#206), a non-empty list of
+  upload step writes only such URLs into a spec, so an upload outcome never makes the op refuse one. A spec without it stamps a byte-identical root.) `phase` (#170), a positive integer, is a resolver phase review's: the op stamps it on
+  the review and on every root, and the receipt reports it (`null` without). A thread entry's own `phase` (#257), a
+  positive integer validated the same way, is stamped on that root in place of the spec's: `flags` and `pause` write
+  it on every `highlight:<N>` entry, `<N>`, and on no other, so every other spec is byte-identical. `retires` (#206), a non-empty list of
   `F<n>` ids, goes on the review stamp only (§2), sorted and de-duplicated, and the receipt reports it (`[]`
-  without). `threads` may be empty only with `phase` or `retires` — every pause posts its review, so its anchorless
+  without). `threads` may be empty only with `phase` or `retires` — every phase review posts its review, so its anchorless
   triggers reach the PR, and a run that retired a thread posts the stamp that records it — and an empty list
   without either, a `phase` that is not a positive integer, or a `retires` entry that is not `F<n>`, is a usage
   error before any `gh` call, so the evaluator's rule — post only when a thread is new or a retirement is to be stamped — holds. `review_body` and each thread's `body` are **paths** to the text the model wrote.
@@ -813,9 +856,9 @@ which the evaluator never sees. One line per deviation:
   `reasons_trusted` value, on the same #144 terms: it is body text, and planted text would suppress a thread. A
   parsed entry is itself a trigger of the one association read, so a trusted author's PR whose only body
   record is this section still reads trusted. Untrusted, every deviation the check proposes gets its thread.
-- **Review pause.** The resolver leaves out of the pause's `plan-threads.txt` any deviation the PR body's
-  `## Decided deviations` already records, or the operator decided on a card this session, and lists it in the
-  pause review's body. The pause runs on this account's own PR, so no trust read applies.
+- **Phase review.** The resolver leaves out of its phase review's `plan-threads.txt` (#170; a review pause until
+  #257) any deviation the PR body's `## Decided deviations` already records, or the operator decided on a card this
+  session, and lists it in the phase review's body. The review runs on this account's own PR, so no trust read applies.
 
 Script-filtering `plan-threads.txt` by path was rejected: one file can carry a decided and an undecided deviation.
 
@@ -843,8 +886,8 @@ not open, the resolver with no continued PR or integration PR, and on its `--ref
   conversation entry carries its `retires` list.
 - `group` (`sensitive`, `design` (#241) or `null`) and `advisory` (a bool) are the root stamp's fields (§2, #181),
   read only on a trusted pipeline root whose keys carry them; `null` / `false` on every other thread. A gate reads `advisory` (§4).
-- `phase` is the review pause that posted the thread, from its trusted root stamp (§2, #170); `null` on an
-  evaluator thread and an operator one.
+- `phase` is the phase review that posted the thread, from its trusted root stamp (§2, #170), or, on a
+  `highlight:<N>` thread, `<N>`, whoever posted it (#257); `null` on any other evaluator thread and an operator one.
 - `target` is a design thread's record fingerprint, from its trusted root stamp (§2, #206), a design summary's
   included; `null` on every other thread. `summary` is a design summary's 12-hex hash (§2, #241), from a trusted root
   whose every key is `design-departure:` and which carries a `target`; `null` on every other thread, and it is what
@@ -872,11 +915,14 @@ not open, the resolver with no continued PR or integration PR, and on its `--ref
   decision}`: `decision` is the viewer's decision reply's value (§2), `null` on every other comment. `conversation_path` holds the PR's
   trusted top-level comments and review bodies, each `{kind, author, body, createdAt, url, marked, phase, state}`;
   a review body is `marked` on a review stamp by the viewer or a resolution-grade author (§2, §5), and `phase` is
-  a marked review's pause phase (`null` otherwise, #170).
+  a marked review's phase (`null` otherwise, #170).
 - `flags`' `new[]` entries (not a fact, the subcommand's payload) each carry `group`, `pattern`, `advisory` and
   `riders` (`[{path, subject, reason}]`, `reason` only when trusted, `[]` when none), as §7 defines them (#181), and
-  `target` / `design` (#206) and `summary` (#241); its payload also reports `unanchored_design` and
-  `uncovered_design` (§7).
+  `target` / `design` (#206) and `summary` (#241), and a `highlight:<N>` entry its own `phase` (#257); its payload
+  also reports `unanchored_design` and `uncovered_design` (§7), and `highlights` (§7 "Highlights", #257).
+- `facts.phase_changes` (the resolver's prep, #257) is `review_threads.phase_changes` over these threads and the PR's
+  checked main tracker rows (§7): `[]` with no PR read, and `[]` with a `PHASE_CHANGES_UNREAD` notice on a failed
+  read, which says nothing about whether a change was asked for.
 - `facts.decided_deviations` (the evaluator's prep) is §12's record and its trust value; it is separate from
   `facts.review_threads`.
 - A failed or partial read is `available: false` with `REVIEW_THREADS_UNAVAILABLE`, and no gate may approve

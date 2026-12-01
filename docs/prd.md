@@ -73,8 +73,9 @@ deterministic layer.
   handoff for the operator to run. The one sanctioned starter is the operator-invoked
   `coordinator` (§6.8), which starts stage sessions only on the operator's word, each in its own
   fresh session — and, on the operator's click, a review session (#172), the standalone review
-  tool run beside a resolver waiting at its Review card, which no stage ever starts — context
-  isolation, the reason for this rule, is unchanged.
+  tool run beside a resolver that keeps building past a highlighted phase (#257) or an evaluator
+  waiting at its `Threads` card, which no stage ever starts — context isolation, the reason for this
+  rule, is unchanged.
 - No multi-operator concurrency features beyond what git and GitHub natively enforce.
 - No stack-specific behavior in skills; stack knowledge lives only in consuming-repo
   configuration and gated integrations.
@@ -233,46 +234,47 @@ ground these are produced by implementation step S1. Lettered items are individu
     aspect it changes and the reason found after the design — which the build check reads, on a trusted PR
     body only, to tell an explained difference from an unexplained one. Its review loop's first
     round reads the PR's review threads and conversation, the trusted authors' text only, and after
-    the push it replies in each thread that round addressed; it opens threads only at a review pause
-    (§5.4(f)), posted like the evaluator's (§5.5(e)), and never resolves or unresolves one
+    the push it replies in each thread that round addressed; it opens threads only at a highlighted
+    phase's review (§5.4(f), #257), posted like the evaluator's (§5.5(e)), and never resolves or unresolves one
     ([`skills/_shared/review-threads.md`](../skills/_shared/review-threads.md)).
     None of these PR-side records but `## Decided deviations` and `## Design departures` is a §7 frozen
     artifact: each is defined by its contract file.
   - (f) Multi-phase issues ship their phases onto one PR, one push per phase, tracked in a
     `## Phase tracker` section of the PR body (§7). One session ships phases in turn — each with
-    its own push, tick, and review — until a phase checkpoint pauses, an operator phase, or the
-    last phase. A phase pauses when the plan marks it `checkpoint: pause` (naming its pause category, #219)
-    or sets no key, a warning
+    its own push, tick, and review — until an operator phase, the last phase, `--pause` or its context
+    rule ends it. A phase is **highlighted** (#257) when the plan marks it `checkpoint: highlight` (naming its
+    category, #219; a `pause` written before #257 reads as `highlight` with its category, so no posted plan needs
+    a revise) or sets no key, a warning
     sign fired during its pass, or its shipped diff raised its review level (a declared sensitive path,
     or the judgment of what the diff reaches); these signals only add
-    pauses. A seam only later phases of the same plan build on is not a pause category by itself: the plan
+    highlights. A seam only later phases of the same plan build on is not a highlight category by itself: the plan
     pins its shape, and the review loop, the final cumulative pass and the evaluator review it. Below `full`, `medium` and `light` keep the `checkpoint:` key and warning signs, a raise
     reaching either only on the `full` rules a sensitive path or a failed sensitive read puts the pass on. At both, a `budget` exit is a warning sign, named in the PR body as an override is, and
     reaches the operator through the S7 confirmation as one follow-up to re-check the fixes no later S5.1
     round checked; so is any defect the level leaves open unfixed (one the last permitted round could
-    not fix, or one a one-time review found), which reaches it there as its own follow-up. A pause raises a **review** — a human review is required before the next phase builds on
-    the shipped one: the session prints its summary of what changed, the decisions and deviations,
-    and what to check (each linked into the phase's Files view), and its handoff, then a `Review`
-    card offering **Reviewed, continue**, **Reviewed, changes required** (a fix round on the shipped
-    phase, from the card's notes and the trusted unresolved review threads, then the card again),
-    **Review with Claude** (#172; offered when the pause's review posted and threads wait on a person, with their count: it prints the phase-scoped
-    review command and its folder, which in a coordinator run the coordinator also offers to start as a
-    review session on the operator's click, and the card is asked again without it, the review's decisions reaching a
-    later **Reviewed, changes required** through the threads) and
-    **End session**. Session length is a separate rule the resolver applies to its own context usage,
-    measured against the host-reported auto-compact point: under 65% it may go on to the next phase
-    (after a review, only on **Reviewed, continue**); from 65% it finishes the current phase and
+    not fix, or one a one-time review found), which reaches it there as its own follow-up. A highlight never
+    stops the session — the operator accepts rework over a stop, since nothing deploys before merge (#257). The
+    resolver announces a highlighted phase as it starts it, naming its category and what to watch; after the push
+    it posts the phase's phase-stamped review with at least one merge-gating `highlight` review thread anchored on
+    that phase's diff (a script fallback anchors it on the phase's first shipped file when no named site is in the
+    diff), prints the phase-end line — the phase link, the thread count and the `/ctrl-freaq:review #<issue>
+    --phase <N>` command with its folder — and goes on. The operator answers when they choose: a thread on an
+    earlier shipped phase left `changes-requested` makes the next pass a **changes round** on that phase, based at
+    the pushed head, before any later phase builds, and a chat message mid-phase is acted on once the current fix
+    round commits, as changes-required notes on the phase it names. Neither raises a card. Session length is a
+    separate rule the resolver applies to its own context usage,
+    measured against the host-reported auto-compact point: under 65% it may go on to the next phase;
+    from 65% it finishes the current phase and
     ends; a reading from 90% taken mid-phase (after a review-loop round) stops it there, commits locally without pushing, records the phase as
     interrupted, and hands off to a resolver re-entry that resumes it. A host without a usage tool
-    ends the session at every review, with the review printed. An End answer or the host's question
-    timeout ends it, and the printed handoff stands. `--pause` ends the session after every phase
-    without asking.
+    runs to the last phase or an operator phase, as it does past a `continue` phase. `--pause` ends the session
+    after every phase, without a card.
     **The build check** (#206). When the plan cites an approved design record (its `## UI decisions`
     `Design target:` line, §5.3 (l)), it names the phase where the target's states first appear in the
-    real build on a `- Build check: phase <N>` line, and when that phase is not the last it pauses as
-    `checkpoint: pause · experience` (the `experience` pause category; a build-check phase that also falls
+    real build on a `- Build check: phase <N>` line, and when that phase is not the last it is highlighted as
+    `checkpoint: highlight · experience` (the `experience` category; a build-check phase that also falls
     in an earlier category names that one, and the check still runs, since it keys on the `Build check:`
-    line). At that pause the resolver captures the build's states the way the repo's
+    line). At that phase's review the resolver captures the build's states the way the repo's
     `<!-- ui-prototype -->` block says, and a context-blind sub-agent compares them with the trusted
     `<!-- ux-design:v1 -->` record's captures state by state at the block's declared fidelity, given the
     block's own prose on how this repo's prototypes are read (what is annotation, whether sample data is
@@ -284,29 +286,28 @@ ground these are produced by implementation step S1. Lettered items are individu
     `## Decided deviations` entry — or **unexplained**, per difference and never per state, and a script
     enforces the coverage, so a difference no explanation clearly covers, or any unread input, is
     unexplained. The explained differences post as one design **summary** thread the operator approves
-    once; each unexplained one is a `design` review thread on the pause's review (states whose differences
-    sit on one site sharing one **design group** thread), while the Review card's brief lists each state's
-    explained and unexplained differences with both captures. Each design
+    once; each unexplained one is a `design` review thread on the phase's review (states whose differences
+    sit on one site sharing one **design group** thread), while the phase-end announcement lists each state's
+    explained and unexplained differences with both captures, and the session keeps building. Each design
     thread shows the record's capture and the build's side by side as images GitHub renders, with the difference
     as the caption (#237): before the review posts, the build's capture — and a record capture held as a repo
     path — is uploaded through one script-written PR comment, idempotent per head, target, state and side, and a
     capture whose upload does not land keeps a labelled fallback (the build's local path, the record file linked
     at the judged head) without blocking or retiring the thread, the run naming each one. When the
     build-check phase is the last or only one, the comparison runs at the resolver's final pass instead,
-    after the push: its threads post as a phase-stamped **design-only review**, which is a review pause by
-    this definition, raises no Review card and holds nothing, so the last phase still ends with the ready
-    flip. When the comparison cannot run (the plan's target is not the record that stands, the repo
+    after the push: its threads post as a phase-stamped **design-only review**, which posts no highlight
+    thread and holds nothing, so the last phase still ends with the ready flip. When the comparison cannot run (the plan's target is not the record that stands, the repo
     declares no `<!-- ui-prototype -->` block or a block with no readable `**Fidelity:**` level, or a step
-    fails), no design thread posts and the pause's
-    review, its card, or the final pass's body-only design review and session summary name the reason and its
+    fails), no design thread posts and the phase's
+    review and its end announcement, or the final pass's body-only design review and session summary, name the reason and its
     route (the planner for a revised record or a build-check phase the plan cannot place, the designer for an unapproved or missing one, setup for no block or no level — a missing or a malformed line); none adds a stop.
     There is no default level, so a repo whose block predates the line holds every design check until setup
     is re-run and its owner records one (#241).
-    Design threads post at every rigor level. A reusable UX convention the operator states in the
-    design-check Review card's notes files at once, on a consent card, as the same ui-design doc
-    follow-up the designer offers (§5.7(g);
-    [`skills/resolver/references/phase-continuation.md`](../skills/resolver/references/phase-continuation.md) §4.4),
-    since a later checkpoint may never come.
+    Design threads post at every rigor level. A reusable UX convention the operator states while reviewing a
+    design item, or any item of the build-check phase's `--phase` review walk, files at once, on the review
+    tool's `Convention` consent card, as the same ui-design doc follow-up the designer offers (§5.7(g);
+    [`skills/review/playbooks/review-flow.md`](../skills/review/playbooks/review-flow.md) §2a), since a later
+    review may never come.
   - (g) Comment-only outcomes are supported without code changes.
   - (h) When the plan does not survive contact with the code, re-routes to the planner or
     drafter with the evidence.
@@ -330,8 +331,11 @@ ground these are produced by implementation step S1. Lettered items are individu
     carried unchanged to the gated head, on a PR the evaluator's own account opened. It posts the code
     most worth a look — sensitive-path matches, files outside the plan, sites the blast-radius
     judgment cites, open security findings — as review threads at the gated head, chosen by script and
-    capped. Which kinds post follows the rigor level (§5.4(e)): `medium` drops the blast-radius judgment's
-    sites, and `light` keeps only open security findings and design differences and drops the triage below; at either level a
+    capped. It also posts, uncapped and at every rigor level, a `highlight` thread for each phase the plan
+    highlights that shipped with none (a resolver session that crashed or ran out of context before its phase
+    review posted one, or one whose highlighted file has since left the diff), never duplicating one the resolver
+    posted, and none for a phase a pre-#257 pause review already covered (#257). Which kinds post follows the rigor level (§5.4(e)): `medium` drops the blast-radius judgment's
+    sites, and `light` keeps only open security findings, design differences and highlights and drops the triage below; at either level a
     sensitive-path match, or another author's PR whose author is not trusted, runs on `full` rules, and the gate itself is unchanged. Files outside the plan that the plan named by a unique basename, or that the repo marks
     generated at both base and head, get no thread; the rest that a triage sub-agent calls routine (a test,
     fixture or mechanical fallout of planned code) share one batched thread a person still resolves, and a
@@ -340,7 +344,7 @@ ground these are produced by implementation step S1. Lettered items are individu
     can let a file merge unacknowledged, the cost accepted to spare the operator acknowledging test churn; a
     fallout member keeps a batch gating, and an advisory batch with a change request still soft-rejects.
     A batch is re-checked on every evaluator run with a readable triage, so one that stops being all tests and
-    fixtures gates again; a review pause opens no out-of-plan or batch thread and re-cuts no batch (#218). A test the triage ties to another out-of-plan file rides that file's new thread, and files whose
+    fixtures gates again; a resolver phase review opens no out-of-plan or batch thread and re-cuts no batch (#218). A test the triage ties to another out-of-plan file rides that file's new thread, and files whose
     only signal is a sensitive-path match share one thread per declared pattern; a per-file thread posted
     before that is never folded into one (#181). It never approves until every gating thread is
     accepted with its code unchanged since — resolved by a trusted account, or answered by the operator's
@@ -371,7 +375,7 @@ ground these are produced by implementation step S1. Lettered items are individu
     with nothing untrusted dropped, so a failed
     step never drops an approval. Each unexplained
     difference is a `design` review thread (states on one site sharing one design group thread) showing
-    both captures side by side, the build's uploaded as at the resolver's pause (§5.4(f), #237). An unexplained
+    both captures side by side, the build's uploaded as at the resolver's phase review (§5.4(f), #237). An unexplained
     difference clears with a fix (a later comparison at the same target reports the state matching, which
     retires it), with a departure the resolver declares when the operator answers that the build is right (the
     next check classifies it explained, retiring its thread and moving it to the summary), or
@@ -589,11 +593,13 @@ replies in review threads and follow-up issues through the drafter.
   worktree list (never from a session's note), writes each stage's brief, and starts every stage
   in its own fresh session, in the folder that stage must run in, only on the operator's word in
   its own chat; where the host has no session-start tool it prints the command and the folder
-  instead. When a resolver's Review card or an evaluator's `Threads` card answer **Review with Claude** sends a
-  `review requested:` update, it offers the same one-click start for that review session (#172) in that
-  stage's worktree: the standalone review tool, not a stage, so its stage set is unchanged; it runs beside
-  the waiting stage, and the coordinator never answers that stage's card. When a resolver session ends still owing a
-  review, a `review owed:` update makes that review the first button of the next step, ahead of the next session. It opens, syncs and closes work workspaces through the workspace tools' own logic as
+  instead. When a resolver highlights a phase and keeps building, its `highlight:` update (#257) becomes a
+  non-blocking one-click start for that phase's review session in the issue's worktree: each update gets its own
+  button, none is held, and one the operator skips loses nothing, since the phase's threads still gate the
+  evaluator. When an evaluator's `Threads` card answer **Review with Claude** sends a `review requested:` update, it
+  offers the same one-click start (#172), and starts no stage for that issue while that review runs. Either is the
+  standalone review tool, not a stage, so its stage set is unchanged; it runs beside the resolver or the waiting
+  evaluator, and the coordinator never answers a stage's card. It opens, syncs and closes work workspaces through the workspace tools' own logic as
   routine steps, per the §6 preamble; checks each stage's claims (merge, PR state, issue state)
   against GitHub; and shows a card when a stage's relayed handoff disagrees with GitHub. A planner
   handoff that detours to the designer (§5.7) is followed like the researcher re-route: the designer
@@ -666,10 +672,12 @@ replies in review threads and follow-up issues through the drafter.
   operator was shown; File as follow-up files one issue through the drafter and records the thread
   accepted (dismissed, for a security item) naming it. It never resolves a thread, and ends with a plain
   summary that names the resolver as the next command when any thread now requests changes.
-  `--phase <P>` (#172) reviews only the threads phase `<P>`'s resolver review pauses posted, shows that
-  pause's review bodies as context that ask for no decision, and ends its summary by pointing a change
-  request at **Reviewed, changes required** on the resolver's Review card, the resolver re-entry being the
-  fallback once that card has closed.
+  `--phase <P>` (#172) reviews only the threads stamped with phase `<P>` — that phase's review and its
+  highlight thread, wherever posted (#257) — shows that phase review's body as context that asks for no
+  decision, and ends its summary by pointing a change request at the resolver's next pass, which runs a
+  changes round on that phase before it builds further. It runs beside a resolver that is still building and
+  pushing: its checkout may be ahead of the PR head, and it still judges at the PR head, so a later push
+  supersedes an accepted thread whose code it changes rather than invalidating a recorded decision (#257).
   (Appended after §6.9, for the same reason.)
 
 ## §7 Persisted artifacts (the compatibility contract)
@@ -679,7 +687,7 @@ an artifact written by a v1 skill is consumed correctly by its v2 counterpart, a
 
 | Artifact | Where it lives |
 |---|---|
-| `<!-- implementation-plan:v1 -->` plan comment — since 4.35.0 the main one of three; its `<!-- implementation-plan-part:v1:build -->` / `:references -->` parts carry the build and citation sections, and only the pipeline's own preps reassemble them (a reader of the main comment alone sees stub links); since #97 it may carry an additive `## Review level` section, and a plan without one is reviewed at `high` (at `full` rigor; `medium` reviews it at `medium` and `light` at `low`, #198); since #205 its `## UI decisions` may open with an additive `- Design target: <record url> · fingerprint <12 hex> · approved <YYYY-MM-DD>` line citing an approved design record, which `design_record.cited_target` reads; since #219 a phase's `checkpoint: pause` may name a pause category (`pause · <category>`); a `pause` naming none still parses and pauses; a reader older than 5.14.0 refuses a plan carrying a category (`PHASES_MALFORMED`); since #206 the `Design target:` line may be followed by an additive `- Build check: phase <N>` line naming the phase whose build is compared with the record, which `design_record.cited_check` reads, and the category set includes `experience`, which a reader older than the release carrying #206 refuses (`PHASES_MALFORMED`) | issue comment |
+| `<!-- implementation-plan:v1 -->` plan comment — since 4.35.0 the main one of three; its `<!-- implementation-plan-part:v1:build -->` / `:references -->` parts carry the build and citation sections, and only the pipeline's own preps reassemble them (a reader of the main comment alone sees stub links); since #97 it may carry an additive `## Review level` section, and a plan without one is reviewed at `high` (at `full` rigor; `medium` reviews it at `medium` and `light` at `low`, #198); since #205 its `## UI decisions` may open with an additive `- Design target: <record url> · fingerprint <12 hex> · approved <YYYY-MM-DD>` line citing an approved design record, which `design_record.cited_target` reads; since #219 a phase's `checkpoint: pause` may name a pause category (`pause · <category>`); a `pause` naming none still parses; a reader older than 5.14.0 refuses a plan carrying a category (`PHASES_MALFORMED`); since #257 `highlight` (`highlight · <category>`, or bare) is a `checkpoint:` value too, which the planner writes, and a persisted `pause` reads as `highlight` with its category — a highlight, never a stop — so no posted plan needs a revise; a reader older than 5.27.0 refuses a plan carrying `highlight` (`PHASES_MALFORMED`); since #206 the `Design target:` line may be followed by an additive `- Build check: phase <N>` line naming the phase whose build is compared with the record, which `design_record.cited_check` reads, and the category set includes `experience`, which a reader older than the release carrying #206 refuses (`PHASES_MALFORMED`) | issue comment |
 | `<!-- implementation-plan-shipped:v1:phase:<N> -->` shipped-phase record, one comment per shipped phase, keyed (PR, phase) — legacy since 4.35.0: no longer written, read until the plan's next revise folds it back | issue comment |
 | `<!-- issue-research:v1 -->` dossier comment | issue comment |
 | `<!-- ux-design:v1 -->` design record — the operator-approved user-interface design: `Prototype:`, the `## States` lines with one capture each, `Approval:` (designer-written, #204; read through `scripts/design_record.py`; `skills/_shared/design-record.md`); since #227 `Prototype:` may name an adopted existing file as `` `<path>` — existing, read at `<branch>@<sha>` ``, free text the grammar already accepts; since #241 each state line is read as the intent agreed before planning and its capture as an illustration of it to the `ui-prototype` block's declared fidelity, the record's grammar unchanged | issue comment |

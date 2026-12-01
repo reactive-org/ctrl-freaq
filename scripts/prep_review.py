@@ -24,7 +24,12 @@ The target is the issue; the PR is the open PR whose head is the checkout's bran
     pause      {phase, reviews: [{url, created_at, head, body_path}]} | null — null without `--phase`, or when
                the threads were not read (no open PR, or `review.available` false)
     outside_phase  the count of listed threads not in phase `<P>` | null (the same three cases)
-    design     `design_record.design_fact` for the issue (#206), which a design thread's card reads
+    design     `design_record.design_fact` for the issue (#206), which a design thread's card reads, and whose
+               `check_phase` says which `--phase` walk is the build-check phase's (#257, convention capture)
+    ui_design  [{path, authority, summary, present, kind, members}] — the `role: ui-design` doc-catalogue entries at
+               the asserted checkout, in declaration order: a `Convention` card's target doc (#257,
+               `skills/_shared/follow-up-filing.md` "UX conventions"); `[]` with no catalogue (its
+               `DOC_CATALOGUE_ABSENT` notice is not forwarded — "none declared" says it) and on --refresh
     scratch
 
 **Facts by script, meaning by model** (CLAUDE.md). Which threads wait on a person, their order and the
@@ -32,11 +37,18 @@ code each one shows are derived here, from `review_threads.read_threads` — the
 on, so the tool sees exactly the states that gate approval (`skills/_shared/review-threads.md` §4). The
 brief, the discussion and the operator's answer are the model's and the operator's.
 
-**The judged head.** The checkout must sit at exactly the PR head (`workspace._build_attach` with
-`require_exact_remote_sha`, the evaluator's rule), and `review.head` = that head is the commit the threads
-are judged at, the commit every excerpt is cut at, and the `--head` of every decision reply: a decision
-holds for the code the operator was shown and no later code (§6, §10). `--refresh --head <sha>` (the
-playbook's closing re-read) keeps the branch check, skips the exact-head check, and judges at `--head`, which
+**The judged head.** The checkout must sit at the PR head or ahead of it (`workspace._build_attach` with
+`expected_remote_sha`, the resolver's rule, #257): a review session shares the issue's worktree with a resolver that
+keeps building, so local commits not yet pushed pass, and a checkout behind or diverged from the PR head is still
+`WORKSPACE_MISMATCH`. `review.head` is the PR head (`headRefOid`) whatever the checkout holds beyond it: the commit
+the threads are judged at, the commit every excerpt is cut at, and the `--head` of every decision reply, so a decision
+holds for the code the operator was shown and no later code (§6, §10). Excerpts, links and the thread read are git
+reads of commits, so the resolver's unpushed work changes nothing they show. Two reads take the working tree: the
+`<!-- ui-prototype -->` block (`design_record.read_block`, as every marker block is read) and a design item's record
+capture named by a repo path (`design_record.copy_capture`). Both are design-stage inputs the build does not edit, so
+an unpushed edit to one would reach the design fact or the comparison page, never a thread's code. A later push that
+moves an accepted hunk supersedes the decision through the reader's hunk-unchanged-since-reply rule. `--refresh --head <sha>` (the
+playbook's closing re-read) keeps the branch check, skips the at-or-ahead-of-head check, and judges at `--head`, which
 must be a commit in the checkout: a missing one would read every pipeline thread as moved (`superseded`) and
 report that nothing waits, so it is a hard failure instead.
 No setup hooks run: the tool builds and tests nothing.
@@ -44,7 +56,7 @@ No setup hooks run: the tool builds and tests nothing.
 **Selection** (`is_waiting`): a thread is an item when it is not `replaced` or `retired` and is `unreviewed`, or an
 `operator-thread` with `pending_reply` (the resolver answered; a person is still to look). Every other
 thread is counted once in `left_out`. **Order** (`rank`, `order_items`): the lowest rank among a thread's
-keys — security 1; design, design-departure (#241), sensitive, judgment 2; plan 3; out-of-plan 4; a thread with no known key 5 (an operator thread, or the flagless successor of a human-rooted one); routine 6 — then
+keys — security 1; design, design-departure (#241), highlight (#257), sensitive, judgment 2; plan 3; out-of-plan 4; a thread with no known key 5 (an operator thread, or the flagless successor of a human-rooted one); routine 6 — then
 an advisory batch after every other thread of its rank (#181), then `F<n>`, then `O<n>`.
 
 **The template lines** (#181, `template_lines`): `what_to_decide` / `impact` are the text after the thread
@@ -54,12 +66,14 @@ carries `**For users:**` in place of `**Impact:**`; `impact` reads it when no `*
 expiry, since those roots live on open PRs. `advisory` and `group` are
 `read_threads`' stamp fields.
 
-**Phase mode** (`--phase <P>`, #172): the review of one resolver review pause. `in_phase` filters the threads
-before selection, so `items`, their `seq` / `of` and `left_out` count phase `<P>`'s threads only: a thread is in
-phase `<P>` when its root stamp's `phase` is `<P>` — a changes-required re-raise's successors carry the same
-phase, a later pause's successor its own, and an operator or evaluator thread none, so neither is selected.
-`outside_phase` counts the rest. `pause_reviews` stages that pause's review bodies, which hold its anchorless
-triggers, as context: every marked review in the trusted conversation stamped with phase `<P>`, in posting order,
+**Phase mode** (`--phase <P>`, #172): the review of one resolver phase review (#257; a review pause before it).
+`in_phase` filters the threads before selection, so `items`, their `seq` / `of` and `left_out` count phase `<P>`'s
+threads only: a thread is in phase `<P>` when its root stamp's `phase` is `<P>` — a changes-required re-raise's
+successors carry the same phase, a later phase review's successor its own, and an operator thread or an evaluator
+thread none, so neither is selected. A `highlight:<N>` thread is the exception (#257): it is stamped with the phase
+`<N>` it highlights whoever posted it, the evaluator's backstop and a successor a later phase review re-cut included,
+so the walk of phase `<N>` selects it. `outside_phase` counts the rest. `pause_reviews` stages that phase review's
+bodies, which hold its anchorless triggers, as context: every marked review in the trusted conversation stamped with phase `<P>`, in posting order,
 after its marker and stamp lines. A body that is unmarked or untrusted never appears, since `read_threads` lists
 only trusted entries and sets `phase` only on marked ones (SEC-3). No match is a `PAUSE_REVIEW_NOT_FOUND`
 notice. Without `--phase` the run is the full-PR review, the three facts `null`.
@@ -114,6 +128,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import branching  # noqa: E402
 import compare_page  # noqa: E402  (a design item's comparison page, #237)
 import design_record  # noqa: E402  (a design thread's card: whether an `accept` clears it, #206)
+import doc_catalogue  # noqa: E402  (the `Convention` card's target doc, #257)
 import gh_gather  # noqa: E402
 import gh_pr_gather  # noqa: E402
 import plan_parts  # noqa: E402
@@ -133,8 +148,9 @@ MEMBER_LINES = 12
 # flagless successor of a human-rooted one) carries no pipeline risk signal, so it goes just before the batch.
 # Not §7's cap order, which is the evaluator's posting priority.
 # A design summary's `design-departure:` keys (#241) rank with the design threads whose differences it explains.
-KEY_RANKS = {"security": 1, "design": 2, "design-departure": 2, "sensitive": 2, "judgment": 2, "plan": 3,
-             "out-of-plan": 4, "routine": 6}
+# A highlight (#257) ranks with them too: a phase's own request that a person look at its code.
+KEY_RANKS = {"security": 1, "design": 2, "design-departure": 2, "highlight": 2, "sensitive": 2, "judgment": 2,
+             "plan": 3, "out-of-plan": 4, "routine": 6}
 OPERATOR_RANK = 5
 
 LEFT_OUT_KEYS = ("replaced", "retired", "changes-requested", "superseded", "accepted", "operator_awaiting_resolver")
@@ -753,8 +769,24 @@ def _plan_fact(envelope, issue, scratch):
     return {"present": True, "body_path": str(staged)}, notices, None
 
 
-def _pause_fact(conversation_path, phase, scratch):
-    """``(pause, notices)``: phase ``phase``'s pause reviews, each body staged after its marker and stamp."""
+UI_DESIGN_ROLE = "ui-design"
+
+
+def ui_design_fact(checkout):
+    """The ``role: ui-design`` doc-catalogue entries at ``checkout``, in declaration order (#257): the target doc a
+    `Convention` card names. The catalogue read's only notice, `DOC_CATALOGUE_ABSENT`, is dropped: an empty list
+    already says the repo declares none."""
+    entries, _notices = doc_catalogue.read_catalogue(checkout)
+    keys = ("path", "authority", "summary", "present", "kind", "members")
+    return [{key: entry.get(key) for key in keys} for entry in entries if entry.get("role") == UI_DESIGN_ROLE]
+
+
+def _pause_fact(conversation_path, phase, scratch, threads=(), truncated=False):
+    """``(pause, notices)``: phase ``phase``'s phase reviews (pause reviews before #257), each body staged after its
+    marker and stamp. ``threads`` are the phase's threads, ``truncated`` the thread read's flag: with no review found,
+    the `PAUSE_REVIEW_NOT_FOUND` notice names why when the threads say — a phase whose only thread is its
+    `highlight:<P>` thread posted outside a phase review (the evaluator's backstop, or a successor a later phase review
+    re-cut) has no phase review to find, which is no truncated read (#257)."""
     conversation = json.loads(Path(conversation_path).read_text(encoding="utf-8")) if conversation_path else []
     reviews = []
     for k, entry in enumerate(pause_reviews(conversation, phase), start=1):
@@ -765,9 +797,16 @@ def _pause_fact(conversation_path, phase, scratch):
                         "head": (review_threads.parse_stamp(body) or {}).get("head"), "body_path": str(staged)})
     notices = []
     if not reviews:
-        notices.append("%s: no review in this read of the PR carries phase %d's pause stamp (a truncated read or "
-                       "an author who can no longer mark drops one); the review shows no pause context"
-                       % (PAUSE_REVIEW_NOT_FOUND, phase))
+        highlighted = any(review_threads.highlight_key_phase(t.get("flags")) == phase for t in threads or ()
+                          if isinstance(t, dict))
+        if highlighted and not truncated:
+            notices.append("%s: no review in this read of the PR carries phase %d's stamp; its highlight thread was "
+                           "posted outside a phase review (the evaluator's backstop, or a later phase review's "
+                           "re-post), so there is no phase-review context to show" % (PAUSE_REVIEW_NOT_FOUND, phase))
+        else:
+            notices.append("%s: no review in this read of the PR carries phase %d's stamp (a truncated read or "
+                           "an author who can no longer mark drops one); the review shows no phase-review context"
+                           % (PAUSE_REVIEW_NOT_FOUND, phase))
     return {"phase": phase, "reviews": reviews}, notices
 
 
@@ -839,6 +878,7 @@ def build_review(issue, repo, scratch_dir, cwd=None, refresh=False, head=None, e
             record, design_record.read_block(ws["path"]) if not refresh else None, plan_body),
         "pause": None,
         "outside_phase": None,
+        "ui_design": ui_design_fact(ws["path"]) if not refresh else [],
         "scratch": str(scratch),
     }
     if found is None:
@@ -848,11 +888,11 @@ def build_review(issue, repo, scratch_dir, cwd=None, refresh=False, head=None, e
     if decision is not None:
         return None, notices, decision
 
-    # 4) The judged head: exactly the PR head (the evaluator's rule), or `--head` on the closing re-read.
+    # 4) The judged head: the PR head, the checkout at it or ahead of it (#257: the resolver's unpushed commits), or
+    #    `--head` on the closing re-read. Behind or diverged is still `WORKSPACE_MISMATCH`.
     if not refresh:
         ws, _ws_notices, decision = workspace._build_attach(
-            checkout, pr_facts["headRefName"], run_hooks=False,
-            expected_remote_sha=pr_facts["headRefOid"], require_exact_remote_sha=True)
+            checkout, pr_facts["headRefName"], run_hooks=False, expected_remote_sha=pr_facts["headRefOid"])
         if decision is not None:
             return None, notices, decision
         payload["workspace"] = ws
@@ -884,7 +924,8 @@ def build_review(issue, repo, scratch_dir, cwd=None, refresh=False, head=None, e
         kept = [(t, s) for t, s in pairs if in_phase(t, phase)]
         payload["outside_phase"] = len(pairs) - len(kept)
         threads, stored = [t for t, _ in kept], [s for _, s in kept]
-        payload["pause"], pause_notices = _pause_fact(threads_fact.get("conversation_path"), phase, scratch)
+        payload["pause"], pause_notices = _pause_fact(threads_fact.get("conversation_path"), phase, scratch,
+                                                      threads, bool(threads_fact.get("truncated")))
         notices.extend(pause_notices)
     _paths, merge_base, error = sensitive_paths.changed_paths(git_root, pr_facts["baseRefName"], head)
     if error is not None:
@@ -906,7 +947,8 @@ def main(argv):
     parser.add_argument("--head", default=None,
                         help="with --refresh: the opening run's full 40-character review.head, a commit in the checkout")
     parser.add_argument("--phase", default=None,
-                        help="phase mode: only the threads phase <P>'s review pause posted, with its review body")
+                        help="phase mode: only the threads stamped with phase <P> (its phase review's, and a "
+                             "highlight of phase <P>), with that phase review's body")
     parser.add_argument("--scratch-dir", default=None, help="scratch dir (default: /tmp/gh-review-<issue>)")
     parser.add_argument("--cwd", default=None, help="the checkout to assert, and the gh calls' working directory")
     args = parser.parse_args(argv)

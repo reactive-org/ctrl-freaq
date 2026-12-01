@@ -40,7 +40,7 @@ artifact and no package manager. The "source" is:
   captures, #237 — import-only, composed by `prep_review.py`), `rigor.py` (the rigor level `full` / `medium` / `light` and its step table,
   `facts.rigor` — import-only, composed by the planner, resolver, evaluator and coordinator preps, #198), `review_guidance.py` (the consuming repo's owner-written
   `<!-- issue-resolver-review-guidance -->` block, its reviewer flags neutralised — composed by
-  `prep_resolver.py` for the reviewer's `<context>` and by `prep_setup.py`), `blast_radius.py` (the review level per loop pass — the resolver's, and the evaluator's S4.6 signals), `phase_review.py` (the resolver's context-usage rule and its Review card's per-file links, #155), `review_threads.py` (the PR's review threads: the read the three preps compose — the evaluator's, the resolver's and `prep_review.py`'s — the evaluator's `flags`, the resolver's review-pause `pause`, #170, and the thread-cited security dismissal check, #145), `concurrency.py` (an epic plan's concurrency declaration read into per-story gates — import-only, composed by `prep_coordinator.py`), `board_history.py` (the board's `history` fact: one batched `gh api graphql` read per coordinator prep and the pure builders that order its points, the `workspace-opened` point read from the branch's local reflog, and the scratch-dir `history-cache.json` that serves closed stories' lines so a repeat prep queries only open stories and their PRs, read back only when the current user owns the file and its directory and every point's `source` is in the closed `SOURCES` set and its `at` in GitHub's shape (SEC-1 on PR #175: the scratch dir is a fixed `/tmp` path) — import-only, composed by `prep_coordinator.py`, #156, #157), and `scripts/pipelib/` (envelope, the atomic text-file write both `write_envelope` and `board_history.save_cache` go through (#183), spill, decision codes, platform limits, hashing, the locked-down subprocess
+  `prep_resolver.py` for the reviewer's `<context>` and by `prep_setup.py`), `blast_radius.py` (the review level per loop pass — the resolver's, and the evaluator's S4.6 signals), `phase_review.py` (the resolver's context-usage rule and its phase-end line's per-file links, #155), `review_threads.py` (the PR's review threads: the read the three preps compose — the evaluator's, the resolver's and `prep_review.py`'s — the evaluator's `flags`, the resolver's phase-review `pause`, #170, its highlight threads and `phase_changes`, #257, and the thread-cited security dismissal check, #145), `concurrency.py` (an epic plan's concurrency declaration read into per-story gates — import-only, composed by `prep_coordinator.py`), `board_history.py` (the board's `history` fact: one batched `gh api graphql` read per coordinator prep and the pure builders that order its points, the `workspace-opened` point read from the branch's local reflog, and the scratch-dir `history-cache.json` that serves closed stories' lines so a repeat prep queries only open stories and their PRs, read back only when the current user owns the file and its directory and every point's `source` is in the closed `SOURCES` set and its `at` in GitHub's shape (SEC-1 on PR #175: the scratch dir is a fixed `/tmp` path) — import-only, composed by `prep_coordinator.py`, #156, #157), and `scripts/pipelib/` (envelope, the atomic text-file write both `write_envelope` and `board_history.save_cache` go through (#183), spill, decision codes, platform limits, hashing, the locked-down subprocess
   runner, the hook runner, the thread read-back, and `trust` — the one `OWNER` / `MEMBER` / `COLLABORATOR`
   author rule shared by the loop-comment readers, the resolver's resume seed and the security-dismissal
   check, #139, by every reader of a pipeline marked comment — plan, plan part, shipped-phase record,
@@ -148,10 +148,15 @@ takes each item's **What to decide** and **Impact** verbatim from a pipeline roo
 file a batch, a sensitive group or a file with its riders covers, one link each; for a design item, #237, it reads both captures from
 the counted root's captures line, stages them — an uploaded one through `design_record.fetch_capture`'s allowlist, a
 repo path from the checkout, a local path never — and writes a side-by-side page with Flip and Overlay controls through
-the import-only `scripts/compare_page.py`, which the walk opens in the host's browser pane or names). It records each card answer at once as a decision
-reply (`gh_persist.py review-reply --decision`), never resolves a thread, and ends with a plain summary.
-`--phase <P>` (#172) scopes it to one resolver review pause: the threads whose root stamp carries that phase,
-with the pause's review bodies as context, and a summary that points a change request at the resolver's Review card.
+the import-only `scripts/compare_page.py`, which the walk opens in the host's browser pane or names). Its writes are
+card answers only: each card answer at once as a decision reply (`gh_persist.py review-reply --decision`), a **File as
+follow-up** answer's issue through the drafter proxy, and — on a design item or any item of the build-check phase's
+`--phase` walk — a reusable UX convention the operator states, filed on its `Convention` consent card as the ui-design doc
+follow-up (#257, `playbooks/review-flow.md` §2a); it never resolves a thread, and ends with a plain summary.
+`--phase <P>` (#172) scopes it to one resolver phase review: the threads whose root stamp carries that phase (a
+`highlight:<P>` thread wherever posted, #257), with that review's body as context, and a summary that points a change
+request at the resolver's next pass, whose changes round reads it. Its prep accepts a checkout at or ahead of the PR
+head (#257: it runs beside a resolver still building and pushing) and still judges at the PR head.
 The two workspace tools are the
 v3 operator-owned lifecycle: the operator runs `workspace-open <issue>` between planning and
 resolving (linked branch + worktree + setup hooks), **starts the resolver and evaluator sessions
@@ -167,11 +172,13 @@ session's note, and names the next command and the absolute folder it runs in. I
 in its **own fresh session** in that folder, only on the operator's word in its own chat (a host
 rule: a session start is refused on a turn another session's event started, so every start is the
 operator's click); where the host has no session-start tool it prints the command and folder
-instead. A **Review with Claude** answer on a resolver's Review card or an evaluator's `Threads` card sends a `review requested:` milestone update, which the
-coordinator turns into the same one-click start for a review session (#172) in `routes.review`, that stage's
-worktree: the standalone review tool, never a stage, so `STAGES` and `derive_stage` are unchanged; it runs
-beside the waiting stage (or, on a resolver's `review owed:` update when its session ends still owing the review, as the first button ahead of the next session, never beside it), counts for the close guard and the archive point, and gets its own brief
-(`stage-brief.md` "The review brief"). A planner handoff that names `/ctrl-freaq:designer` is a re-route the
+instead. A resolver's `highlight:` milestone update (#257: it highlighted a phase and kept building) and a **Review
+with Claude** answer on an evaluator's `Threads` card, which sends a `review requested:` update, each become the same
+one-click start for a review session (#172) in `routes.review`, that stage's worktree: the standalone review tool,
+never a stage, so `STAGES` and `derive_stage` are unchanged. A highlight's button is non-blocking — the resolver never
+waits for it, each update gets its own and none is held (`review owed:` retired with the Review card) — while the
+evaluator's review runs beside its waiting card and holds that issue's next stage. Either counts for the close guard
+and the archive point, and gets its own brief (`stage-brief.md` "The review brief"). A planner handoff that names `/ctrl-freaq:designer` is a re-route the
 relay carries, like the researcher's: the coordinator starts the designer in `routes.designer` (#205) — the
 unit's own worktree when one is open, else the project root, never the epic worktree. When the
 `<!-- ui-prototype -->` block puts the prototype on the issue's branch, the planner's handoff names
@@ -459,9 +466,11 @@ per [architecture.md §7](docs/architecture.md)'s mapping table).
   <findings>` (#100) is an always-`ok` post-staging check with no decision code: it compares the security
   pass's `Covered:` block with the staged `git diff --name-only` list and reports `covered` / `uncovered` /
   `extra`, so the model never does the set difference (`skills/_shared/security-review.md` step 1). Each phase
-  `phases` parses carries `checkpoint` (`pause` / `continue` / `None`) and, since #219, `checkpoint_category` — the
-  pause category a `checkpoint: pause · <category>` line names, from the closed `PHASE_CHECKPOINT_CATEGORIES`
-  (`None` on a bare `pause`, which still parses and pauses; an unknown category is `PHASES_MALFORMED`). `phases` also reports the staged body's `size`
+  `phases` parses carries `checkpoint` (`highlight` / `continue` / `None`) and, since #219, `checkpoint_category` — the
+  category a `checkpoint: highlight · <category>` line names, from the closed `PHASE_CHECKPOINT_CATEGORIES`
+  (`None` on a bare `highlight`; an unknown category is `PHASES_MALFORMED`). Since #257 the planner writes `highlight`,
+  and a legacy `pause` / `pause · <category>` parses as `highlight` with its category, so no posted plan needs a revise;
+  a `None` reads as `highlight` on a non-last code-shipping phase. `phases` also reports the staged body's `size`
   against `BODY_CHAR_LIMIT` (`pipelib.limits.body_size`) — the whole plan's, informational since 4.35.0:
   the cap is per comment, so the planner's size read is `plan_parts.py split`'s; never a decision. The DoD's **shape** is a fact too (4.32.0): `dod` also reports
   `present` and `other_checklists` (`dod_summary` — checkbox lists under any other `##` heading, the
@@ -517,7 +526,7 @@ per [architecture.md §7](docs/architecture.md)'s mapping table).
   `## Polish` ledger's dispositions as the operator's answers on the same terms
   (`facts.polish.dispositions_trusted`, #144; the resolver's own-account only, as for its dismissals), and
   the evaluator quotes a `## Out-of-plan changes` reason into a review thread on the same terms
-  (`facts.out_of_plan.reasons_trusted`, #145; the resolver's, own-account only, for a review pause's threads, #170),
+  (`facts.out_of_plan.reasons_trusted`, #145; the resolver's, own-account only, for a phase review's threads, #170),
   and leaves a plan deviation the operator decided on a resolver card out of its plan threads on the same terms
   (`parse.scan_decided_deviations`, the PR body's `## Decided deviations`, as `facts.decided_deviations.trusted`,
   a parsed entry a fourth trigger of the one association read; #181, `skills/_shared/review-threads.md` §12),
@@ -561,7 +570,7 @@ per [architecture.md §7](docs/architecture.md)'s mapping table).
   departure classification's `## Classification` verdict (`` - `<state-id>#<n>` · explained — <id>[, <id>…] `` /
   `` - `<state-id>#<n>` · unexplained `` over `DESIGN_CLASSES`, or `code: AMBIGUOUS`); both never raise, and
   `review_threads.py` is their reader.
-  `PHASE_CHECKPOINT_CATEGORIES` gained `experience` with it: the pause after a build-check phase.
+  `PHASE_CHECKPOINT_CATEGORIES` gained `experience` with it: the highlight on a build-check phase.
 - `plan_parts.py` — one implementation plan, three comments (`skills/_shared/plan-parts.md`): the
   main `<!-- implementation-plan:v1 -->` comment plus a `build` part (`## Changes` / `## Data model` /
   `## Test plan` / `## Coverage gap`) and a `references` part (`## Doc grounding` / `## External
@@ -646,10 +655,10 @@ per [architecture.md §7](docs/architecture.md)'s mapping table).
   signals add. A changed file no planned span matches is `out_of_plan`, a record and never a raise (#218): the
   resolver's `## Out-of-plan changes` and the evaluator's out-of-plan threads read it, and `why` does not name
   it; that retired #149's `--delivered` set, whose only job was to keep such files from raising the
-  epic-integration pass. A line or file count sets nothing. Phase 2 of #97 added the pause half: S5.2
-  re-runs `assess` over the phase's shipped diff, and its `raised` is a review trigger
-  (`skills/resolver/references/phase-continuation.md` §2). The look card's 55-minute clock (`look
-  start|check`) is retired (#155): whether a session goes on past a review is the context rule's call
+  epic-integration pass. A line or file count sets nothing. Phase 2 of #97 added the phase-end half: S5.2
+  re-runs `assess` over the phase's shipped diff, and its `raised` is a highlight trigger (#257,
+  `skills/resolver/references/phase-continuation.md` §2). The look card's 55-minute clock (`look
+  start|check`) is retired (#155): whether a session goes on to the next phase is the context rule's call
   (`phase_review.py`). Its second caller is the evaluator's S4.6, which re-runs `assess` (and the blast-radius
   judgment) over the PR's cumulative diff at the gated head to choose the code that gets a review thread.
   Its payload also reports `planned_spans` (#163), the span list `out_of_plan` was computed from (`null` with
@@ -665,11 +674,11 @@ per [architecture.md §7](docs/architecture.md)'s mapping table).
   at each milestone and applies the rule itself: under 65% it may start the next phase; from 65% it finishes
   the current one and ends; from 90% on a mid-phase reading it wraps up the phase — local commit, no push, a loop comment carrying an
   `Interrupted:` line that `prep_resolver` reads back as `facts.interrupted` (`parse.scan_interrupted`, trusted
-  authors only) so the re-entry resumes the phase. That replaced the look card's 55-minute clock: a pause now
-  raises a **Review** card (`header: "Review"`, **Reviewed, continue** / **Reviewed, changes required** /
-  **Review with Claude** / **End session**), and only **Reviewed, continue** under the context rule continues past
-  it. **Review with Claude** (#172, offered when the pause's review posted and threads wait by `review_threads.py pause`'s `waiting` / `waiting_truncated`, labelled with the count) prints
-  `/ctrl-freaq:review #<issue> --phase <N>` and its folder, then re-asks the card without it. `links --pr-url
+  authors only) so the re-entry resumes the phase. That replaced the look card's 55-minute clock, and #257 retired
+  the **Review** card that followed it: a highlighted phase posts its phase review and the session keeps building
+  under the context rule, its phase-end line naming the thread count (`review_threads.py pause`'s `waiting` /
+  `waiting_truncated`) and `/ctrl-freaq:review #<issue> --phase <N>` with its folder. The `answer` point has no
+  caller left and stays in the CLI. `links --pr-url
   <url> [--entry <sha> --head <sha>] <path>…` builds the phase-scoped Files-view link and one per file
   (`#diff-<sha256 of the path>`). The thresholds' one source is `FINISH_SHARE` / `WRAP_SHARE` here; prose restates 65% / 90% (the
   coordinator's stage brief, `phase-continuation.md` §4.2, `docs/prd.md` §5.4 (f), this paragraph), and only the stage
@@ -680,7 +689,7 @@ per [architecture.md §7](docs/architecture.md)'s mapping table).
   is one paginated GraphQL read plus a repo-permission lookup per non-viewer resolver, marked-comment author or review-stamp author, composed by both
   preps as `facts.review_threads` (the evaluator's at `merge_guard.gated_head`, the resolver's at the
   workspace HEAD on the continued PR or an epic target's integration PR) and by `scripts/prep_review.py`
-  at the PR head (#171; with `--phase <P>`, #172, only the threads whose `phase` is `<P>`, plus that pause's marked review
+  at the PR head (#171; with `--phase <P>`, #172, only the threads whose `phase` is `<P>`, plus that phase review's marked review
   bodies from the conversation); `derive_state` gives each thread
   one of five states (`unreviewed` / `accepted` / `changes-requested` / `operator-thread` / `superseded`),
   from GitHub's resolution data, trusted comments and the hunk-unchanged check (a literal-pathspec
@@ -724,16 +733,27 @@ per [architecture.md §7](docs/architecture.md)'s mapping table).
   (`superseded`, or a batch or group no trusted human commented or decided on after its re-cut), and every gate
   reads that fact, never `superseded_by`; a member leaves a batch only by a split, its own out-of-plan thread, or
   leaving the diff. The `pause` subcommand
-  (#170, the resolver's review pause, `skills/resolver/references/phase-continuation.md` §2.2) reads the threads
+  (#170, the resolver's phase review, `skills/resolver/references/phase-continuation.md` §2.2) reads the threads
   itself at the pushed head and runs the same flags over S5.2's shipped-diff `assess` signals bar the out-of-plan
   one (#218: `run_flags(out_of_plan=False)` — no exemption read, no out-of-plan, batch or rider thread of its own
   (a mixed head's successor keeps every key), and every
   head whose keys are all `out-of-plan:` or `routine:` left to the evaluator, its `F` id still reserved; the raw
-  list only keeps such a sensitive file out of a group), anchored on the PR's whole merge-base diff so an earlier pause's moved thread gets a successor rather than
+  list only keeps such a sensitive file out of a group), anchored on the PR's whole merge-base diff so an earlier phase review's moved thread gets a successor rather than
   retiring; it always writes the spec, carrying `phase`, when the read and the diff succeed. `stamp_root` /
   `stamp_review` take an optional `phase` (` · phase <N>`, last on the stamp line; without it the stamp is
   byte-identical), `read_threads` reports `threads[].phase` and each review entry's `phase`, and `review-post`
-  stamps a spec's `phase` and accepts an empty `threads` list only with it. No readable verdict
+  stamps a spec's `phase` and accepts an empty `threads` list only with it — and a spec thread entry's own `phase` in
+  its place, which `run_flags` sets on every `highlight:<N>` entry to `<N>` (#257). The **highlight** kind (#257) is
+  `highlight:<N>`, path-less, one thread per highlighted phase, matched on its key alone (a superseded head only on
+  its own file), exempt from `THREAD_CAP`, closed `general`, and in every rigor level's sources; `flags` and `pause`
+  take `--highlights <file>` (`<N> <path>:<line>[-<line>] — <what to look at>`), `pause` rejecting a site outside the
+  phase's shipped diff (`not-in-phase`) and falling back to the phase's first shipped file with new-side lines (a
+  `HIGHLIGHT_UNPOSTED` notice when none is found), `flags` with no fallback; the payload reports `highlights`, and
+  `pause`'s `recut_highlights` names the earlier phases whose highlight successor it posted. The pure
+  `phase_changes(threads, shipped)` lists each shipped phase with a phase-stamped pipeline thread left
+  `changes-requested`, which `prep_resolver` reports as `facts.phase_changes` (`PHASE_CHANGES_UNREAD` on a failed
+  read), and `prep_evaluator`'s `facts.highlights` lists each highlighted shipped phase with its live highlight head
+  or none and any head a review retired when its file left the diff, the evaluator's backstop. No readable verdict
   (`OUT_OF_PLAN_TRIAGE_UNREAD`) batches nothing. Every root follows one **thread template** (#181,
   `skills/_shared/review-threads.md` §2): `stamp_root` writes the stamp and `**F<n>**`, a `file` thread's
   `[View the change](…)` link, one per file on a multi-file thread at its head name, up to `LINK_LINE_CAP` then one `LINK_REMAINDER` line to the Files view (`flags`' `link_paths`; `diff_link`, whose `diff_anchor` is the one formula `phase_review.build_links` also
@@ -926,8 +946,8 @@ now the same rule everything else follows rather than an exception.
   `blocked_by` and hard-gate the in-scope-blocked case, treating the section as a
   tracked-dependency registry, not buildable scope or DoD.
 - `follow-up-filing.md` — the drafter-proxy sub-agent protocol the resolver, the evaluator, the
-  planner (seam-disposition follow-ups) and the designer use — the designer's spine D9 and the resolver's
-  design-check Review card for a reusable UX convention the operator states, filed as a follow-up that
+  planner (seam-disposition follow-ups) and the designer use — the designer's spine D9 and the review tool's
+  `Convention` card (#257, on a design item or a build-check `--phase` walk) for a reusable UX convention the operator states, filed as a follow-up that
   updates the repo's `role: ui-design` doc ("UX conventions — the ui-design doc follow-up", #207) — to file a follow-up issue (never a hand-crafted
   `gh issue create` body). Related items file as **one issue per group** (same type, same seam,
   ≤ ~5, one checkable bullet per item — the planner's seam follow-ups excepted; the resolver's **docs
@@ -1036,7 +1056,8 @@ now the same rule everything else follows rather than an exception.
   thread-cited security dismissal, the two
   `gh_persist.py` ops, and the **never-resolve** rule (validator 8). Written by the evaluator (one
   `COMMENT` review at the gated head, S4.6, which gates APPROVE until every gating thread is `accepted`)
-  and the resolver (one `COMMENT` review per review pause, #170, `phase`-stamped on the review and every root;
+  and the resolver (one `COMMENT` review per phase review, #170, `phase`-stamped on the review and every root, with a
+  `highlight:<N>` thread on a highlighted phase, #257;
   otherwise replies only; never a decision reply, and never resolves or unresolves a thread); a decision
   reply is written by any session that records an operator's consent-card answer — the `review` tool (#171)
   posts one per `Thread` card answer that records a decision (Skip for now posts none); read by
@@ -1067,7 +1088,7 @@ now the same rule everything else follows rather than an exception.
   data, undrawn shared components) is passed to the comparison verbatim, so no ctrl-freaq prompt carries a repo's
   conventions.
 - `design-check.md` — the design check (#206): the procedure the resolver (at the plan's build-check phase,
-  its `experience` pause, or the final pass when that phase is the last) and the evaluator (at the gated
+  its `experience` highlight, or the final pass when that phase is the last) and the evaluator (at the gated
   head) run to capture the build's states, have the context-blind design comparison judge each against the
   record at the declared fidelity, classify each difference explained or unexplained (#241: steps 3.1 `explain`
   and 3.2 the departure classification), and post the unexplained ones as `design` review threads (design groups
@@ -1145,7 +1166,7 @@ the *consuming* repo provides — not by plugin config:
   `<!-- open-question-links:v1 -->` build-issue body section (drafter-written;
   planner/resolver/evaluator-read), and `<!-- review-loop:v1 -->` (the resolver's loop comment,
   resolver-written; review-report-read, and resolver-read on resume — `facts.resume` and `facts.interrupted`; an interrupted fresh first phase's is on the issue), `<!-- review-thread:v1 -->` (the
-  evaluator's review threads, the resolver's review-pause threads (#170) and its replies in them;
+  evaluator's review threads, the resolver's phase-review and highlight threads (#170, #257) and its replies in them;
   `review_threads.py`-read by both preps and `prep_review.py`),
   and `<!-- security-review:v1 -->` (the PR-body `## Security review` record's first line,
   resolver/evaluator-written; read by the resolver and evaluator preps and `review_report`, #151), and
@@ -1248,7 +1269,8 @@ block only on Customise, with the operator's text verbatim, and re-ingests an ex
   on it and the S17 parity run adjudicated the difference rather than "fixing" it
   (`docs/specs/parity/setup.md`, "ADJUDICATION RECORD"); `review` because the coordinator starts it with a
   brief, as it starts a stage, and the key makes the host refuse the skill call that brief asks for, so its
-  description scopes the trigger instead (its only writes are decision replies, each a card answer). Don't
+  description scopes the trigger instead (its only writes are decision replies and follow-up filings — a **File as
+  follow-up** issue, or a UX convention on its `Convention` card, #257 — each a card answer). Don't
   add the key to either on the assumption that all the tools match, or to any skill a coordinator brief starts.
 - **v2 was written from scratch; v1 lives in git history.** A skill's router + playbooks were
   authored against its `docs/specs/<skill>.md` spec, the PRD, and architecture §9 — never by

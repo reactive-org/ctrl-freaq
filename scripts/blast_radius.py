@@ -21,7 +21,7 @@ starts from the highest level across every phase. Three signals raise it, one st
 fire, capped at ``xhigh`` — never ``max``, which stays the operator's own ``code-review`` choice: a sensitive
 match, a failed sensitive read, and the blast-radius judgment's ``raise`` (``--judgment``, its verdict file
 scanned by :func:`parse.scan_blast_judgment`; a verdict it cannot read counts as a raise). A ``hold`` changes
-nothing: no verdict removes a level or a pause the fact signals add. A line or file count sets nothing.
+nothing: no verdict removes a level or a highlight the fact signals add. A line or file count sets nothing.
 
 **Out of plan is a record, never a raise (#218).** A changed file no planned span matches is reported in
 ``out_of_plan``, which the resolver's ``## Out-of-plan changes`` and the evaluator's S4.6 out-of-plan threads
@@ -57,7 +57,7 @@ from pipelib.envelope import EXIT_OK, EXIT_USAGE_ERROR, emit_ok  # noqa: E402
 # `parse.REVIEW_LEVELS`, the plan's grammar, stays without it and a plan's `low` line stays unparsed.
 LEVELS = ("low",) + parse.REVIEW_LEVELS
 # The level a phase gets when the plan gives it no valid line under `full` — cautious, like an absent
-# `checkpoint:` meaning `pause`. A lower rigor sets its own (`rigor.STEPS[<level>]["unplanned_level"]`).
+# `checkpoint:` meaning `highlight` (#257). A lower rigor sets its own (`rigor.STEPS[<level>]["unplanned_level"]`).
 DEFAULT_LEVEL = rigor.STEPS["full"]["unplanned_level"]
 
 

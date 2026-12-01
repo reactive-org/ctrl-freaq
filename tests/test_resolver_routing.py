@@ -1561,7 +1561,7 @@ class PhaseScopedReviewTests(unittest.TestCase):
             "Three signals raise it, one step in total however many fire:",
             "## §6 The blast-radius judgment",
             "**It only raises.**",
-            "no verdict removes a level or a pause the fact signals add: they stay the floor beneath it",
+            "no verdict removes a level or a highlight the fact signals add: they stay the floor beneath it",
             "**One step total.**",
             "A fact signal plus a judged raise is still one step.",
             "**What it reads.**",
@@ -1619,25 +1619,24 @@ class PhaseScopedReviewTests(unittest.TestCase):
         self.assertIn("Continue mode (a non-final pass after its shipped-diff call", self.flat)
         self.assertIn("A non-final pass, or any pass leaving on a terminating answer, stages its `Checkpoint:` line", self.flat)
         record = " ".join((REPO_ROOT / "skills" / "_shared" / "review-loop-record.md").read_text(encoding="utf-8").split())
-        self.assertIn("Checkpoint: phase <N> · <continue|review|end> — <why>", record)
+        self.assertIn("Checkpoint: phase <N> · <continue|highlight|end|changes> — <why>", record)
         self.assertIn("immediately before its `Review runs:` line", record)
         handoff = " ".join((REPO_ROOT / "skills" / "_shared" / "handoff-format.md").read_text(encoding="utf-8").split())
-        self.assertIn("(a resolver review prints it before its card; the last one printed is the run's)", handoff)
-        self.assertIn("when a phase checkpoint raises a review or ends the session", handoff)
+        self.assertNotIn("prints it before its card", handoff)
+        self.assertIn("when a session ends after a non-final phase", handoff)
 
-    def test_the_checkpoint_record_names_the_pause_category(self):
-        """#219: the resolver reads `checkpoint_category` and names it wherever the trigger is named."""
+    def test_the_checkpoint_record_names_the_highlight_category(self):
+        """#219, #257: the resolver reads `checkpoint_category` and names it wherever the trigger is named."""
         cont = " ".join((REFERENCES_DIR / "phase-continuation.md").read_text(encoding="utf-8").split())
         self.assertIn("`facts.phases[].checkpoint_category`", cont)
-        forms = ("`checkpoint pause · <category>`", "`checkpoint pause (no category)`", "`no checkpoint key`")
-        for anchor in ("`<why>` names each trigger:", "named as in the `Checkpoint:` `<why>`",
-                       "print the line ending `· review required: <the trigger>`", "**Why the session ended**"):
+        forms = ("`checkpoint highlight · <category>`", "`checkpoint highlight (no category)`", "`no checkpoint key`")
+        for anchor in ("`<why>` names each trigger:", "named as in the `Checkpoint:` `<why>`"):
             tail = cont[cont.index(anchor):][:600]
             for form in forms:
                 self.assertIn(form, tail, (anchor, form))
-        self.assertNotIn("(`checkpoint: pause`, or none set)", cont)
+        self.assertNotIn("`checkpoint pause · <category>`", cont)
         record = " ".join((REPO_ROOT / "skills" / "_shared" / "review-loop-record.md").read_text(encoding="utf-8").split())
-        self.assertIn("the `<why>` names it with its pause category (#219)", record)
+        self.assertIn("the `<why>` names it with its category (#219)", record)
         for form in forms:
             self.assertIn(form, record, form)
         level = " ".join((REFERENCES_DIR / "review-level.md").read_text(encoding="utf-8").split())
@@ -2127,104 +2126,52 @@ class PhaseContinuationTests(unittest.TestCase):
         self.assertIn("Re-enter the spine at **S1** in continue mode", self.flat)
         self.assertIn("starts over, seeded only from GitHub", self.flat)
 
-    def test_a_trigger_raises_a_review_card(self):
-        # #155: the stop is an unmistakable human-review card; session length is the context rule's call,
-        # not the card's and not a clock's.
+    def test_a_trigger_highlights_the_phase_and_the_session_goes_on(self):
+        # #257: the Review card is retired; a trigger posts the phase review with its highlight thread and the session
+        # continues under the context rule. Session length stays the context rule's call.
         for phrase in (
-            'header: "Review"',
-            "· review required: <the trigger>",
-            "Human review required before phase <N+1>",
-            "**Reviewed, continue**",
-            "**Reviewed, changes required**",
-            "**End session**",
-            "never marked \"(Recommended)\"",
-            "## 4. A trigger raises a review",
-            "then the `## Session summary`, then the non-final handoff (§6), then render the card",
-            "`(provisional: a review card is open)`",
-            "without the `(provisional: …)` line",
+            "## 2. Highlight, continue or end",
+            "`highlight` posts the phase review (§2.2), announces it (§4) and then continues exactly as `continue` does (§5)",
+            "There is no card.",
+            "## 4. The phase-end line",
+            "· highlighted: <trigger> · <T> thread(s) · review: /ctrl-freaq:review #<issue> --phase <N> in <facts.workspace.path>",
+            "· continuing to Phase <N+1> — <title>",
+            "A round the next prep finds in `facts.phase_changes` is not yet known here",
+            "each state's design result (§2) prints as a block after the line, never on it",
+            "· highlighted (<category>): watch <what to watch>",
+            "`· paused: --pause`",
+            "`· ended: context at <share>% of auto-compact`",
             "the finishing message to the coordinator is that handoff, verbatim",
-            "the host's question timeout",
-            "**`end`** (`--pause`, a `context` end, or a trigger on the no-usage path) asks nothing and ends the session",
-            "A \"more\" answer re-asks the same card.",
         ):
             self.assertIn(phrase, self.flat, phrase)
-        # The answer-time rule: a review answer continues only while the context rule leaves room.
-        self.assertIn(
-            "**Reviewed, continue** → §5 only when the band is `under` and `projection_crosses_wrap` is false",
-            self.flat)
-        self.assertIn("take the `answer` usage reading first (§4.2)", self.flat)
-        # The no-usage path: a trigger ends the session with the review printed and no card.
+        for retired in ('header: "Review"', "**Reviewed, continue**", "**Reviewed, changes required**",
+                        "**End session**", "(provisional: a review card is open)", "review required:",
+                        "Review with Claude", "review owed:", "review requested:"):
+            self.assertNotIn(retired, self.flat, retired)
+        # The no-usage path: a highlight continues, so the session runs to the last phase or an operator phase.
         self.assertIn("On the **no-usage path**", self.flat)
-        self.assertIn("there is no `context` end and no card: a trigger is `end` with the review printed", self.flat)
-        # The brief links the phase and each "What to check" file in that view.
-        self.assertIn("each linking its file in that view (§3's `links`)", self.flat)
-        # #231: the card's plain-text question lists the files by path and names the summary carrying the links;
-        # #245: the brief prints with the summary, before the card, and the question is the compact core.
-        self.assertIn("Its brief prints with the `## Session summary` in step 1's message, before the card", self.flat)
-        self.assertIn("the trigger, the phase link (§3), the summary's \"What to check\" items by file path, and the "
-                      "pause review's link (§2.2's receipt `url`) with its status. Last is the closing line.", self.flat)
-        self.assertIn("The links stay in the "
-                      "`## Session summary` printed in the same message, its supporting block, which the question names",
-                      self.flat)
-        # #245: a re-raise reprints the brief too, then the block; the question opens with its Decide line.
-        self.assertIn("every re-raise (step 3, §4.1 steps 3 and 6), prints the card's brief again, brought up to date",
-                      self.flat)
-        self.assertIn("then the summary's current \"What to check\" with its links, before the card, as its "
-                      "supporting block", self.flat)
-        self.assertIn("comes `Decide: whether phase <N> is ready for phase <N+1> to build on, or needs changes first`, "
-                      "which recommends nothing", self.flat)
-        self.assertIn("then the card's brief (step 2), then the `## Session summary`, then the non-final handoff (§6), "
-                      "then render the card", self.flat)
+        self.assertIn("a `highlight` posts its review and continues as `continue` does", self.flat)
         for section in ("**Why the session ended**", "**What changed**", "**Decisions and deviations**",
                         "**What to check**", "`None — built as planned.`"):
             self.assertIn(section, self.flat, section)
-        # The card's free-text note is gone; the issue thread is how the operator steers the next phase.
         self.assertIn("a comment on the issue before the next session starts reaches it", self.flat)
-        # The thread-refinement stop ends the session too, quoting the comment.
         self.assertIn("refinement and end the session before S3", self.flat)
         handoff_format = " ".join(self.HANDOFF_FORMAT.read_text(encoding="utf-8").split())
         self.assertIn("Nor is the resolver's `## Session summary`", handoff_format)
+        self.assertIn("also names each highlighted phase whose review threads still wait on the operator", handoff_format)
 
-    def test_review_with_claude_is_the_cards_third_answer_and_never_continues(self):
-        # #172: the third answer prints the phase-scoped review and re-asks; only Reviewed, continue goes on.
-        self.assertIn("Offer, in this order, **Reviewed, continue** (ship the next phase in this session, when the "
-                      "context rule leaves room), **Reviewed, changes required** (a fix round on this phase first, "
-                      "§4.1), **Review with Claude** (review this pause's threads in a chat session first, step 3) "
-                      "and **End session**", self.flat)
-        self.assertIn("**Review with Claude** is offered only when §2.2's `review-post` posted this pause's review and "
-                      "threads wait (§2.2), labelled with `waiting`", self.flat)
+    def test_the_highlight_update_goes_to_the_coordinator_without_waiting(self):
+        # #257: the `highlight:` milestone line replaces the resolver's `review requested:` and `review owed:`.
+        self.assertIn("`highlight: /ctrl-freaq:review #<issue> --phase <N> in <facts.workspace.path>`", self.flat)
+        self.assertIn("the update's `context:` reading (§4.2) on a line of its own after it", self.flat)
+        self.assertIn("this session never waits for it", self.flat)
+        self.assertIn("When the review could not post, or no thread waits, the update says so and why, and carries no "
+                      "`highlight:` line", self.flat)
         self.assertIn("**Threads wait** when `waiting` is above zero or `waiting_truncated` is true", self.flat)
-        self.assertIn("so with none the card keeps its three answers", self.flat)
-        self.assertIn("`review owed: /ctrl-freaq:review #<issue> --phase <N> in <facts.workspace.path>`", self.flat)
-        self.assertIn("when §2.2 posted the pause review and threads wait, "
-                      "`/ctrl-freaq:review #<issue> --phase <N>`", self.flat)
-        self.assertIn("except on **Review with Claude**, which takes none", self.flat)
-        self.assertIn("`review requested: /ctrl-freaq:review #<issue> --phase <N> in <facts.workspace.path>`", self.flat)
-        self.assertIn("`/ctrl-freaq:review #<issue> --phase <N>` in its own fenced `bash` block", self.flat)
-        self.assertIn("send that printed line verbatim to the coordinator as a milestone update", self.flat)
-        self.assertIn("re-raise the Review card with the other three answers, **Review with Claude** left off",
-                      self.flat)
-        self.assertIn("This re-raise is not a \"more\" re-ask: same header, the three other answers only.", self.flat)
-        self.assertIn("says to answer once the review session has printed its summary", self.flat)
-        self.assertIn("Once picked, it stays off every re-raise of this card until a new pause review posts", self.flat)
-        self.assertIn("its first line, the update's `context:` reading (§4.2) on a line of its own after it", self.flat)
-        self.assertIn("On an `end` that still owes the review (§4), when §2.2's review posted and threads wait, add `/ctrl-freaq:review #<issue> --phase <N>`",
-                      self.flat)
-        self.assertIn("its one line also naming the requested review", self.flat)
-        self.assertIn("`/ctrl-freaq:review #<issue> --phase <N>` with its folder — the in-chat review the card would "
-                      "have offered", self.flat)
-        # DoD 3: the in-chat review's changes replies are part of the changes-required round's change set.
-        self.assertIn("its `changes` decision reply reads `changes-requested`, its notes as `reply_reason`", self.flat)
-        # DoD 4: the three existing answers keep their exact handling.
-        for phrase in ("- **Reviewed, continue** → §5 only when the band is `under`",
-                       "- **Reviewed, changes required** → §4.1 at any band below `wrap`",
-                       "- **End session**, or the host's question timeout → one line saying so"):
-            self.assertIn(phrase, self.flat, phrase)
+        self.assertIn("` · re-review: phase <P>` for each `recut_highlights` entry", self.flat)
         asking = " ".join((REPO_ROOT / "skills" / "_shared" / "asking-the-user.md").read_text(encoding="utf-8").split())
-        self.assertIn("**Reviewed, continue** / **Reviewed, changes required** / **Review with Claude** / "
-                      "**End session**, the third only when the pause's review posted and threads wait on a person", asking)
+        self.assertNotIn("a resolver **review** after a non-final phase", asking)
         self.assertIn("`review · #<N> · thread <key>`", asking)
-        self.assertIn("it stays off every re-raise until a new pause review posts", asking)
 
     def test_the_look_and_its_clock_are_gone_from_the_resolver(self):
         for path in sorted(SKILL_DIR.rglob("*.md")):
@@ -2236,21 +2183,76 @@ class PhaseContinuationTests(unittest.TestCase):
             for retired in ("raises a look", "look not continued", "look trigger"):
                 self.assertNotIn(retired, flat, "%s still says %r" % (path.name, retired))
 
-    def test_changes_required_round(self):
+    def test_the_changes_round(self):
+        # #257: a changes-requested thread on a shipped phase (facts.phase_changes) or held chat notes rework that
+        # phase at the next pass's start, based at the pushed head, with no card and no phase review.
         for phrase in (
-            "### 4.1 Changes required",
-            "`<facts.scratch>/review-notes-<k>.md`",
-            "`Review — phase <N> @ <short-sha> — changes required`",
-            "Add the comment's URL to the session's **own-comments list**",
+            "### 4.1 The changes round",
+            "`facts.phase_changes`",
+            "`PHASE_CHANGES_UNREAD`",
+            "is unknown, not clear",
+            "after an active `facts.interrupted` (which still wins",
+            "base = the pushed head the round starts from, this pass's `facts.workspace.upstream_sha`, never `<P>`'s entry SHA",
+            "and never `facts.tracker.last_shipped`",
+            "pushes once and posts **no** phase review",
+            "`Checkpoint: phase <P> · changes — <F ids>[; notes <url>]`",
+            "S6 re-projects `<P>`'s tracker row and DoD ticks onto the new head",
+            "It never stops to ask: there is no card.",
             "is the existing **Re-plan** re-route to the planner",
-            "base = that phase's **entry SHA**",
-            "never `facts.tracker.last_shipped`",
-            "`Checkpoint: phase <N> · review — changes required`",
-            "`Checkpoint: phase <N> · end — context; review required: changes required`",
+            "### 4.4 Chat during a phase",
+            "`<facts.scratch>/review-notes-<k>.md`",
+            "`Review — phase <P> @ <short-sha> — changes required`",
+            "Add the comment's URL to the session's **own-comments list**",
+            "Never run `<P>`'s round inline mid-phase",
+            "It is the existing `changes` record; no other `Interrupted:` kind exists.",
         ):
             self.assertIn(phrase, self.flat, phrase)
         fences = [f.split("```", 1)[0] for f in self.text.split("```bash")[1:]]
         self.assertTrue(any("scripts/gh_persist.py comment <owner/repo> issue <N>" in f for f in fences))
+        spine = " ".join(self.spine.split())
+        self.assertIn("Otherwise a non-empty `facts.phase_changes`", spine)
+        self.assertLess(spine.index("unless `facts.interrupted.active`"), spine.index("Otherwise a non-empty `facts.phase_changes`"))
+        self.assertIn("**An operator message** that arrived during the round is acted on now, after the round's commit", spine)
+        router = " ".join(ROUTER.read_text(encoding="utf-8").split())
+        self.assertIn("`phase_changes` (#257", router)
+        # R3.2: S1's `start` reading runs before S4, so it must know a changes round itself.
+        self.assertIn("except a pass S4 will make a changes round", spine)
+        self.assertIn("ends nothing below `wrap` (`phase-continuation.md` §4.1 step 2)", spine)
+        # R3.3: the round's own base reaches the Scope rule, the assess range and the cold read.
+        self.assertIn("A changes round (S4) reviews its own delta from its own base", spine)
+        level = " ".join((REFERENCES_DIR / "review-level.md").read_text(encoding="utf-8").split())
+        self.assertIn("**changes round** ([`phase-continuation.md`](phase-continuation.md) §4.1, #257): `--phase <P> --since <sha>`", level)
+        self.assertIn("so it never sets the base here", self.flat)
+        self.assertIn("Then S5.2 runs no shipped-diff call", self.flat)
+        # R3.1: prep keeps only the latest `Interrupted:` record, so a wrap-up carries held notes in its build record.
+        self.assertIn("`…; notes held for phase <P>: <notes comment url>`", self.flat)
+        self.assertIn("A `note` naming `notes held for phase <P>: <url>` holds those notes again", self.flat)
+        # Cold read (phase 3): a terminating answer posts no phase review, so it never records `; highlighted:`.
+        self.assertIn("a terminating answer never does, since no phase review posts on one", self.flat)
+        record = " ".join((REPO_ROOT / "skills" / "_shared" / "review-loop-record.md").read_text(encoding="utf-8").split())
+        self.assertIn("all but a terminating answer add `; highlighted: <trigger>`", record)
+        # A revision run with a changes-requested thread is not a changes round at S1 either.
+        self.assertIn("or, with a phase still unshipped, a non-empty `facts.phase_changes`", spine)
+        # §5 and §4 of review-level know a changes round makes no shipped-diff call.
+        self.assertIn("— a changes round excepted ([`phase-continuation.md`](phase-continuation.md) §4.1 step 5", level)
+        self.assertIn("(a changes round makes none:", level)
+        self.assertNotIn("changes-required pass", level)
+        # Notes held for several phases survive the one-latest-record rule; the round names the cursor's next phase.
+        self.assertIn("the lowest phase notes are held for, when there are several", self.flat)
+        self.assertIn("naming the tracker cursor's next phase (§1), never `<P>+1`", self.flat)
+        # R3.7: a GitHub-triggered round announces itself when S4 selects it.
+        self.assertIn("`**Reworking Phase <P> — <title>** · changes asked on <F ids>[ · notes <url>]`", self.flat)
+        # P3.1: a round only held notes ask for names no thread ids.
+        self.assertIn("when only held notes ask for it, `**Reworking Phase <P> — <title>** · changes asked in notes <url>`",
+                      self.flat)
+        # P4.2: its record line and after-push line have a notes-only form too.
+        self.assertIn("or `changes — notes <url>` when only held notes ask for it (§4.1)", self.flat)
+        self.assertIn("(`changes — notes <url>` when only held notes ask for it), the threads get their replies", self.flat)
+        self.assertIn("(`answered: notes <url>` when only held notes asked for the round)", self.flat)
+        record = " ".join((REPO_ROOT / "skills/_shared/review-loop-record.md").read_text(encoding="utf-8").split())
+        self.assertIn("or `Checkpoint: phase <P> · changes — notes <url>` when only the operator's held notes ask for it",
+                      record)
+        self.assertNotIn("a terminating answer, the 90% wrap-up) → post the pending-round record", self.flat)
 
     def test_context_usage_rule(self):
         fences = [" ".join(f.split("```", 1)[0].split()) for f in self.text.split("```bash")[1:]]
@@ -2258,7 +2260,7 @@ class PhaseContinuationTests(unittest.TestCase):
         links = [f for f in fences if "${CLAUDE_PLUGIN_ROOT}/scripts/phase_review.py links" in f]
         self.assertEqual(len(context), 1)
         self.assertEqual(len(links), 1)
-        for flag in ("--point <start|round|end|answer>", "--auto-compact-pct", "[--new-session]", "--scratch"):
+        for flag in ("--point <start|round|end>", "--auto-compact-pct", "[--new-session]", "--scratch"):
             self.assertIn(flag, context[0])
         for phrase in (
             "### 4.2 Context usage",
@@ -2305,8 +2307,8 @@ class PhaseContinuationTests(unittest.TestCase):
                         resume.index("`kind: build`, not `facts.revision.active`, `head_contains`"))
         handoff_format = " ".join(self.HANDOFF_FORMAT.read_text(encoding="utf-8").split())
         self.assertIn("except a 90% wrap-up before the first push", handoff_format)
-        asking = " ".join((REPO_ROOT / "skills" / "_shared" / "asking-the-user.md").read_text(encoding="utf-8").split())
-        self.assertIn("never as a recommendation (\"Honest options\" does not apply)", asking)
+        # #257: the `answer` milestone lost its caller with the Review card.
+        self.assertIn("The script's `answer` point has no caller since the Review card retired (#257).", self.flat)
 
     def test_the_per_phase_link(self):
         for phrase in (
@@ -2319,15 +2321,15 @@ class PhaseContinuationTests(unittest.TestCase):
 
     def test_stops_only_ever_get_added(self):
         for phrase in (
-            "Signals only add reviews",
-            "nothing in this list turns a review into `continue`. Only the operator's **Reviewed, continue** answer",
-            "The context rule only ends a session earlier",
+            "Signals only add highlights",
+            "nothing in this list turns a highlight into `continue`",
+            "The context rule only ends a session earlier — it never skips a highlight's phase review",
             "S5.2's `blast_radius.py assess` call",
             "reports `raised`",
-            "`end` when the session ends here whatever the answer",
+            "`end` when the session ends here:",
             "the pass is leaving on a terminating answer",
             "is `operator` / `decision-only`, §1's hard stop",
-            "Checkpoint: phase <N> · <continue|review|end> — <why>",
+            "Checkpoint: phase <N> · <continue|highlight|end|changes> — <why>",
             "`null` (absent",
             "`Loop stall`",
             "`## Known failures`",
@@ -2349,12 +2351,10 @@ class PhaseContinuationTests(unittest.TestCase):
         flat = " ".join(router.split())
         self.assertIn("A trailing `--pause`", flat)
         self.assertIn("never passed to prep", flat)
-        # The Review card is a consent card the reference renders (phase-continuation.md §4); the router
-        # only points at it, so the handoff prints early there.
+        # #257: `--pause` ends the session with no card, and no review prints the handoff early.
         self.assertNotIn("checkpoint card", flat)
-        self.assertIn("(a review prints it early — `phase-continuation.md` §4)", flat)
-        asking = " ".join((REPO_ROOT / "skills" / "_shared" / "asking-the-user.md").read_text(encoding="utf-8").split())
-        self.assertIn("a resolver **review** after a non-final phase (`header: \"Review\"`)", asking)
+        self.assertIn("ends the session after every phase, with no card", flat)
+        self.assertNotIn("prints it early", flat)
         fence = router.split("```bash", 1)[1].split("```", 1)[0]
         self.assertNotIn("--pause", fence, "prep's argparse rejects --pause; the router holds it")
 
@@ -2375,7 +2375,8 @@ class PhaseContinuationTests(unittest.TestCase):
         self.assertIn("from `facts.workspace.upstream_sha` as the session's **first** prep reported it", flat)
         self.assertIn("each phase's entry being the `upstream_sha` of the prep that started its pass", flat)
         self.assertIn("`/ctrl-freaq:resolver #<N> --pause`", flat)
-        self.assertIn("typically at a phase checkpoint pause", flat)
+        self.assertIn("typically at a phase checkpoint: a `context` end", flat)
+        self.assertNotIn("(provisional: a review card is open)", flat)
         spine = " ".join(self.spine.split())
         self.assertIn("`facts.workspace.upstream_sha` as the session's **first** prep reported it", spine)
         self.assertIn("its `facts.workspace.sha` unless an interrupted run left commits unpushed", spine)
@@ -3325,6 +3326,20 @@ class PauseReviewTests(unittest.TestCase):
         head = text.index(start)
         return text[head:text.index(end, head)]
 
+    def test_the_phase_review_passes_its_highlight_sites(self):
+        # #257: every phase review of a highlighted phase passes `--highlights`; the final pass's design-only one none.
+        fences = self._fences(REFERENCES_DIR / "phase-continuation.md")
+        pause = [b for b in fences if "review_threads.py pause" in b and "--design-only" not in b]
+        design_only = [b for b in fences if "review_threads.py pause" in b and "--design-only" in b]
+        self.assertIn('--highlights "<facts.scratch>/highlight-sites.txt"', pause[0])
+        self.assertNotIn("--highlights", design_only[0])
+        flat = " ".join((REFERENCES_DIR / "phase-continuation.md").read_text(encoding="utf-8").split())
+        for phrase in ("one `<N> <path>:<line>[-<line>] — <what to look at>` line per place in this phase's shipped diff",
+                       "Write at least one line.", "`rejected` `not-in-phase`", "`HIGHLIGHT_UNPOSTED`",
+                       "Phase review — phase <N> @ <7-hex head>", "A **highlight** thread's body names the phase"):
+            self.assertIn(phrase, flat, phrase)
+        self.assertNotIn("Review pause — phase", flat)
+
     def test_phase_continuation_carries_the_pause_and_review_post_fences(self):
         fences = self._fences(REFERENCES_DIR / "phase-continuation.md")
         pause = [b for b in fences if "review_threads.py pause" in b and "--design-only" not in b]
@@ -3367,11 +3382,11 @@ class PauseReviewTests(unittest.TestCase):
         # R1.1: the upload runs before the review body, which names what it left at its fallback.
         self.assertLess(flat.index("first run the upload step, design-check step 6"),
                         flat.index("Then write each `new` thread's `body` file"))
-        self.assertIn("for a state with a design thread in this pause's spec, its spec `captures`", flat)
-        self.assertIn("for a capture `not_uploaded` names", flat)
+        self.assertIn("for a state with a design thread in this review's spec, its spec `captures`", flat)
+        self.assertIn("else its fallback, which `not_uploaded` names", flat)
         # R1.16: every other state's captures have a named source.
         self.assertIn("for every other state (`match`, already threaded, uncovered) the record's reference as "
-                      "`design-states.json` states it and its `<facts.scratch>/design-build` path", flat)
+                      "`design-states.json` states it and its `<facts.scratch>/design-build/<state-id>.<ext>` path", flat)
 
     def test_a_final_pass_hold_posts_a_body_only_design_review(self):
         # #206, cold read: the plan names a final-pass hold in the design-only review's body, which posts with no
@@ -3388,7 +3403,7 @@ class PauseReviewTests(unittest.TestCase):
         flat = " ".join((REFERENCES_DIR / "phase-continuation.md").read_text(encoding="utf-8").split())
         self.assertIn("../../_shared/design-check.md", flat)
         self.assertIn("never on `checkpoint_category`", flat)
-        self.assertIn("raises **no Review card** and holds nothing", flat)
+        self.assertIn("and it holds nothing: the last phase still ends with the ready flip", flat)
         spine = " ".join((PLAYBOOKS_DIR / SPINE).read_text(encoding="utf-8").split())
         s52 = self._section(spine, "### S5.2", "## S6")
         self.assertIn("../../_shared/design-check.md", s52)
@@ -3406,15 +3421,15 @@ class PauseReviewTests(unittest.TestCase):
         for block in self._fences(REFERENCES_DIR / "phase-continuation.md"):
             self.assertNotIn("--decision", block)
         text = " ".join((REFERENCES_DIR / "phase-continuation.md").read_text(encoding="utf-8").split())
-        section = self._section(text, "### 2.2 The pause review", "## 3. The phase link")
-        self.assertIn("No pause path passes `--decision`", section)
+        section = self._section(text, "### 2.2 The phase review", "## 3. The phase link")
+        self.assertIn("No phase-review path passes `--decision`", section)
         self.assertIn("never resolves or unresolves a thread", section)
 
     def test_the_spine_posts_the_pause_review_after_the_thread_replies(self):
         text = " ".join((PLAYBOOKS_DIR / SPINE).read_text(encoding="utf-8").split())
         s52 = self._section(text, "### S5.2", "## S6")
         replies = s52.index('"Thread replies"')
-        pause = s52.index("posts the **pause review**")
+        pause = s52.index("posts the **phase review**")
         self.assertLess(replies, pause)
         self.assertIn("phase-continuation.md`](../references/phase-continuation.md) §2.2", s52)
         self.assertIn("it still never resolves or unresolves a thread", s52)
@@ -3422,7 +3437,7 @@ class PauseReviewTests(unittest.TestCase):
     def test_a_card_decided_deviation_stays_out_of_the_pause_threads(self):
         # #181: the pause lists it in its review body instead; no trust read for this session's own answers.
         text = " ".join((REFERENCES_DIR / "phase-continuation.md").read_text(encoding="utf-8").split())
-        section = self._section(text, "### 2.2 The pause review", "## 3. The phase link")
+        section = self._section(text, "### 2.2 The phase review", "## 3. The phase link")
         self.assertIn("So does every deviation the operator decided on a card — this session's, or an earlier "
                       "session's that the PR body's `## Decided deviations` records — which never gets a line here", section)
         self.assertIn("no trust read", section)
@@ -3430,7 +3445,7 @@ class PauseReviewTests(unittest.TestCase):
 
     def test_section_2_2_names_its_pinned_inputs(self):
         text = " ".join((REFERENCES_DIR / "phase-continuation.md").read_text(encoding="utf-8").split())
-        section = self._section(text, "### 2.2 The pause review", "## 3. The phase link")
+        section = self._section(text, "### 2.2 The phase review", "## 3. The phase link")
         for phrase in ("`security-sites.txt`", "`plan-threads.txt`",
                        "`--pr-body` is the body this S5.2's PR-body write posted",
                        "`posted_body_path`", "on a fresh first phase pass `true`",
@@ -3520,7 +3535,7 @@ class RigorStepValueTests(unittest.TestCase):
         # "A defect left open has one route" [user decision 2026-11-07, DoD 11]: a `budget` exit goes through S7's
         # checkpoint card as one re-check of its unchecked fixes, beside its warning sign and override record.
         spine = " ".join((PLAYBOOKS_DIR / SPINE).read_text(encoding="utf-8").split())
-        self.assertIn("The `budget` exit itself is a pause warning sign, is named in the PR body as an `Accept current` "
+        self.assertIn("The `budget` exit itself is a highlight warning sign, is named in the PR body as an `Accept current` "
                       "override is, and is one review-deferred follow-up for S7's checkpoint card", spine)
         self.assertIn("and so is a `budget` exit's re-check of its unchecked fixes", spine)
         self.assertNotIn("are not follow-ups", spine)
@@ -3581,57 +3596,48 @@ class DesignDepartureTests(unittest.TestCase):
 
 
 class DesignCheckConventionTests(unittest.TestCase):
-    """#207: the design-check Review card files a stated UX convention through the shared protocol."""
+    """#207, #257: a stated UX convention files through the shared protocol from the review tool, where the operator
+    now reviews the build-check phase; the resolver's design-check Review card and its §4.4 are retired."""
 
     def setUp(self):
         self.text = (REFERENCES_DIR / "phase-continuation.md").read_text(encoding="utf-8")
         self.flat = " ".join(self.text.split())
-        self.section = " ".join(self.text.split("### 4.4 Conventions at the design-check review", 1)[1]
-                                .split("### The `## Session summary` block", 1)[0].split())
+        self.flow = " ".join((REPO_ROOT / "skills" / "review" / "playbooks" / "review-flow.md")
+                             .read_text(encoding="utf-8").split())
         self.filing = " ".join((REPO_ROOT / "skills" / "_shared" / "follow-up-filing.md")
                                .read_text(encoding="utf-8").split())
 
-    def test_section_is_keyed_on_the_build_check_phase(self):
-        self.assertIn("`facts.design.check_phase`", self.section)
-        self.assertIn("`checkpoint pause · experience`", self.section)
-        self.assertIn("Like §2's build check it keys on `facts.design.check_phase`", self.section)
-        self.assertIn("Every handoff the session prints after the card carries it too", self.section)
-        self.assertIn("raises no Review card", self.section)
+    def test_the_resolver_no_longer_captures_conventions(self):
+        self.assertNotIn("### 4.4 Conventions at the design-check review", self.text)
+        self.assertNotIn("Convention", " ".join((REFERENCES_DIR / "follow-up-tracking.md").read_text(encoding="utf-8").split()))
+        self.assertIn("A reusable UX convention the operator states about the build is captured where they now review it",
+                      self.flat)
 
-    def test_step_3_runs_it_before_acting_on_the_answer(self):
-        step3 = self.flat.split("3. On the answer, take the `answer` usage reading first (§4.2)", 1)[1]
-        step3 = step3.split("- **Review with Claude** → print the line", 1)[0]
-        self.assertIn("run §4.4 next, before acting on the answer", step3)
-        self.assertLess(self.flat.index("### 4.3 Resuming an interrupted phase"),
-                        self.flat.index("### 4.4 Conventions at the design-check review"))
-
-    def test_section_links_the_protocol_and_url_weaving(self):
-        self.assertIn("(../../_shared/follow-up-filing.md)", self.section)
-        self.assertIn("[`follow-up-tracking.md`](follow-up-tracking.md) \"URL weaving\" steps 2 and 3", self.section)
-        self.assertIn("propose only conventions not yet offered this session", self.section)
-        self.assertIn("the doc edit never joins §4.1's change set", self.section)
-        self.assertIn("A filing error is one line", self.section)
-        self.assertIn("whatever the filing returned — a filing error included", self.section)
-
-    def test_timing_table_carries_the_row(self):
-        tracking = " ".join((REFERENCES_DIR / "follow-up-tracking.md").read_text(encoding="utf-8").split())
-        self.assertIn("| UX convention at the design-check Review card | `file-now` | On the `Convention` "
-                      "card's **File as follow-up**, before the Review answer's action", tracking)
-        self.assertIn("never batched to the end-of-loop checkpoint", tracking)
-        # Step 3's "nothing follows it" names §4.4's reprint, so the two rules never contradict.
-        self.assertIn("nothing follows it, except §4.4's reprint after a filed convention", self.flat)
+    def test_the_review_tool_raises_the_convention_card(self):
+        section = self.flow.split("## 2a. Conventions", 1)[1].split("## 3. The closing re-read", 1)[0]
+        for phrase in ("whose `<P>` is `facts.design.check_phase`", "a design item (a `design:` key",
+                       "(../../_shared/follow-up-filing.md) \"UX conventions\"", "`review · #<N> · conventions`",
+                       "the first `facts.ui_design` entry, or says the repo declares none",
+                       "Never offer a convention twice in a session.", "A filing error is one line.",
+                       "this session edits nothing"):
+            self.assertIn(phrase, section, phrase)
+        router = " ".join((REPO_ROOT / "skills" / "review" / "SKILL.md").read_text(encoding="utf-8").split())
+        self.assertIn("a `Thread` card's, or a `Convention` card's", router)
+        self.assertIn("`ui_design` (the repo's `role: ui-design` catalogue entries", router)
 
     def test_filing_protocol_names_the_callers_and_owns_the_section(self):
-        self.assertIn("or the **designer** (its conventions step, after the approving write) and the resolver's "
-                      "**design-check Review card**", self.filing)
+        self.assertIn("or the **designer** (its conventions step, after the approving write", self.filing)
+        self.assertIn("and its `Convention` card", self.filing)
         self.assertIn("(the resolver, the evaluator, the planner, the review tool, or the designer)", self.filing)
-        self.assertIn("the designer's or the resolver's **File as follow-up** answer on its `Convention` card", self.filing)
+        self.assertIn("the designer's or the review tool's **File as follow-up** answer on its `Convention` card", self.filing)
+        self.assertNotIn("design-check Review card's", self.filing)
         section = self.filing.split("## UX conventions — the ui-design doc follow-up", 1)[1]
+        self.assertIn("The designer session (its spine's D9) and the review tool", section)
+        self.assertIn("the designer and the review tool read it from `facts.ui_design`", section)
         self.assertIn("`incomplete-feature`", section)
         self.assertIn("**The doc edit lands through the follow-up's own PR**", section)
         self.assertIn("so the edit is never on the issue's PR", section)
         self.assertIn('`header: "Convention"`', section)
-        # A declared-but-uncommitted entry is a target; only an undeclared path is never named.
         self.assertIn("still names its declared path, which the follow-up's PR creates", section)
         self.assertIn("Never name a path the catalogue does not declare.", section)
         self.assertIn("Before filing, search the open issues for one that already carries the convention", section)
@@ -3640,7 +3646,6 @@ class DesignCheckConventionTests(unittest.TestCase):
         # Existing pinned phrases stay byte-stable.
         self.assertIn("The one uncapped group is the resolver's **docs lane**", self.filing)
         self.assertIn("proxy-filed follow-up (lean review)", self.filing)
-
 
 class TestSelectionGateTests(unittest.TestCase):
     """#244: the two pre-push gates stop sharing one selection mechanism. §8 keeps the test-selection
@@ -3801,3 +3806,16 @@ class TestSelectionGateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetiredReviewCardTokenTests(unittest.TestCase):
+    """#257: the `Review` card and its stop retired with every artifact that encoded them. No skill under `skills/`
+    names its continue answer, the `review owed:` milestone line or the provisional handoff line it carried."""
+
+    RETIRED = ("Reviewed, continue", "review owed:", "(provisional: a review card is open)")
+
+    def test_no_skill_names_a_retired_review_card_token(self):
+        for path in sorted((REPO_ROOT / "skills").rglob("*.md")):
+            text = path.read_text(encoding="utf-8")
+            for token in self.RETIRED:
+                self.assertNotIn(token, text, "%s names %r" % (path.relative_to(REPO_ROOT), token))

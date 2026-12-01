@@ -7,7 +7,7 @@ deliverable slices (its slices are phases on its one branch, not separate loops)
 ## 1. The order
 
 ```
-needs-plan ─▶ needs-workspace ─▶ resolving (re-entered after each session that ends at a checkpoint)
+needs-plan ─▶ needs-workspace ─▶ resolving (re-entered after each session that ends before the last phase)
    ─▶ pr-ready ─▶ merged-needs-close ─▶ terminal
 ```
 
@@ -20,10 +20,11 @@ choosing a stage yourself.
   worktree; when that worktree isn't open yet, prep reports it first (`needs-workspace` naming the
   epic, its open folded into the planner's go-ahead), and a behind epic worktree is synced first
   (`next.sync_first`), as in the epic flow. A story with an open PR plans in its own entry's worktree instead (spine §3).
-- **Multi-phase work.** The resolver opens a draft PR with a phase tracker and stops where it
-  raises a review the operator does not continue past, where its context usage leaves no room for
-  another phase (a `context` end, or a 90% wrap-up that leaves the phase interrupted), or after every
-  phase with `--pause`. A draft is
+- **Multi-phase work.** The resolver opens a draft PR with a phase tracker and keeps building past a
+  highlighted phase: it posts that phase's review and sends a `highlight:` update, whose review button
+  never holds it (spine §6). It stops where its context usage leaves no room for another phase (a
+  `context` end, or a 90% wrap-up that leaves the phase interrupted), before an operator phase, or after
+  every phase with `--pause`. A draft is
   `resolving` again: re-enter the resolver with the same command.
   Say where it stands from `unit.pr.phases` ("phase 2 of 3 next"). The PR turns ready after the last
   phase, and the stage becomes `pr-ready`.

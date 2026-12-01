@@ -1520,6 +1520,57 @@ class ShippedRecordFactsTests(PrepResolverSandboxTestCase):
         self.assertEqual(envelope["review_threads"], {"present": False})
 
 
+class PhaseChangesFactTests(PrepResolverSandboxTestCase):
+    """#257: `facts.phase_changes` — the shipped phases a person asked to change on a thread stamped with that phase,
+    the changes round spine S4 runs before any later phase builds."""
+
+    ambient_default = "100-fix-the-widget"
+    CASE = Path(__file__).resolve().parent / "fixtures" / "prep_resolver_phase_changes"
+
+    def test_a_changes_requested_thread_on_a_ticked_phase_is_listed(self):
+        envelope = self._envelope(fixture_case="prep_resolver_phase_changes")
+        # The read ran and holds all three threads in `changes-requested`: the positive control for the two left out
+        # (phase 6's row is unticked; the evaluator's thread carries no phase).
+        threads = envelope["review_threads"]
+        self.assertTrue(threads["available"])
+        self.assertEqual(sorted((t["phase"], t["state"]) for t in threads["threads"] if t["phase"] is not None),
+                         [(1, "changes-requested"), (6, "changes-requested")])
+        self.assertEqual([t["state"] for t in threads["threads"] if t["phase"] is None], ["changes-requested"])
+        self.assertEqual(envelope["phase_changes"], [{"phase": 1, "threads": [
+            {"f": 1, "url": "https://github.com/octo/widgets/pull/55#discussion_r11", "path": "src/login.py"}]}])
+        self.assertFalse(any(n.startswith(prep_resolver.PHASE_CHANGES_UNREAD) for n in envelope["notices"]))
+
+    def test_an_unavailable_read_is_empty_with_a_notice(self):
+        # The failed read is built before the prep runs: a copy of the case whose thread read exits non-zero.
+        case = Path(self.scratch) / "case-unread"
+        shutil.copytree(self.CASE, case)
+        manifest = json.loads((case / "manifest.json").read_text(encoding="utf-8"))
+        for entry in manifest:
+            if entry.get("stdout_file") == "review_threads_phase_changes.json":
+                entry["exit_code"] = 1
+        (case / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        envelope = self._envelope(fixtures_dir=case)
+        self.assertFalse(envelope["review_threads"]["available"])
+        self.assertEqual(envelope["phase_changes"], [])
+        self.assertTrue(any(n.startswith(prep_resolver.PHASE_CHANGES_UNREAD) for n in envelope["notices"]))
+
+    def test_fresh_mode_has_no_phase_changes_and_no_notice(self):
+        envelope = self._envelope(fixture_case="prep_resolver_row_no_prior_pr")
+        self.assertEqual(envelope["phase_changes"], [])
+        self.assertFalse(any(n.startswith(prep_resolver.PHASE_CHANGES_UNREAD) for n in envelope["notices"]))
+
+    def test_build_phase_changes_reads_only_ticked_main_rows(self):
+        threads = {"present": True, "available": True, "threads": [
+            {"origin": "pipeline", "phase": 2, "state": "changes-requested", "f": 4, "url": "u4", "path": "a.py"},
+        ]}
+        rows = [{"phase": 2, "checked": True, "sub_label": None}]
+        self.assertEqual(prep_resolver.build_phase_changes(threads, {"rows": rows})[0][0]["phase"], 2)
+        # The same phase's row unticked, or only a ticked operator sub-row: nothing.
+        self.assertEqual(prep_resolver.build_phase_changes(threads, {"rows": [dict(rows[0], checked=False)]}), ([], []))
+        self.assertEqual(prep_resolver.build_phase_changes(threads, {"rows": [dict(rows[0], sub_label="a")]}), ([], []))
+        self.assertEqual(prep_resolver.build_phase_changes({"present": False}, {"rows": rows}), ([], []))
+
+
 class TrackerFactTests(PrepResolverSandboxTestCase):
     """#46: `facts.tracker` — the PR's `## Phase tracker` row set diffed against the plan's phases.
 

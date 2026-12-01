@@ -154,7 +154,7 @@ the evaluator does not approve while it holds.
     --design-classification "<facts.scratch>/design-classification.md"]
    ```
 
-   on `review_threads.py flags` (the evaluator) or `pause` (the resolver; `pause --design-only` on the final pass of
+   on `review_threads.py flags` (the evaluator) or `pause` (the resolver's build-check phase review, which posts and goes on, #257; `pause --design-only` on the final pass of
    a last build-check phase). All four of `--design-verdict`, `--design-target`, `--design-states` and
    `--design-build` go together. The two classification inputs (#241) go together, only with those four, and
    whenever this run's `design-classification.md` exists (written by `explain` or by step 3.2's dispatch); without them every difference is unexplained. A missing file named by either is
@@ -191,8 +191,8 @@ the evaluator does not approve while it holds.
    ```
 
    Its `not_uploaded` (`[{state, side, reason}]`) names every capture that stays at its fallback. The caller names
-   them where it already names the check's outcome: the pause review's body and the Review card's brief, the
-   design-only review's body, or the evaluator's verdict review. `review-post` then stamps each design root with the
+   them where it already names the check's outcome: the build-check phase review's body and the phase-end announcement
+   (#257: that review posts and the session goes on, with no card), the design-only review's body, or the evaluator's verdict review. `review-post` then stamps each design root with the
    captures line and the side-by-side table. An upload never blocks, retires or withholds a design thread.
 
 ## The verdict
@@ -344,7 +344,7 @@ Captures of the build and the approved design for this pull request's design rev
 | Failure | Result |
 |---|---|
 | `check: none` | no check, no design thread |
-| `check: hold`, no `<!-- ui-prototype -->` block (`facts.design.block.present: false` from a prep that read the checkout), or a block with no readable fidelity level (`facts.design.fidelity.level: null`, #241) | no check, no design thread; the reason and its route are named (the pause review's body and the Review card's brief, or on a final pass the design-only review's body — a phase-stamped review the resolver posts with no comparison input and so no new design thread (a superseded design head still takes its successor, or, its file gone from the diff, keeps gating) — and the `## Session summary`; the evaluator's verdict review) |
+| `check: hold`, no `<!-- ui-prototype -->` block (`facts.design.block.present: false` from a prep that read the checkout), or a block with no readable fidelity level (`facts.design.fidelity.level: null`, #241) | no check, no design thread; the reason and its route are named (the build-check phase review's body and the phase-end announcement, or on a final pass the design-only review's body — a phase-stamped review the resolver posts with no comparison input and so no new design thread (a superseded design head still takes its successor, or, its file gone from the diff, keeps gating) — and the `## Session summary`; the evaluator's verdict review) |
 | a capture unavailable (step 1), a capture that failed (step 2: the tooling, not a state the build does not reach), or an unread verdict | no design thread posts from this run; the failure is named the same way, and the evaluator does not approve |
 | a staging that is not the target's (`DESIGN_TARGET_MISMATCH`: the `design-states.json` `fingerprint` is another record's, or missing) | read as an unread verdict: no design thread posts or retires, every recorded state is in `uncovered_design`, and the evaluator does not approve; stage again from the current prep's record |
 | no classification (no `design-classification.md` this run: step 3.2's dispatch failed), or an unread one (`DESIGN_CLASSIFICATION_UNREAD`: no `## Classification` section, `code: AMBIGUOUS`, a classification made over other differences than this run's comparison reports, or explanations whose departures or decided deviations differ from step 5's `--pr-body`'s) | the run is not settled, so no design summary retires or takes a successor — unless the comparison reported no difference at all and covered every recorded state, when a summary with nothing left to explain retires `summary-emptied` (the comparison decides that, not the missing classification); every difference is unexplained and gates on its own thread; the design threads still post |

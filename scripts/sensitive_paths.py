@@ -2,7 +2,7 @@
 repo says always need a person at the merge gate (#96), and the one matcher every consumer composes.
 
 **Why this module exists.** Two consumers judge one PR against the declaration — ``prep_evaluator``
-(S7 forces ``ask`` on a match) and ``blast_radius.py`` (#97, the resolver's review level and pause) —
+(S7 forces ``ask`` on a match) and ``blast_radius.py`` (#97, the resolver's review level and phase review) —
 and they must not disagree about it, so both call :func:`assess`. This is the ``story_set.py`` /
 ``doc_catalogue.py`` promotion pattern: one read, composed in-process by several callers. There is no CLI surface (no shebang, no ``main()``), exactly
 like ``branching.py``.
@@ -456,7 +456,7 @@ def _first_line(text):
 
 
 def changed_paths(root, base_ref, head="HEAD"):
-    """``(paths, merge_base, error)`` for ``head`` (``root``'s ``HEAD`` by default; the resolver's review pause
+    """``(paths, merge_base, error)`` for ``head`` (``root``'s ``HEAD`` by default; the resolver's phase review
     passes the pushed sha, #170) against ``origin/<base_ref>``: fetch the
     base, take the merge base, list ``git diff --name-only --no-renames``. Never raises — any git
     failure (a failed fetch included; there is no "stale but usable"), or output that is not UTF-8 (a

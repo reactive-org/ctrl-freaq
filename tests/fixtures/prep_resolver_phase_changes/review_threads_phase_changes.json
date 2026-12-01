@@ -1,0 +1,204 @@
+{
+ "data": {
+  "viewer": {
+   "login": "octocat"
+  },
+  "repository": {
+   "pullRequest": {
+    "reviewThreads": {
+     "pageInfo": {
+      "hasNextPage": false,
+      "endCursor": null
+     },
+     "nodes": [
+      {
+       "id": "PRRT_p1",
+       "isResolved": false,
+       "resolvedBy": null,
+       "path": "src/login.py",
+       "subjectType": "FILE",
+       "line": null,
+       "startLine": null,
+       "originalLine": null,
+       "originalStartLine": null,
+       "root": {
+        "nodes": [
+         {
+          "author": {
+           "login": "octocat"
+          },
+          "authorAssociation": "OWNER",
+          "body": "<!-- review-thread:v1 -->\n<!-- F1 \u00b7 head cccccccccccccccccccccccccccccccccccccccc \u00b7 anchor src/login.py:file \u00b7 flags highlight:1 \u00b7 phase 1 -->\n**F1**\n\nlook at the login\n\nResolve the thread once the code is fine, or reply to ask for a change.",
+          "createdAt": "2026-10-01T00:00:00Z",
+          "url": "https://github.com/octo/widgets/pull/55#discussion_r11",
+          "state": "SUBMITTED",
+          "originalCommit": {
+           "oid": "cccccccccccccccccccccccccccccccccccccccc"
+          }
+         }
+        ]
+       },
+       "recent": {
+        "totalCount": 2,
+        "nodes": [
+         {
+          "author": {
+           "login": "octocat"
+          },
+          "authorAssociation": "OWNER",
+          "body": "<!-- review-thread:v1 -->\n<!-- F1 \u00b7 head cccccccccccccccccccccccccccccccccccccccc \u00b7 anchor src/login.py:file \u00b7 flags highlight:1 \u00b7 phase 1 -->\n**F1**\n\nlook at the login\n\nResolve the thread once the code is fine, or reply to ask for a change.",
+          "createdAt": "2026-10-01T00:00:00Z",
+          "url": "https://github.com/octo/widgets/pull/55#discussion_r11",
+          "state": "SUBMITTED",
+          "originalCommit": {
+           "oid": "cccccccccccccccccccccccccccccccccccccccc"
+          }
+         },
+         {
+          "author": {
+           "login": "octocat"
+          },
+          "authorAssociation": "OWNER",
+          "body": "the empty code path is wrong, change it",
+          "createdAt": "2026-10-02T00:00:00Z",
+          "url": "https://github.com/octo/widgets/pull/55#discussion_r12",
+          "state": "SUBMITTED",
+          "originalCommit": {
+           "oid": "cccccccccccccccccccccccccccccccccccccccc"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "id": "PRRT_p6",
+       "isResolved": false,
+       "resolvedBy": null,
+       "path": "src/e2e.py",
+       "subjectType": "FILE",
+       "line": null,
+       "startLine": null,
+       "originalLine": null,
+       "originalStartLine": null,
+       "root": {
+        "nodes": [
+         {
+          "author": {
+           "login": "octocat"
+          },
+          "authorAssociation": "OWNER",
+          "body": "<!-- review-thread:v1 -->\n<!-- F2 \u00b7 head cccccccccccccccccccccccccccccccccccccccc \u00b7 anchor src/e2e.py:file \u00b7 flags highlight:6 \u00b7 phase 6 -->\n**F2**\n\nlook at the proof\n\nResolve the thread once the code is fine, or reply to ask for a change.",
+          "createdAt": "2026-10-01T00:00:00Z",
+          "url": "https://github.com/octo/widgets/pull/55#discussion_r21",
+          "state": "SUBMITTED",
+          "originalCommit": {
+           "oid": "cccccccccccccccccccccccccccccccccccccccc"
+          }
+         }
+        ]
+       },
+       "recent": {
+        "totalCount": 2,
+        "nodes": [
+         {
+          "author": {
+           "login": "octocat"
+          },
+          "authorAssociation": "OWNER",
+          "body": "<!-- review-thread:v1 -->\n<!-- F2 \u00b7 head cccccccccccccccccccccccccccccccccccccccc \u00b7 anchor src/e2e.py:file \u00b7 flags highlight:6 \u00b7 phase 6 -->\n**F2**\n\nlook at the proof\n\nResolve the thread once the code is fine, or reply to ask for a change.",
+          "createdAt": "2026-10-01T00:00:00Z",
+          "url": "https://github.com/octo/widgets/pull/55#discussion_r21",
+          "state": "SUBMITTED",
+          "originalCommit": {
+           "oid": "cccccccccccccccccccccccccccccccccccccccc"
+          }
+         },
+         {
+          "author": {
+           "login": "octocat"
+          },
+          "authorAssociation": "OWNER",
+          "body": "rename this",
+          "createdAt": "2026-10-02T00:00:00Z",
+          "url": "https://github.com/octo/widgets/pull/55#discussion_r22",
+          "state": "SUBMITTED",
+          "originalCommit": {
+           "oid": "cccccccccccccccccccccccccccccccccccccccc"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "id": "PRRT_eval",
+       "isResolved": false,
+       "resolvedBy": null,
+       "path": "src/setup.py",
+       "subjectType": "FILE",
+       "line": null,
+       "startLine": null,
+       "originalLine": null,
+       "originalStartLine": null,
+       "root": {
+        "nodes": [
+         {
+          "author": {
+           "login": "octocat"
+          },
+          "authorAssociation": "OWNER",
+          "body": "<!-- review-thread:v1 -->\n<!-- F3 \u00b7 head cccccccccccccccccccccccccccccccccccccccc \u00b7 anchor src/setup.py:file \u00b7 flags sensitive:src/setup.py -->\n**F3**\n\nsensitive\n\nResolve the thread once the code is fine, or reply to ask for a change.",
+          "createdAt": "2026-10-01T00:00:00Z",
+          "url": "https://github.com/octo/widgets/pull/55#discussion_r31",
+          "state": "SUBMITTED",
+          "originalCommit": {
+           "oid": "cccccccccccccccccccccccccccccccccccccccc"
+          }
+         }
+        ]
+       },
+       "recent": {
+        "totalCount": 2,
+        "nodes": [
+         {
+          "author": {
+           "login": "octocat"
+          },
+          "authorAssociation": "OWNER",
+          "body": "<!-- review-thread:v1 -->\n<!-- F3 \u00b7 head cccccccccccccccccccccccccccccccccccccccc \u00b7 anchor src/setup.py:file \u00b7 flags sensitive:src/setup.py -->\n**F3**\n\nsensitive\n\nResolve the thread once the code is fine, or reply to ask for a change.",
+          "createdAt": "2026-10-01T00:00:00Z",
+          "url": "https://github.com/octo/widgets/pull/55#discussion_r31",
+          "state": "SUBMITTED",
+          "originalCommit": {
+           "oid": "cccccccccccccccccccccccccccccccccccccccc"
+          }
+         },
+         {
+          "author": {
+           "login": "octocat"
+          },
+          "authorAssociation": "OWNER",
+          "body": "split this",
+          "createdAt": "2026-10-02T00:00:00Z",
+          "url": "https://github.com/octo/widgets/pull/55#discussion_r32",
+          "state": "SUBMITTED",
+          "originalCommit": {
+           "oid": "cccccccccccccccccccccccccccccccccccccccc"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "comments": {
+     "totalCount": 0,
+     "nodes": []
+    },
+    "reviews": {
+     "totalCount": 0,
+     "nodes": []
+    }
+   }
+  }
+ }
+}

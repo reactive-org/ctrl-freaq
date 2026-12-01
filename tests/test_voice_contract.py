@@ -130,7 +130,7 @@ class VoiceContractTests(unittest.TestCase):
     def test_an_outputs_own_contract_wins_inside_its_tokens(self):
         wins = _flat(_section(self.text, "## When an output's own contract wins"))
         for token in ("`file:line` evidence", "verbatim quotes", "the handoff `**Why:**` line's evidence",
-                      "`review requested:` / `review owed:`", "the resolver's `context:` tail",
+                      "`review requested:` / `highlight:`", "the resolver's `context:` tail",
                       "every closed-set marker", "`Did X because Y; say if you'd rather Z`"):
             self.assertIn(token, wins)
         self.assertIn("the voice governs only the words around it", wins)
@@ -145,6 +145,9 @@ class VoiceContractTests(unittest.TestCase):
         # The Thread card's line is named by its template, not its position: in a relayed session the card's first
         # line is the identity line, which keeps its `<key>` bare.
         self.assertIn("a thread's `<key>` on the `Thread` card's `<key> · <seq> of <of> · <path>` line", wins)
+        # #257: the Review card is retired, so no example names it.
+        self.assertNotIn("Review` card", wins)
+        self.assertNotIn("review owed:", wins)
         self.assertNotIn("the `Thread` card's first line", wins)
         self.assertIn("A card's own definition fixes which lines it has and their order, never a bare reference.", wins)
         self.assertIn("A card's `header`, capped by its card shape, and a command's arguments (`--phase <N>`) stay as "

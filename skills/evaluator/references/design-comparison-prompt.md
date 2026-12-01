@@ -1,7 +1,7 @@
 # Design comparison sub-agent prompt (does the build show what the approved design shows?)
 
 Dispatched by the one design-check procedure ([`../../_shared/design-check.md`](../../_shared/design-check.md), #206)
-from two callers: the resolver, at the plan's build-check phase (its pause, or the final pass's design-only review,
+from two callers: the resolver, at the plan's build-check phase (its phase review, which posts and goes on with no card, #257, or the final pass's design-only review,
 [`../../resolver/references/phase-continuation.md`](../../resolver/references/phase-continuation.md) §2 and §2.2), and
 the evaluator, at the gated head ([`review-threads.md`](review-threads.md) §1 step 7). It lives in the evaluator's
 references, as the security review does, because the gate is the evaluator's. This `Explore`-type judgment sub-agent
