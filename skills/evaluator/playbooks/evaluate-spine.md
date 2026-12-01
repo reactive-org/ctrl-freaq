@@ -240,8 +240,8 @@ claim holds at head. All of that, this trigger included, needs `facts.polish.dis
 `drop` with a reason. The operator decides **every** entry this step takes under `facts.rigor.steps.polish_card`, and under `none` only an unfixed `apply`, on any verdict and under either policy — the reference's digest
 and `Polish` card, per the shared triage, asked before the S7-gate card, which never carries the ledger. An answer that
 applies an entry makes the verdict COMMENT, routed to the resolver (`#<issue>`) or — on a re-plan, or when applying it changes
-the plan — `planner revise`. Write the final dispositions once, with the S4.5 security record — after any answer, before the
-review posts — with `gh_persist.py edit-pr-body`; `file` entries are filed after the merge by the playbook's residual step.
+the plan — `planner revise`. Write the final dispositions once, restaged from the body last written (S4.5's record) — after any answer,
+before the verdict review posts — with `gh_persist.py edit-pr-body`; `file` entries are filed after the merge by the playbook's residual step.
 
 ## S6 — Merge strategy
 

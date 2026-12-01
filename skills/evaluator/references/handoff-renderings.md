@@ -16,7 +16,7 @@ S1 capture, which stays in `docs/specs/` as the v2 historical record).
 
 #### Rendering rubric
 
-On a run whose opening prep read CI `pending`, an exit before S5 carries `health: not run` until the CI join re-classifies CI, then `✅` / `❌ at <short-sha>` per that result and any local gate that ran ([`ci-overlap.md`](ci-overlap.md) §6); every other run keeps the rows below.
+On a run whose opening prep read CI `pending`, an exit before S5 carries `health: not run` until the CI join re-classifies CI, then `✅ at <short-sha>` / `❌ at <short-sha>` per that result and any local gate that ran ([`ci-overlap.md`](ci-overlap.md) §6); every other run keeps the rows below.
 
 | Outcome | Rendering |
 |---|---|

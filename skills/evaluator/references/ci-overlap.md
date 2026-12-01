@@ -56,8 +56,9 @@ files copied in place first, exactly as without the overlap.
 - A `needs_decision` envelope is carded at once, under the router's universal rule.
 - A `review-post` that exits non-zero (`REVIEW_PENDING_CONFLICT` included) raises no `Threads` card yet: the join
   re-runs S4.6 from §2 and posts again, and `review-threads.md` §4's failure handling applies to that attempt.
-- The `Threads` card, the `Security` card's first case and every S4.6 §5 gate wait for the join: each needs
-  `HEALTH_OK`, which nothing knows until the join re-classifies CI.
+- The `Threads` card, the `Security` card's first case and every S4.6 §5 gate wait for the join: S4.6 §5 asks them,
+  and it runs only at the join, where the `Threads` card's "would otherwise approve" reads `HEALTH_OK`, which nothing
+  knows until the join re-classifies CI.
 - Cards are asked one at a time, by this main loop only (a sub-agent never asks). No local gate runs during the
   overlap: S3.4 runs only at the join, in the worktree the overlap's sub-agents, `assess` and the design capture
   read.
@@ -137,6 +138,11 @@ was held and not written. The next session's own checks deal with them: a `Revie
 reruns the security pass (`covers_head` false), and each posted thread is matched or superseded by the hunk-unchanged
 check (`../../_shared/review-threads.md`).
 
+**Every other exit at the join before S5** names the same early writes in its `Why:`, and says the held S4-untick was
+dropped: a `base-moved` that ends in one of `base-update.md` §2's four cases, a base update that conflicts and ends on
+`DIRTY`, and the three-consecutive-`CI_NOT_REGISTERED` exit. A base update that lands goes on at the new head instead
+(§4 step 3), where the next join's exit, or the verdict, says what that run wrote.
+
 **The `health:` marker** on an exit before S5, from the existing closed set only
 ([`handoff-renderings.md`](handoff-renderings.md)):
 
@@ -144,8 +150,8 @@ check (`../../_shared/review-threads.md`).
   interrupted session, or a card left unanswered, before the join; a `head-moved` the join found (the CI read then
   describes a head this run never gated); a `base-moved` that ends in one of `base-update.md` §2's four cases; a
   base update that conflicts and ends on `DIRTY`; the three-consecutive-`CI_NOT_REGISTERED` exit.
-- From step 5 on — the `Threads` card's **End session**, for example — `✅` or `❌ at <short-sha>`, per the
-  re-classified result and any local gate that ran.
+- From step 5 on — the `Threads` card's **End session**, for example — `✅ at <short-sha>` or `❌ at <short-sha>`,
+  per the re-classified result and any local gate that ran.
 
 `review:` stays the verdict review's marker: the S4.6 threads review the overlap posts leaves it `not run` on an exit
 before S5, as the End-session row already reads.

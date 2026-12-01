@@ -1365,9 +1365,12 @@ class CiOverlapTests(unittest.TestCase):
             self.assertIn(case, leave)
         self.assertIn("From step 5 on", leave)
         self.assertIn("per the re-classified result and any local gate that ran", leave)
+        # Only handoff-format.md's closed set: a bare check mark is no `health:` value.
+        self.assertIn("`✅ at <short-sha>` or `❌ at <short-sha>`", leave)
         text = self.RENDERINGS.read_text(encoding="utf-8")
         flat = " ".join(text.split())
         self.assertIn("`health: not run` until the CI join re-classifies CI", flat)
+        self.assertIn("then `✅ at <short-sha>` / `❌ at <short-sha>` per that result", flat)
         row = next(line for line in text.splitlines()
                    if "**Re-gate → `/ctrl-freaq:evaluator" in line and "`head-moved`" in line)
         self.assertIn("a join skip comes after the overlap's early writes, which its `Why:` names", row)
@@ -1380,6 +1383,12 @@ class CiOverlapTests(unittest.TestCase):
         for token in ("`Reviewed:` short SHA", "the captures comment's URL", "the `F<n>` ids `review-post` posted",
                       "the S4-untick was held and not written"):
             self.assertIn(token, leave)
+        # The other join exits that the renderings and base-update.md point here for name the writes too.
+        others = self._section("**Every other exit at the join before S5**", "**The `health:` marker**")
+        self.assertIn("names the same early writes in its `Why:`, and says the held S4-untick was dropped", others)
+        for case in ("one of `base-update.md` §2's four cases", "ends on `DIRTY`",
+                     "the three-consecutive-`CI_NOT_REGISTERED` exit"):
+            self.assertIn(case, others)
 
     def test_every_statement_of_the_order_names_the_overlap(self):
         header = self.spine[:self.spine.index("All facts named below")]
