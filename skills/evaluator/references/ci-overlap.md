@@ -78,7 +78,7 @@ order:
    `<facts.scratch>/out-of-plan-triage.md`, `design-comparison.md`, `design-explanations.json`,
    `design-classification.md`, `design-sites.txt` and `highlight-sites.txt` — the files S4.6 passes to `flags` only
    when this run wrote them, so a copy from the old head must not be read at the new one — and `<facts.scratch>/issue-body-corrected.md`,
-   which drops the held S4-untick with the old head. (`base-update.md` §3 deletes the rest again on every update that lands, wherever the check fired.) Then update the base per `base-update.md` §1–§3. Its full prep
+   which drops the held S4-untick with the old head. (`base-update.md` §3 deletes them all again, the staged un-tick included, on every update that lands, wherever the check fired.) Then update the base per `base-update.md` §1–§3. Its full prep
    at the new head is the session's new opening run: a `pending` there overlaps again (§1), and every S4–S4.6 step
    `base-update.md` §4 does not carry runs again at the new head, a conditional step writing its file only when it
    runs. The new run applies only an un-tick it staged itself; under `facts.carry_forward.holds` it stages none, since

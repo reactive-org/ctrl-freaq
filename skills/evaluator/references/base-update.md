@@ -63,8 +63,9 @@ finds the base moved updates it.
 ## §3 The full prep at the new head
 
 Before it, delete the conditional S4.6 inputs this session may have written at the old head — the files
-[`ci-overlap.md`](ci-overlap.md) §4 step 3 lists, bar `issue-body-corrected.md`, which only a held un-tick at the join
-leaves and step 3 deletes itself. S4.6 passes each to `flags` only when this run wrote it, and the run at the new head
+[`ci-overlap.md`](ci-overlap.md) §4 step 3 lists, the S4-untick's `issue-body-corrected.md` included, which S4-untick
+stages and leaves in the scratch dir after applying it, with or without the overlap. S4.6 passes each of the others
+to `flags` only when this run wrote it, and S4-untick applies only a body this run staged, so the run at the new head
 must never read the old head's copy: at the S7-gate step 1 and S7-merge points S4.6 has already run. A file the join
 already deleted is no error. §4's carried triage is copied in place later, at S4.6.
 

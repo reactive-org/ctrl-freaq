@@ -1490,6 +1490,8 @@ class CiOverlapTests(unittest.TestCase):
                                  "## §3 The full prep", "## §4 Carry-forward").split())
         self.assertIn("Before it, delete the conditional S4.6 inputs this session may have written at the old head", prep)
         self.assertIn("at the S7-gate step 1 and S7-merge points S4.6 has already run", prep)
+        self.assertIn("the S4-untick's `issue-body-corrected.md` included", prep)
+        self.assertNotIn("bar `issue-body-corrected.md`", prep)
         self.assertLess(prep.index("Before it, delete"), prep.index("After a merged and pushed update"))
 
     def test_no_raw_gh_write_in_the_new_reference(self):
