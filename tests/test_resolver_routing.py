@@ -3456,6 +3456,64 @@ class PauseReviewTests(unittest.TestCase):
         self.assertIn('> "<facts.scratch>/assess-shipped.json"', level)
 
 
+class RerouteEndPostsThePhaseReviewTests(unittest.TestCase):
+    """A phase that ships and then re-routes still posts the phase review a trigger asks for.
+
+    PR #256: phase 1 shipped, an `Audit` answer sent the plan back to the planner, and the loop comment recorded the
+    ending — but nothing posted the phase's review, since only `--pause`, operator-phase and `context` ends did. The
+    evaluator's highlight backstop posts only the highlights the plan asks for, so a warning sign's (the `Audit`
+    card) would never post. The re-route end now posts it, as those ends do.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = " ".join((REFERENCES_DIR / "phase-continuation.md").read_text(encoding="utf-8").split())
+
+    @staticmethod
+    def _section(text, start, end):
+        head = text.index(start)
+        return text[head:text.index(end, head)]
+
+    def test_section_2_names_the_re_route_end_and_it_posts(self):
+        section = self._section(self.text, "## 2. Highlight, continue or end", "### 2.1 The record")
+        self.assertIn("a **re-route** end — S5.1 exited by settle, `budget` or **Accept current**, so the phase shipped, "
+                      "and an answer this session already gave sends the plan or the issue back before the next phase",
+                      section)
+        self.assertIn("An `end` other than a terminating answer — a re-route end included — still posts the phase review "
+                      "when a trigger below holds", section)
+        hard_stops = self._section(self.text, "## 1. Hard stops", "## 2. Highlight, continue or end")
+        self.assertIn("A re-route after this pass's phase shipped is §2's **re-route** end: it still posts the phase "
+                      "review a trigger asks for (§2.2)", hard_stops)
+        self.assertIn("no later step posts a warning sign's highlight", hard_stops)
+
+    def test_the_record_and_the_phase_review_cover_it(self):
+        record = self._section(self.text, "### 2.1 The record", "### 2.2 The phase review")
+        self.assertIn("a re-route end as `re-route to <the planner|the drafter> (<the answer that sent it>)`", record)
+        self.assertIn("A `--pause`, re-route, operator-phase or `context` end adds `; highlighted: <trigger>`", record)
+        review = self._section(self.text, "### 2.2 The phase review", "## 3. The phase link")
+        # The post condition keys on the record, so a re-route end recorded `; highlighted:` posts.
+        self.assertIn("or an `end` recorded `; highlighted:`", review)
+
+    def test_the_phase_end_line_and_the_handoff(self):
+        line = self._section(self.text, "## 4. The phase-end line", "### 4.1 The changes round")
+        self.assertIn("`· ended: re-route to <the planner|the drafter>`", line)
+        self.assertIn("then the non-final handoff (§6), or a re-route end's re-route handoff", line)
+        ending = self._section(self.text, "## 6. Ending the session", "A 90% wrap-up")
+        self.assertIn("a re-route end's is its re-route handoff", ending)
+        spine = " ".join((PLAYBOOKS_DIR / SPINE).read_text(encoding="utf-8").split())
+        self.assertIn("a re-route after the phase shipped is its re-route end (§2), which posts the phase review a "
+                      "trigger asks for before the re-route handoff", spine)
+        renderings = " ".join((REFERENCES_DIR / "handoff-renderings.md").read_text(encoding="utf-8").split())
+        self.assertIn("**After a shipped phase** (`phase-continuation.md` §2's re-route end", renderings)
+        self.assertIn("whose block then carries the `PR:` and `Changes:` lines too, since this session pushed", renderings)
+        for playbook in ("standard.md", "story.md"):
+            text = " ".join((PLAYBOOKS_DIR / playbook).read_text(encoding="utf-8").split())
+            self.assertIn("an answer that let a non-final phase ship first — its phase review posted before the handoff",
+                          text, playbook)
+        record = " ".join((REPO_ROOT / "skills" / "_shared" / "review-loop-record.md").read_text(encoding="utf-8").split())
+        self.assertIn("a re-route after the phase shipped (`re-route to <the planner|the drafter> (<the answer that "
+                      "sent it>)`)", record)
+
 class ThreadWalkAuthorRuleTests(unittest.TestCase):
     """#186: the spine's `AMBIGUOUS` raw-thread fallback applies #179's author rule to marker-shaped comments."""
 

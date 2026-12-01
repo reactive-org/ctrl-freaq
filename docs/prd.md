@@ -268,7 +268,10 @@ ground these are produced by implementation step S1. Lettered items are individu
     ends; a reading from 90% taken mid-phase (after a review-loop round) stops it there, commits locally without pushing, records the phase as
     interrupted, and hands off to a resolver re-entry that resumes it. A host without a usage tool
     runs to the last phase or an operator phase, as it does past a `continue` phase. `--pause` ends the session
-    after every phase, without a card.
+    after every phase, without a card. A session that re-routes after a phase shipped (an answer it was given lets
+    the phase ship, then sends the plan or the issue back) still posts that phase's review when a signal highlighted
+    it, before its re-route handoff, as a session ending on context or `--pause` does: the evaluator's backstop posts
+    only the highlights the plan asked for, so a warning sign's would otherwise never post.
     **The build check** (#206). When the plan cites an approved design record (its `## UI decisions`
     `Design target:` line, §5.3 (l)), it names the phase where the target's states first appear in the
     real build on a `- Build check: phase <N>` line, and when that phase is not the last it is highlighted as

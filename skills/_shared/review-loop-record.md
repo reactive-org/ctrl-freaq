@@ -163,7 +163,8 @@ A **changes round** — a pass that reworks an already-shipped phase `<P>`, beca
 `changes-requested` (`facts.phase_changes`) or the operator's chat notes asked for it — records
 `Checkpoint: phase <P> · changes — <F ids>[; notes <url>]`, or `Checkpoint: phase <P> · changes — notes <url>` when only
 the operator's held notes ask for it, under its own `## Review loop — phase <P>` heading.
-`end` records `--pause`, a terminating answer (which stages the line on a final pass too), an operator-phase hard
+`end` records `--pause`, a terminating answer (which stages the line on a final pass too), a re-route after the
+phase shipped (`re-route to <the planner|the drafter> (<the answer that sent it>)`), an operator-phase hard
 stop, or a `context` end (the session's context usage leaves no room for another phase); all but a terminating
 answer add `; highlighted: <trigger>` when a trigger also held, which says the phase review posted all the same — the
 `<why>` forms are `resolver/references/phase-continuation.md` §2.1's. A record posted before #257 may carry

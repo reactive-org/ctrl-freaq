@@ -424,7 +424,7 @@ issue — one per **group** of related items — routes through the drafter prox
 
 Capture the session's pushed range for the handoff's `Changes:` link: `facts.workspace.upstream_sha` as the session's **first** prep reported it (the session-entry pushed tip — its `facts.workspace.sha` unless an interrupted run left commits unpushed, which this session ships; a between-phase prep re-run moves the field, never this anchor) → `git rev-parse HEAD` in `facts.workspace.path`, read **after** the review loop settles and S5.2 has pushed — its fix rounds commit on top of the phase's work, so a HEAD read before the loop exits names a range that stops short of what this run actually shipped.
 
-A phase shipped and an unshipped phase remains: read [`../references/phase-continuation.md`](../references/phase-continuation.md) — it runs the next phase in this session (back to S1 after a fresh prep) or ends at the routed playbook's handoff.
+A phase shipped and an unshipped phase remains: read [`../references/phase-continuation.md`](../references/phase-continuation.md) — it runs the next phase in this session (back to S1 after a fresh prep) or ends at the routed playbook's handoff; a re-route after the phase shipped is its re-route end (§2), which posts the phase review a trigger asks for before the re-route handoff.
 
 On a re-route exit (audit blocker → drafter, plan drift, a revision run's vetoed DoD or a finalisation
 Re-plan → planner, doc conflict → drafter), skip straight to the routed playbook's re-route handoff — no

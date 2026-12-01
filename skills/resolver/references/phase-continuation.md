@@ -32,7 +32,9 @@ round (§4.1) names the reworked phase.
   operator-phase handoff. The resolver cannot run it, and the PR stays draft: the ready flip waits for
   every phase to be ticked (the spine's "Return to the routed playbook").
 - The run is exiting on a re-route, or is a revision run → that run's own handoff; there is nothing to
-  chain.
+  chain. A re-route after this pass's phase shipped is §2's **re-route** end: it still posts the phase review a
+  trigger asks for (§2.2) and prints the phase-end line (§4) before that handoff, since the next session builds on
+  the phase and no later step posts a warning sign's highlight.
 
 Only a shipped **last planned** phase skips this file — nothing remains, and the spine's ready flip and
 forward handoff own it.
@@ -45,10 +47,13 @@ records `changes` instead and takes none of these.
 
 - `end` when the session ends here: it holds `--pause` (SKILL.md §1), the operator asked to stop after
   every phase; the pass is leaving on a terminating answer (**Re-plan**, **Restructure**, **Abort**, **Abort
-  loop**), so its routed playbook's handoff follows; the next unshipped phase in `facts.phases` (by
-  `depends-on`) is `operator` / `decision-only`, §1's hard stop; or **`context`** — the `end` reading's band
-  is `finish` or `wrap`, or its `projection_crosses_wrap` is true: the session has no room for another phase
-  (§4.2). An `end` other than a terminating answer still posts the phase review when a trigger below holds,
+  loop**), so its routed playbook's handoff follows; a **re-route** end — S5.1 exited by settle, `budget` or
+  **Accept current**, so the phase shipped, and an answer this session already gave sends the plan or the issue
+  back before the next phase (an `Audit` override whose reason lets this phase ship and re-routes to the planner
+  before the next, as on PR #256), so the routed playbook's re-route handoff follows; the next unshipped phase in
+  `facts.phases` (by `depends-on`) is `operator` / `decision-only`, §1's hard stop; or **`context`** — the `end`
+  reading's band is `finish` or `wrap`, or its `projection_crosses_wrap` is true: the session has no room for another
+  phase (§4.2). An `end` other than a terminating answer — a re-route end included — still posts the phase review when a trigger below holds,
   recorded `; highlighted: <trigger>` (§2.1) — never on a final pass (§2.2), which the last `code-shipping` phase is
   even when an operator or decision-only phase follows it.
 - Otherwise **highlight** when **any** of these holds — a **trigger**, each meaning a human should review this
@@ -140,8 +145,9 @@ Checkpoint: phase <N> · <continue|highlight|end|changes> — <why>
 (`checkpoint_category` set), `checkpoint highlight (no category)` (a bare `highlight`, or a legacy bare `pause`, a plan
 authored before #219) or `no checkpoint key` (the key absent) — each warning sign (the card's header, the record's
 heading, `budget` for that exit, or `left open: <R ids>` for a defect the pass left open), and the S5.2 call's `why`
-when it raised. `end` names which ending: `--pause`, the terminating answer, §1's operator-phase hard stop, or
-`context` (with the reading's share). A `--pause`, operator-phase or `context` end adds `; highlighted: <trigger>`
+when it raised. `end` names which ending: `--pause`, the terminating answer, a re-route end as `re-route to <the
+planner|the drafter> (<the answer that sent it>)`, §1's operator-phase hard stop, or `context` (with the reading's
+share). A `--pause`, re-route, operator-phase or `context` end adds `; highlighted: <trigger>`
 when a trigger also held, so the record shows the phase review §2.2 posted; a terminating answer never does, since
 no phase review posts on one. A changes round records `changes — <F ids>[; notes <url>]` under its own phase,
 or `changes — notes <url>` when only held notes ask for it (§4.1). The shape is
@@ -351,8 +357,9 @@ Every non-final pass prints one line after S5.2, so the link is clickable in the
   (§2.2), and a `HIGHLIGHT_UNPOSTED` notice is named after the count. Then the continuation clause below. On the
   build-check phase, each state's design result (§2) prints as a block after the line, never on it;
 - on **continue**, the continuation clause alone;
-- on **end**, the ending — `· paused: --pause`, `· ended: context at <share>% of auto-compact`, or `· next: phase
-  <N+1> is an operator phase` — and, when the phase review posted, the highlight as above before it.
+- on **end**, the ending — `· paused: --pause`, `· ended: context at <share>% of auto-compact`, `· ended: re-route
+  to <the planner|the drafter>`, or `· next: phase <N+1> is an operator phase` — and, when the phase review posted,
+  the highlight as above before it.
 
 The **continuation clause** is `· continuing to Phase <N+1> — <title>`, plus `· highlighted (<category>): watch <what
 to watch>` (`· highlighted: watch …` with no category, or no key) when that next phase's normalised `checkpoint` is
@@ -373,7 +380,7 @@ update's text with its own `--phase <P>` command. When the review could not post
 says so and why, and carries no `highlight:` line — there is no button to a review with nothing to walk.
 
 Then: **highlight** and **continue** → §5. **end** → the `## Session summary` block ("The `## Session summary`
-block"), then the non-final handoff (§6); nothing follows the handoff, and in a coordinator-started session the
+block"), then the non-final handoff (§6), or a re-route end's re-route handoff; nothing follows the handoff, and in a coordinator-started session the
 finishing message to the coordinator is that handoff, verbatim.
 
 ### 4.1 The changes round
@@ -579,7 +586,8 @@ The operator reads it cold, so it stands alone, each section a few bullets. Writ
 highlight that goes on.
 
 - **Why the session ended** — in plain words: the operator asked to stop after each phase (`--pause`), the next
-  phase is an operator phase, a terminating answer, the thread comment that refines the plan (quoted), the session's
+  phase is an operator phase, a terminating answer, the answer that sent the plan or the issue back after the phase
+  shipped (a re-route end), the thread comment that refines the plan (quoted), the session's
   context reached `<share>%` of the auto-compact point (or the next phase would likely cross 90%), or a 90% wrap-up
   and where the phase stopped.
 - **What changed** — per phase this session shipped: what it does now that it didn't before, its phase link,
@@ -638,7 +646,7 @@ highlight that goes on.
 ## 6. Ending the session
 
 A session that ends at a checkpoint (`end`, a `context` end, or a hard stop) →
-the routed playbook's handoff, composed per
+the routed playbook's handoff — a re-route end's is its re-route handoff — composed per
 [`handoff-renderings.md`](handoff-renderings.md): it owns the session-wide `Changes:` line (anchored on
 the value step 2 carried, with per-phase ranges when the session shipped more than one phase), the
 trailing `--pause` on resolver re-entry commands, and the `Why:` naming each highlighted phase whose threads still
