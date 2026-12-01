@@ -33,7 +33,7 @@ record of which phases **shipped**. It is not authoritative for which phases *ex
 `## Phases` (`facts.phases`) owns the row set, and S4 reconciles the two before anything is built.
 Reconcile the issue-body DoD ticks against it per S6 before shipping the next phase. Skip the
 S2 audit on continue mode (the audit is a fresh-implementation-start gate, not a per-push gate). Never raise a
-review an earlier session owed: it is on the PR as its phase's pause review ([`phase-continuation.md`](../references/phase-continuation.md) §4.5).
+review an earlier session owed: name each `facts.review_owed` entry in one line ([`phase-continuation.md`](../references/phase-continuation.md) §4.5).
 
 ## S1.5 — Plan summary
 

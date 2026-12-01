@@ -3068,6 +3068,45 @@ def scan_interrupted(comment_text):
     return None
 
 
+# A pass's phase checkpoint (skills/_shared/review-loop-record.md, its `Checkpoint:` line):
+# `Checkpoint: phase <N> · <continue|review|end> — <why>`, the `<why>` free text (#170, #219). An `end` whose
+# `<why>` carries `review required: <trigger>` (a `--pause`, `context`, no-usage-path or re-route end) still owes
+# a human the review; a `review` value records that a Review card was raised, so the operator was asked then.
+_CHECKPOINT_RE = re.compile(r"^Checkpoint:\s*phase\s+(\d+)\s*·\s*(continue|review|end)\s+—\s+(\S.*)$")
+_CHECKPOINT_REVIEW_REQUIRED_RE = re.compile(r"review required:\s*(\S.*)$")
+CHECKPOINT_VALUES = ("continue", "review", "end")
+
+
+def scan_checkpoints(comment_text):
+    """Every well-formed `Checkpoint:` line of a marker-led loop comment, in order, as
+    `{"phase", "value", "why", "review_required"}`. `review_required` is the text after the first
+    `review required:` in an `end` line's `<why>` (the trigger the ending session still owed a human), else
+    `None` — on a `continue` or `review` line too, since a `review` value means a Review card was raised. The
+    `<why>` is free text, so no trigger set is checked. A comment without the marker, and a line outside the
+    grammar (an unknown value, no ` — <why>`), yields nothing. `scan_review_loop` skips the line, as it always
+    did; this is its one reader. Whether the comment's author is trusted is the caller's fact. Never raises."""
+    lines = [line.strip() for line in (comment_text or "").splitlines()]
+    first = next((line for line in lines if line), None)
+    if first != REVIEW_LOOP_MARKER:
+        return []
+    found = []
+    for line in lines:
+        match = _CHECKPOINT_RE.match(line)
+        if match is None:
+            continue
+        value, why = match.group(2), match.group(3).strip()
+        required = _CHECKPOINT_REVIEW_REQUIRED_RE.search(why) if value == "end" else None
+        found.append(
+            {
+                "phase": int(match.group(1)),
+                "value": value,
+                "why": why,
+                "review_required": required.group(1).strip() if required else None,
+            }
+        )
+    return found
+
+
 # ============================================================================================
 # `## Stories` checklist parsing (legacy epic body) — import-only, NO subcommand and NO decision code
 # ============================================================================================

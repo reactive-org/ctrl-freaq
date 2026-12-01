@@ -511,7 +511,10 @@ per [architecture.md §7](docs/architecture.md)'s mapping table).
   both consumers share; skips are reported as `skipped` counts, never as text. The rule itself is
   `pipelib.trust` (#139), which two preps apply too: `prep_resolver` stages only trusted comments as its
   review loop's resume seed (`facts.resume`), and reads its interrupted-pass record (`facts.interrupted`, #155) from
-  the trusted PR and issue comments only, and `prep_evaluator` counts a `## Security review` dismissal
+  the trusted PR and issue comments only, and the reviews earlier sessions ended still owing (`facts.review_owed`:
+  `parse.scan_checkpoints` over the staged trusted loop comments' `Checkpoint:` lines, an `end` carrying
+  `review required:`, matched to the phase's marked pause review and waiting threads in the thread read;
+  `resolver/references/phase-continuation.md` §4.5), and `prep_evaluator` counts a `## Security review` dismissal
   that cites no review thread only on an own-account or trusted-author PR (`facts.security.dismissals_trusted`;
   a thread-cited one counts on its thread, `review_threads.py`). Both preps read the
   `## Polish` ledger's dispositions as the operator's answers on the same terms
@@ -1049,7 +1052,8 @@ now the same rule everything else follows rather than an exception.
   `Review runs:` line per loop pass. Written by the resolver (`review-fix-round.md` step 8, spine S5.2, or `phase-continuation.md` §4.2's wrap-up for an
   interrupted pass, on the PR or else the issue);
   read by `review-report`'s core and, through it, `setup`'s recurring-class proposals (#99), and by the resolver's own resume
-  (the next `R` id, and the `Interrupted:` record it reads as `facts.interrupted`). It also owns the **outcome table** (fixed /
+  (the next `R` id, the `Interrupted:` record it reads as `facts.interrupted`, and the `Checkpoint:` lines it reads as
+  `facts.review_owed`). It also owns the **outcome table** (fixed /
   wrong / intentional / didn't matter, the rest excluded by name), the lenient `legacy` read of
   pre-contract loop comments (a separate basis, never pooled), and rounds-to-pass. The class key is the
   model's word for the failure class; the script counts exact keys and never clusters them.

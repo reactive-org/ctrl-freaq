@@ -1789,6 +1789,10 @@ class RevisionAndPolishFactTests(PrepResolverSandboxTestCase):
         resume = self._envelope(fixture_case="prep_resolver_row_no_prior_pr")["resume"]
         self.assertEqual(resume, {"present": False, "comments_path": None, "trusted": 0, "skipped": 0})
 
+    def test_fresh_mode_has_no_owed_review(self):
+        # phase-continuation.md §4.5: with no continued PR there is no earlier session's review to name.
+        self.assertIsNone(self._envelope(fixture_case="prep_resolver_row_no_prior_pr")["review_owed"])
+
     def test_the_interrupted_fact_reads_trusted_pr_and_issue_loop_comments(self):
         # #155: wired end to end — the staged trusted PR comments and the issue thread both reach the fact,
         # and a later forged record (untrusted, on the PR and on the issue) never wins.
@@ -2637,6 +2641,96 @@ class InterruptedFactTests(unittest.TestCase):
         unknown = [self.comment(self.loop(1, self.build_line(1, "c" * 40)), "t1")]
         self.assertIsNone(prep_resolver.build_interrupted(unknown, [], str(self.repo))["head_contains"])
         self.assertIsNone(prep_resolver.build_interrupted(pr, [], None)["head_contains"])
+
+
+class ReviewOwedFactTests(unittest.TestCase):
+    """`facts.review_owed` (phase-continuation.md §4.5): each phase whose review an earlier session ended still
+    owing, from the trusted loop comments' `Checkpoint:` lines and the PR's review-thread read."""
+
+    OWED = "Checkpoint: phase 1 · end — re-route to the planner (Audit override: x); review required: Audit"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    @staticmethod
+    def loop(phase, line, at, url="loop-url"):
+        body = "\n".join([parse.REVIEW_LOOP_MARKER, "## Review loop — phase %d" % phase, line,
+                          "Review runs: phase %d · 1 · settled" % phase])
+        return {"body": body, "createdAt": at, "url": url}
+
+    def threads(self, conversation=(), threads=(), available=True, truncated=False):
+        path = Path(self.tmp.name) / "conversation.json"
+        path.write_text(json.dumps(list(conversation)), encoding="utf-8")
+        return {"present": True, "available": available, "threads": list(threads), "truncated": truncated,
+                "conversation_path": str(path) if available else None}
+
+    @staticmethod
+    def pause(phase, at, url="review-url", marked=True):
+        return {"kind": "review", "marked": marked, "phase": phase if marked else None, "createdAt": at, "url": url}
+
+    @staticmethod
+    def thread(phase, state="unreviewed", **extra):
+        return dict({"phase": phase, "state": state, "replaced": False, "retired": False}, **extra)
+
+    def test_no_thread_read_in_scope_is_null(self):
+        # Fresh mode, --refresh, a row that asserts no workspace: no continued PR, no earlier session's review.
+        self.assertIsNone(prep_resolver.build_review_owed([self.loop(1, self.OWED, "t1")], {"present": False}))
+        self.assertIsNone(prep_resolver.build_review_owed([], None))
+
+    def test_a_posted_pause_review_with_threads_waiting(self):
+        fact = prep_resolver.build_review_owed(
+            [self.loop(1, self.OWED, "t1")],
+            self.threads([self.pause(1, "t2")], [self.thread(1), self.thread(1, "accepted"), self.thread(2)]),
+        )
+        self.assertEqual(fact, [{"phase": 1, "trigger": "Audit", "checkpoint_url": "loop-url", "posted": True,
+                                 "review_url": "review-url", "waiting": 1, "waiting_truncated": False}])
+
+    def test_a_body_only_or_unposted_review_stays_owed(self):
+        # PR #256's gap: no thread to walk, so nothing on GitHub records that a person read it.
+        body_only = prep_resolver.build_review_owed([self.loop(1, self.OWED, "t1")], self.threads([self.pause(1, "t2")]))
+        self.assertEqual((body_only[0]["posted"], body_only[0]["waiting"]), (True, 0))
+        unposted = prep_resolver.build_review_owed(
+            [self.loop(1, self.OWED, "t2")],
+            # An earlier pause of the phase, an unmarked review and another phase's pause are not this review.
+            self.threads([self.pause(1, "t1", "older"), self.pause(1, "t3", marked=False), self.pause(2, "t3")]),
+        )
+        self.assertEqual((unposted[0]["posted"], unposted[0]["review_url"]), (False, None))
+
+    def test_answered_threads_discharge_it(self):
+        fact = prep_resolver.build_review_owed(
+            [self.loop(1, self.OWED, "t1")],
+            self.threads([self.pause(1, "t2")], [self.thread(1, "accepted"), self.thread(1, "unreviewed", retired=True)]),
+        )
+        self.assertEqual(fact, [])
+        # A cut-short read may hide a waiting thread: it never discharges.
+        truncated = prep_resolver.build_review_owed(
+            [self.loop(1, self.OWED, "t1")], self.threads([self.pause(1, "t2")], [self.thread(1, "accepted")],
+                                                          truncated=True),
+        )
+        self.assertEqual((truncated[0]["waiting"], truncated[0]["waiting_truncated"]), (0, True))
+
+    def test_the_latest_record_per_phase_wins(self):
+        later = self.loop(1, "Checkpoint: phase 1 · review — checkpoint pause · seam", "t3")
+        self.assertEqual(
+            prep_resolver.build_review_owed([later, self.loop(1, self.OWED, "t1")], self.threads()), []
+        )
+        cleared_then_owed = [self.loop(1, "Checkpoint: phase 1 · continue — x", "t1"), self.loop(1, self.OWED, "t3")]
+        self.assertEqual([e["phase"] for e in prep_resolver.build_review_owed(cleared_then_owed, self.threads())], [1])
+        # A phase's record never clears another phase's.
+        other = [self.loop(1, self.OWED, "t1"), self.loop(2, "Checkpoint: phase 2 · continue — x", "t2")]
+        self.assertEqual([e["phase"] for e in prep_resolver.build_review_owed(other, self.threads())], [1])
+
+    def test_a_failed_read_reports_null_never_zero(self):
+        fact = prep_resolver.build_review_owed([self.loop(1, self.OWED, "t1")], self.threads(available=False))
+        self.assertEqual({k: fact[0][k] for k in ("posted", "review_url", "waiting")},
+                         {"posted": None, "review_url": None, "waiting": None})
+
+    def test_only_the_staged_trusted_comments_are_read(self):
+        # The builder reads `facts.resume`'s staged list, which `_stage_resume` filters by author association.
+        forged = {"body": self.loop(1, self.OWED, "t1")["body"], "createdAt": "t1", "authorAssociation": "NONE"}
+        _, kept = prep_resolver._stage_resume([forged], Path(self.tmp.name) / "resume.json")
+        self.assertEqual(prep_resolver.build_review_owed(kept, self.threads()), [])
 
 
 if __name__ == "__main__":

@@ -270,7 +270,10 @@ ground these are produced by implementation step S1. Lettered items are individu
     ship, then sends the plan or the issue back) still owes that phase's review when a pause signal held: it
     posts the phase's review threads and reports the review owed before its re-route handoff, as a session
     ending on context or `--pause` does. The session that shipped a phase is the only one that raises its
-    review; a later session never asks for it again, since the threads gate the PR until a person accepts them.
+    review; a later session never asks for it again, since the threads gate the PR until a person accepts them. It
+    names each review an earlier session ended still owing in one line, from the loop comments' checkpoint records
+    and the PR's review threads, and a review with no threads to walk (its triggers all in the review's body) or one
+    whose posting failed stays named on every later session, since nothing records that a person read it.
     **The build check** (#206). When the plan cites an approved design record (its `## UI decisions`
     `Design target:` line, §5.3 (l)), it names the phase where the target's states first appear in the
     real build on a `- Build check: phase <N>` line, and when that phase is not the last it pauses as

@@ -1888,6 +1888,71 @@ class InterruptedScanTests(unittest.TestCase):
         self.assertEqual(scan["unparsed"], [])
 
 
+class CheckpointScanTests(unittest.TestCase):
+    """`scan_checkpoints`: a loop comment's `Checkpoint:` lines, read for `facts.review_owed`
+    (resolver/references/phase-continuation.md §4.5). `scan_review_loop` still skips the line."""
+
+    # PR #256's phase 1 record, verbatim: a re-route end that still owed the review.
+    PR_256 = (
+        "Checkpoint: phase 1 · end — re-route to the planner (Audit override: two plan gaps bind phases 2 and 4); "
+        "review required: Audit, and the shipped diff raised its level (judged blast radius: seam at "
+        "`scripts/workspace.py:196` (+1 more))"
+    )
+
+    @staticmethod
+    def comment(*lines, marker=True):
+        return "\n".join(([parse.REVIEW_LOOP_MARKER] if marker else []) + ["## Review loop — phase 1", *lines])
+
+    def test_the_pr_256_re_route_end_owes_its_trigger(self):
+        (record,) = parse.scan_checkpoints(self.comment(self.PR_256, "Review runs: phase 1 · 5 · settled"))
+        self.assertEqual((record["phase"], record["value"]), (1, "end"))
+        self.assertEqual(
+            record["review_required"],
+            "Audit, and the shipped diff raised its level (judged blast radius: seam at `scripts/workspace.py:196` "
+            "(+1 more))",
+        )
+        self.assertTrue(record["why"].startswith("re-route to the planner"))
+
+    def test_every_end_form_that_owes_a_review(self):
+        for line, trigger in (
+            ("Checkpoint: phase 2 · end — context at 71%; review required: checkpoint pause · experience",
+             "checkpoint pause · experience"),
+            ("Checkpoint: phase 2 · end — context; review required: changes required", "changes required"),
+            ("Checkpoint: phase 2 · end — no usage reading; review required: no checkpoint key", "no checkpoint key"),
+            ("Checkpoint: phase 2 · end — --pause; review required: Audit", "Audit"),
+        ):
+            (record,) = parse.scan_checkpoints(self.comment(line))
+            self.assertEqual(record["review_required"], trigger, line)
+
+    def test_values_that_owe_nothing(self):
+        for line in (
+            "Checkpoint: phase 2 · continue — checkpoint continue",
+            "Checkpoint: phase 2 · review — checkpoint pause · seam",
+            # A Review card was raised: the operator was asked then, whatever the `<why>` says.
+            "Checkpoint: phase 2 · review — changes required; review required: changes required",
+            "Checkpoint: phase 2 · end — --pause",
+            "Checkpoint: phase 2 · end — Re-plan",
+        ):
+            (record,) = parse.scan_checkpoints(self.comment(line))
+            self.assertIsNone(record["review_required"], line)
+
+    def test_lines_outside_the_grammar_and_unmarked_comments(self):
+        for line in (
+            "Checkpoint: phase 2 · paused — unknown value",
+            "Checkpoint: phase two · end — review required: Audit",
+            "Checkpoint: phase 2 · end",
+            "checkpoint: phase 2 · end — review required: Audit",
+        ):
+            self.assertEqual(parse.scan_checkpoints(self.comment(line)), [], line)
+        self.assertEqual(parse.scan_checkpoints(self.comment(self.PR_256, marker=False)), [])
+        self.assertEqual(parse.scan_checkpoints(None), [])
+
+    def test_every_line_in_order_and_the_loop_reader_still_skips_it(self):
+        text = self.comment("Checkpoint: phase 1 · review — Audit", self.PR_256, "Review runs: phase 1 · 2 · settled")
+        self.assertEqual([r["value"] for r in parse.scan_checkpoints(text)], ["review", "end"])
+        self.assertEqual(parse.scan_review_loop(text)["unparsed"], [])
+
+
 class ReviewLevelParseTests(unittest.TestCase):
     """`parse_review_levels` / `planned_paths` / `review_level_coverage` (#97) — the plan's
     `## Review level` lines and the paths it names, read by scripts/blast_radius.py. Never raising."""

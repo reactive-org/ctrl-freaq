@@ -338,8 +338,10 @@ path's. Then the
 `## Session summary` block ("The `## Session summary` block"), then the handoff (§6) — the non-final handoff, or a
 re-route end's re-route handoff. Nothing
 follows the handoff. A trigger ending the session this way still owes the operator the review: the summary's
-"What to check" carries the phase link and its file links, and, when §2.2 posted the pause review and threads wait,
-`/ctrl-freaq:review #<issue> --phase <N>` with its folder — the in-chat review the card would have offered. In a coordinator-started session, send that
+"What to check" carries the phase link and its file links, and, when §2.2 posted the pause review,
+`/ctrl-freaq:review #<issue> --phase <N>` with its folder — the in-chat review the card would have offered. Threads
+need not wait: with none, the review tool prints the pause's review body, which holds the anchorless triggers, so a
+body-only review still reaches a person. In a coordinator-started session, send that
 command to the coordinator before the handoff, as a milestone update whose first line is
 `review owed: /ctrl-freaq:review #<issue> --phase <N> in <facts.workspace.path>`, the update's `context:` reading (§4.2)
 on a line of its own after it, so the operator gets the review as a button rather than a line in a relayed summary.
@@ -606,9 +608,16 @@ A later session — a resolver re-entry after the planner's revise, say — neve
 card at its start and no wait before building the next phase, as after a `context` end. The threads carry it: a
 person resolves or accepts them in GitHub or through `/ctrl-freaq:review #<issue> --phase <N>`, a reply asking for
 changes reaches this session's review loop through the resume hint ([`review-fix-round.md`](review-fix-round.md)
-"Resume hint"), and the evaluator approves nothing while one gates. When this session's opening prompt or a
-handoff it was given names the owed review, say so in one line — with `/ctrl-freaq:review #<issue> --phase <N>` and
-the folder (`facts.workspace.path`) when it names that command, since it does only when threads wait — and go on.
+"Resume hint"), and the evaluator approves nothing while one gates.
+
+The prep reports each such review as a `facts.review_owed` entry (`null` with no continued PR): the phase's latest
+trusted `Checkpoint:` line is an `end` carrying `review required:` (its `trigger`), and its threads, if it has any,
+still wait. After S1.5, print one line per entry: phase `<phase>` still owes a human review, the `trigger`, then the
+pause review's `review_url` and `/ctrl-freaq:review #<issue> --phase <phase>` with the folder
+(`facts.workspace.path`) when `posted` is true; that no pause review was posted, linking `checkpoint_url`, when it is
+false; or that the threads could not be read when it is `null`. Then go on. Send no `review owed:` update for it: the
+coordinator reads that line as a session ending. A body-only or unposted review stays listed on every later
+session, since nothing on GitHub records that a person read it; say so in its line.
 
 ### The `## Session summary` block
 
@@ -640,7 +649,7 @@ The operator reads it cold, so it stands alone, each section a few bullets. Writ
   phase link, and what the next phase will build on top of them. When a pause review posted (§2.2), link it:
   the flagged code is a thread there — resolve it in GitHub once it is fine, or reply to ask for a change —
   and the rest of the list is in the review's body or here; when it could not post, say why. On an `end` that
-  still owes the review (§4), when §2.2's review posted and threads wait, add `/ctrl-freaq:review #<issue> --phase <N>` with its folder. End with how to
+  still owes the review (§4), when §2.2's review posted, add `/ctrl-freaq:review #<issue> --phase <N>` with its folder. End with how to
   steer it: a comment on the issue before the next session starts reaches it, and so does a reply in a pause
   thread — that session reads both from GitHub, and nothing else carries a note across.
 

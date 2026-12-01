@@ -2197,7 +2197,7 @@ class PhaseContinuationTests(unittest.TestCase):
         self.assertIn("**Threads wait** when `waiting` is above zero or `waiting_truncated` is true", self.flat)
         self.assertIn("so with none the card keeps its three answers", self.flat)
         self.assertIn("`review owed: /ctrl-freaq:review #<issue> --phase <N> in <facts.workspace.path>`", self.flat)
-        self.assertIn("when §2.2 posted the pause review and threads wait, "
+        self.assertIn("when §2.2 posted the pause review, "
                       "`/ctrl-freaq:review #<issue> --phase <N>`", self.flat)
         self.assertIn("except on **Review with Claude**, which takes none", self.flat)
         self.assertIn("`review requested: /ctrl-freaq:review #<issue> --phase <N> in <facts.workspace.path>`", self.flat)
@@ -2209,7 +2209,7 @@ class PhaseContinuationTests(unittest.TestCase):
         self.assertIn("says to answer once the review session has printed its summary", self.flat)
         self.assertIn("Once picked, it stays off every re-raise of this card until a new pause review posts", self.flat)
         self.assertIn("its first line, the update's `context:` reading (§4.2) on a line of its own after it", self.flat)
-        self.assertIn("On an `end` that still owes the review (§4), when §2.2's review posted and threads wait, add `/ctrl-freaq:review #<issue> --phase <N>`",
+        self.assertIn("On an `end` that still owes the review (§4), when §2.2's review posted, add `/ctrl-freaq:review #<issue> --phase <N>`",
                       self.flat)
         self.assertIn("its one line also naming the requested review", self.flat)
         self.assertIn("`/ctrl-freaq:review #<issue> --phase <N>` with its folder — the in-chat review the card would "
@@ -3505,9 +3505,18 @@ class OwedReviewSurvivesRerouteTests(unittest.TestCase):
                       section)
         self.assertIn("the `review owed:` update (§4)", section)
         self.assertIn("\"Resume hint\"", section)
-        self.assertIn("when it names that command, since it does only when threads wait", section)
+        # The re-entry names each owed review from the prep's fact, not from whatever its prompt happens to carry.
+        for phrase in ("The prep reports each such review as a `facts.review_owed` entry",
+                       "print one line per entry: phase `<phase>` still owes a human review",
+                       "Send no `review owed:` update for it: the coordinator reads that line as a session ending",
+                       "A body-only or unposted review stays listed on every later session"):
+            self.assertIn(phrase, section, phrase)
+        # The ending session offers the review whenever the pause review posted: the review tool prints a body-only
+        # pause's body, so an anchorless trigger still reaches a person.
+        self.assertIn("Threads need not wait: with none, the review tool prints the pause's review body", self.text)
         # The re-entry reads the rule where it starts, not only at the phase checkpoint.
-        self.assertIn("Never raise a review an earlier session owed: it is on the PR as its phase's pause review", self.spine)
+        self.assertIn("Never raise a review an earlier session owed: name each `facts.review_owed` entry in one line",
+                      self.spine)
         self.assertIn("§4.5", self.spine)
         self.assertIn("a re-route after a non-final phase shipped is [`phase-continuation.md`]"
                       "(../references/phase-continuation.md)'s re-route end (§2)", self.spine)

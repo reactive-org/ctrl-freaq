@@ -164,8 +164,11 @@ context leaves no room. `end` records `--pause` (with `; review required: <trigg
 after the phase shipped (`re-route to <the planner|the drafter> (<the answer that sent it>)`, with `; review required:
 <trigger>` when a trigger also held), an operator-phase hard stop, a `context` end (the session's context usage leaves no room for another phase; with
 `; review required: <trigger>` when a trigger also held), or, on a host with no usage reading, `no usage reading;
-review required: <trigger>` — the `<why>` forms are `resolver/references/phase-continuation.md` §2.1's. The reader
-skips this line as well.
+review required: <trigger>` — the `<why>` forms are `resolver/references/phase-continuation.md` §2.1's. The
+record's reader (`scan_review_loop`) skips this line as well. Its one reader is `parse.scan_checkpoints`, through
+which the resolver's prep reports a phase whose latest trusted `Checkpoint:` line is an `end` carrying `review
+required:` as `facts.review_owed` (`resolver/references/phase-continuation.md` §4.5); the `<why>` stays free text, so
+it matches only the value and the first `review required:`.
 
 ### Interrupted passes
 
