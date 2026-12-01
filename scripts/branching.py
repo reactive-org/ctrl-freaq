@@ -174,7 +174,8 @@ GATE_CARDS = {
 # open-other PRs at all, not a value derived from any other doc in this repo. Surfaced as
 # `prior_pr.stale_cutoff_days` (see classify_prior_pr_row) so the operator/router can see the
 # exact driver rather than trust an opaque classification. Active vs stale changes ONLY which gate
-# card is shown (GATE_CARDS) — both rows are `mode: "gated"`.
+# card is shown (GATE_CARDS) — both rows are `mode: "gated"`, except an epic's own integration PR
+# (`is_epic_integration_pr`), which continues in either row.
 STALE_ACTIVITY_DAYS = 14
 
 
@@ -326,7 +327,11 @@ def classify_prior_pr_row(open_prs, current_user, closed_prs, issue_state, issue
         # Prefer a PR by the current user (matches v1's per-row priority: "yours" outranks
         # "other's" when the caller happens to own more than one referencing PR).
         yours = [pr for pr in open_prs if (pr.get("author") or {}).get("login") == current_user]
-        chosen = yours[0] if yours else open_prs[0]
+        # With none of yours, a competing claim outranks the epic's own integration PR (#265): that
+        # PR alone continues (`is_epic_integration_pr`), so choosing it first would let it mask a
+        # teammate's competing PR on the same issue, whatever order `gh` listed them in.
+        competing = [pr for pr in open_prs if not _on_own_epic_branch(pr.get("headRefName"), issue_number)]
+        chosen = yours[0] if yours else (competing or open_prs)[0]
         if yours:
             row = PRIOR_PR_ROW_DRAFT if chosen.get("isDraft") else PRIOR_PR_ROW_OPEN_YOURS
         else:
@@ -374,7 +379,8 @@ def classify_open_other_activity(pr):
     :data:`STALE_ACTIVITY_DAYS` (a chosen default, not a derived one — see that constant's
     comment). Missing `updatedAt` defaults to "active" (never silently downgrade a PR to stale
     on absent data). Both outcomes are `mode: "gated"` (see `GATED_ROWS`) — this only decides
-    WHICH `AskUserQuestion` card the router shows (`GATE_CARDS`), never whether the row gates."""
+    WHICH `AskUserQuestion` card the router shows (`GATE_CARDS`), never whether the row gates; the
+    one exception, an epic's own integration PR, is :func:`is_epic_integration_pr`'s."""
     updated_at = pr.get("updatedAt")
     if not updated_at:
         return PRIOR_PR_ROW_OPEN_OTHER_ACTIVE
@@ -403,16 +409,25 @@ def is_epic_integration_pr(issue_type, row, prior_pr_fact, issue_number):
     branch. While stories land the PR never goes stale, so the active card's **Wait** never clears,
     and the stale card's **Start fresh** would mint a second integration branch and PR. So both
     gated rows continue; callers keep the classified row name (the envelope still says the PR is
-    someone else's) and name its author in `attention`.
+    someone else's). workspace-open and the resolver name its author in `attention`; the coordinator
+    composes workspace-open's receipt for `--open` and adds no line of its own.
 
-    Only the `epic/<N>-<slug>` arm of :func:`branch_belongs_to_issue` matches. No pipeline path
-    mints a `<N>-<slug>` branch for an epic, so a teammate's PR on such a head is a competing claim
-    and still gates — a narrowing of the resolver, which matched both arms before #265. Every
-    non-epic gated case (a standalone issue's or story's own branch, another branch that claims the
-    issue) is untouched. Pure: no `gh`, no git."""
+    Only the `epic/<N>-<slug>` arm of :func:`branch_belongs_to_issue` matches. A `<N>-<slug>` head on
+    an epic is not the shared integration branch — it predates the issue's promotion to an epic, or
+    is someone's competing claim — so a teammate's PR there still gates: a narrowing of the
+    resolver, which matched both arms before #265. :func:`classify_prior_pr_row` chooses a competing
+    foreign PR ahead of the integration PR, so the exception never masks one. Every non-epic gated
+    case (a standalone issue's or story's own branch, another branch that claims the issue) is
+    untouched. Pure: no `gh`, no git."""
     if issue_type != "epic" or row not in GATED_ROWS or not prior_pr_fact:
         return False
-    match = EPIC_BRANCH_NAME_RE.match(prior_pr_fact.get("headRefName") or "")
+    return _on_own_epic_branch(prior_pr_fact.get("headRefName"), issue_number)
+
+
+def _on_own_epic_branch(head, issue_number):
+    """True iff ``head`` is issue ``issue_number``'s `epic/<N>-<slug>` integration branch by name —
+    the `epic/` arm of :func:`branch_belongs_to_issue` alone."""
+    match = EPIC_BRANCH_NAME_RE.match(head or "")
     return bool(match) and match.group(1) == str(issue_number)
 
 

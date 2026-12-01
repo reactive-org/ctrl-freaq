@@ -843,9 +843,9 @@ class EpicIntegrationPrGateDowngradeTests(PrepResolverSandboxTestCase):
         self.assertIn("gate", envelope["vector"])
 
     def test_foreign_pr_on_the_epics_own_number_head_now_gates(self):
-        # #265's narrowing: `branch_belongs_to_issue` accepts a `<N>-<slug>` head for an epic, but no
-        # pipeline path mints one, so a teammate's PR there is a competing claim. The shared
-        # `branching.is_epic_integration_pr` matches only the `epic/<N>-<slug>` arm.
+        # #265's narrowing: `branch_belongs_to_issue` accepts a `<N>-<slug>` head for an epic, but that
+        # head is not the shared integration branch (it predates a promotion, or is a competing claim).
+        # The shared `branching.is_epic_integration_pr` matches only the `epic/<N>-<slug>` arm.
         self._push_epic_branch()
         envelope = self._envelope(
             issue="100", fixture_case="prep_resolver_epic_foreign_pr_own_number_head",

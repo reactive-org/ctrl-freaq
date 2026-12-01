@@ -147,6 +147,24 @@ class IsEpicIntegrationPrTests(unittest.TestCase):
         self.assertFalse(self._call("epic/100-x", row=branching.PRIOR_PR_ROW_OPEN_YOURS))
         self.assertFalse(self._call("epic/100-x", row=branching.PRIOR_PR_ROW_NONE))
 
+    def test_a_competing_foreign_pr_is_chosen_ahead_of_the_integration_pr_in_either_order(self):
+        # R1.6: the exception must never mask a teammate's competing claim on the same epic.
+        integration = {"number": 1, "author": {"login": "bob"}, "headRefName": "epic/100-x",
+                       "body": "Fixes #100", "closingIssuesReferences": [{"number": 100}]}
+        competing = {"number": 2, "author": {"login": "carol"}, "headRefName": "100-x",
+                     "body": "Fixes #100", "closingIssuesReferences": [{"number": 100}]}
+        for prs in ([integration, competing], [competing, integration]):
+            with self.subTest(first=prs[0]["number"]):
+                row, fact = branching.classify_prior_pr_row(prs, "alice", None, "OPEN", 100)
+                self.assertEqual(fact["number"], 2)
+                self.assertFalse(branching.is_epic_integration_pr("epic", row, fact, 100))
+
+    def test_a_lone_integration_pr_is_still_chosen(self):
+        integration = {"number": 1, "author": {"login": "bob"}, "headRefName": "epic/100-x",
+                       "body": "Fixes #100", "closingIssuesReferences": [{"number": 100}]}
+        row, fact = branching.classify_prior_pr_row([integration], "alice", None, "OPEN", 100)
+        self.assertTrue(branching.is_epic_integration_pr("epic", row, fact, 100))
+
     def test_a_missing_fact_or_head_does_not_match(self):
         self.assertFalse(branching.is_epic_integration_pr("epic", self.ACTIVE, None, 100))
         self.assertFalse(branching.is_epic_integration_pr("epic", self.ACTIVE, {}, 100))

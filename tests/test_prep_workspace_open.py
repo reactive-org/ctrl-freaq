@@ -302,8 +302,8 @@ class EpicIntegrationPrTests(PrepWorkspaceOpenSandboxTestCase):
         self._assert_opened_on_the_integration_branch(envelope, "open-pr-other-active")
 
     def test_a_foreign_pr_on_the_epics_own_number_head_still_gates(self):
-        # The narrowing: only the `epic/<N>-<slug>` arm is the integration branch. No pipeline path
-        # mints a `<N>-<slug>` branch for an epic, so a teammate's PR there is a competing claim.
+        # The narrowing: only the `epic/<N>-<slug>` arm is the integration branch. A `<N>-<slug>` head
+        # on an epic predates its promotion or is a competing claim, so a teammate's PR there gates.
         envelope = self._envelope(fixture_case="prep_workspace_open_epic_foreign_own_number_head")
         self.assertEqual(envelope["vector"]["type"], "epic")
         self.assertEqual(envelope["vector"]["mode"], "gated")
