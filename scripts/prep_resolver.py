@@ -198,7 +198,6 @@ _search_parent_epic = branching.search_parent_epic
 _resolve_parent_epic_branch = branching.resolve_parent_epic_branch
 _find_open_pr_for_head = branching.find_open_pr_for_head
 _count_commits_ahead = branching.count_commits_ahead
-_branch_belongs_to_issue = branching.branch_belongs_to_issue
 _prior_prs_for_issue = branching.prior_prs_for_issue
 _partition_prs_for_issue = branching.partition_prs_for_issue
 compute_branch_name = branching.compute_branch_name
@@ -1384,19 +1383,11 @@ def build_facts(issue_number, repo, root=".", scratch_dir=None, refresh=False, c
             return None
         epic_branch_for_audit = epic_facts.get("branch")
 
-        # An epic integration PR carries `Fixes #<epic>`, so the generic `#<N> in:body` open-PR
-        # search finds it too — and when a TEAMMATE opened it, that classifies as a gated row,
-        # which suppresses the work-workspace assertion and offers a "start fresh" card whose
-        # answer on an epic is a SECOND integration PR. Opening the PR early makes that state
-        # routine rather than rare, so downgrade it: the `epic/<N>-<slug>` branch is shared
-        # infrastructure (created by workspace-open, advanced by every story merge), not one
-        # author's claimed work — the takeover gate exists to stop two people racing on a feature
-        # branch and misfires on a container branch. Head-scoped via `branch_belongs_to_issue`, so
-        # a foreign PR on any OTHER head still gates exactly as before. Decided before the
-        # integration PR's body read below, which fetches its comments only for a continued PR.
-        if mode == MODE_GATED and _branch_belongs_to_issue(
-            (prior_pr_fact or {}).get("headRefName"), issue_number
-        ):
+        # A teammate's PR on this epic's own `epic/<N>-<slug>` head continues rather than gating —
+        # the one shared exception, `branching.is_epic_integration_pr` (#265; its docstring carries
+        # the why). Decided before the integration PR's body read below, which fetches its comments
+        # only for a continued PR.
+        if branching.is_epic_integration_pr(issue_type, prior_pr_row, prior_pr_fact, issue_number):
             mode = MODE_CONTINUE
             gate = None
 

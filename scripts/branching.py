@@ -390,6 +390,32 @@ def classify_open_other_activity(pr):
     return PRIOR_PR_ROW_OPEN_OTHER_ACTIVE
 
 
+def is_epic_integration_pr(issue_type, row, prior_pr_fact, issue_number):
+    """True iff a gated prior-PR row is an epic's OWN integration PR — the one exception to "a
+    foreign open/draft PR gates" (#265), shared by `prep_resolver.py`, `prep_workspace_open.py`
+    and `prep_coordinator.py` so no prep keeps its own copy.
+
+    An epic integration PR carries `Fixes #<epic>`, so the `#<N> in:body` open-PR search finds it,
+    and when a TEAMMATE opened it :func:`classify_prior_pr_row` reads it as someone else's claim
+    (`open-pr-other-active` / `-stale`). But the `epic/<N>-<slug>` branch is shared infrastructure —
+    created by workspace-open, advanced by every story merge — not one author's claimed work: the
+    takeover gate exists to stop two people racing on a feature branch and misfires on a container
+    branch. While stories land the PR never goes stale, so the active card's **Wait** never clears,
+    and the stale card's **Start fresh** would mint a second integration branch and PR. So both
+    gated rows continue; callers keep the classified row name (the envelope still says the PR is
+    someone else's) and name its author in `attention`.
+
+    Only the `epic/<N>-<slug>` arm of :func:`branch_belongs_to_issue` matches. No pipeline path
+    mints a `<N>-<slug>` branch for an epic, so a teammate's PR on such a head is a competing claim
+    and still gates — a narrowing of the resolver, which matched both arms before #265. Every
+    non-epic gated case (a standalone issue's or story's own branch, another branch that claims the
+    issue) is untouched. Pure: no `gh`, no git."""
+    if issue_type != "epic" or row not in GATED_ROWS or not prior_pr_fact:
+        return False
+    match = EPIC_BRANCH_NAME_RE.match(prior_pr_fact.get("headRefName") or "")
+    return bool(match) and match.group(1) == str(issue_number)
+
+
 # ---------------------------------------------------------------------------
 # Fresh-slug computation (bootstrap only) — the spec's 6-step derivation, verbatim.
 # ---------------------------------------------------------------------------

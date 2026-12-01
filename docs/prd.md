@@ -579,7 +579,9 @@ replies in review threads and follow-up issues through the drafter.
   reuses the worktree under `.worktrees/`, runs the repo's worktree-setup hooks, and tells the
   operator where to start the next session. `--design` (#205) records an accepted design detour, so the
   next session it names is the designer's, with or without a plan. A foreign open/draft PR gates before any side
-  effect. Never plans or resolves anything itself.
+  effect, except an epic's own integration PR (its head on the `epic/<N>-<slug>` integration branch)
+  by another author, active or stale (#265): that branch is shared infrastructure every story merge
+  advances, so the worktree opens on it and `attention` names the PR and its author. Never plans or resolves anything itself.
 - **§6.6 workspace-close.** Releases a work workspace (branch name or issue number): runs the
   worktree-teardown hooks, then removes the worktree — gated on dirty/unpushed state (never a
   silent discard; merged-PR-aware so the routine post-merge close isn't false-flagged), and

@@ -51,11 +51,11 @@ detached, or stale against the remote) — the fix is the operator's (open the r
 pull), never a checkout this session performs itself.
 
 **Gated-row card.** When `vector.mode == gated`, `vector.gate` carries `{reason, header, options,
-prior_pr}` — an open/stale/foreign-draft PR by **another author** on this issue. Render that card
-**verbatim** as one `AskUserQuestion` (`header`/`options` as given), naming `prior_pr` (number, author,
-url), then act: take-over / review / comment / wait / start-fresh per the operator's choice, re-running
-prep afterward. Prep asserted **no** workspace and derived **no** expected branch for a gated row —
-never fall through to the fresh or continue flow until the operator decides.
+prior_pr}` — an open/stale/foreign-draft PR by **another author** on this issue (never an epic's own `epic/<N>-<slug>`
+integration PR: prep continues on it, `attention` naming its author — #265). Render that card **verbatim** as one
+`AskUserQuestion` (`header`/`options` as given), naming `prior_pr` (number, author, url), then act: take-over /
+review / comment / wait / start-fresh per the operator's choice, re-running prep afterward. Prep asserted **no**
+workspace and derived **no** expected branch for a gated row — never fall through to the fresh or continue flow until the operator decides.
 
 **OQ hard refusal.** When `open_questions_gate.blocked` is true, the issue is hard-gated: an
 `in-scope (blocked)` open question (with an open `question` tracker / native `blocked_by`) is unanswered.

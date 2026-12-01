@@ -1,0 +1,60 @@
+[
+ {
+  "argv": [
+   "issue",
+   "view",
+   "150",
+   "--repo",
+   "octo/widgets",
+   "--json",
+   "number,title,body,state,labels,author,createdAt,updatedAt,assignees,milestone,url,blockedBy,blocking,parent,subIssues,subIssuesSummary"
+  ],
+  "stdout_file": "epic_view.json",
+  "exit_code": 0
+ },
+ {
+  "argv": [
+   "api",
+   "--paginate",
+   "repos/octo/widgets/issues/150/comments"
+  ],
+  "stdout_file": "epic_comments.json",
+  "exit_code": 0
+ },
+ {
+  "argv": [
+   "pr",
+   "list",
+   "--repo",
+   "octo/widgets",
+   "--state",
+   "open",
+   "--search",
+   "150 in:body",
+   "--json",
+   "number,title,author,isDraft,headRefName,url,updatedAt,body,closingIssuesReferences"
+  ],
+  "stdout_file": "open_prs.json",
+  "exit_code": 0
+ },
+ {
+  "argv": [
+   "api",
+   "user"
+  ],
+  "stdout_file": "current_user.json",
+  "exit_code": 0
+ },
+ {
+  "argv": [
+   "pr",
+   "view",
+   "170",
+   "--repo",
+   "octo/widgets",
+   "--json",
+   "number,title,body,state,isDraft,author,baseRefName,headRefName,commits,additions,deletions,changedFiles,closingIssuesReferences,comments,reviews,latestReviews,reviewDecision,mergeStateStatus,mergeable,statusCheckRollup,headRefOid,url,labels"
+  ],
+  "stdout_file": "pr_view.json"
+ }
+]

@@ -16,7 +16,9 @@ re-run (e.g. `BRANCH_IN_USE` → "use the existing worktree" means summarize tha
   prep created **nothing**. Render the gate's `header`/`options` as one `AskUserQuestion` card
   verbatim. On "Review it" / "Leave a comment" / "Wait": stop with a summary saying no workspace
   was opened and why. On "Take it over": re-run the prep — the takeover continues on the other
-  author's branch only if the operator then names it explicitly; never silently.
+  author's branch only if the operator then names it explicitly; never silently. An epic's own
+  integration PR by another author never arrives here: prep continued on its `epic/<N>-<slug>` head
+  (#265), so the open succeeded — relay its `attention` line naming the PR and its author in the summary.
 - **Setup-hook failure** (`workspace.setup.succeeded` false): the worktree exists but is not
   ready. Lead the summary with the failing step (`setup.first_failure.step` / `.command` /
   `.output_tail`) and tell the operator to fix the repo-side hook, then re-run this tool (open is

@@ -29,7 +29,9 @@ binds branch to issue); epic -> the discovered ``epic/<N>-<slug>`` integration b
 bootstrap name — **workspace-open owns epic integration-branch creation in v3**; story under an
 open parent epic -> base = the epic branch; standard -> ``compute_branch_name`` off ``main``.
 A foreign open/draft PR is the GATED row: prep reports the gate fact with ZERO side effects (no
-branch, no link, no worktree) — the skill renders the AskUserQuestion card.
+branch, no link, no worktree) — the skill renders the AskUserQuestion card. The one exception is an
+epic's own integration PR on its ``epic/<N>-<slug>`` head (``branching.is_epic_integration_pr``,
+#265): it takes the continue row's path onto that branch, and ``attention`` names its author.
 
 Usage::
 
@@ -165,7 +167,8 @@ def build_open(issue_number, repo, root=".", scratch_dir=None, cwd=None, design=
                          % (issue_number, issue_envelope.get("state")))
 
     # 2) Prior-PR row (the resolver's 7-row table, shared via branching) — a foreign open/draft
-    #    PR gates BEFORE any side effect.
+    #    PR gates BEFORE any side effect, except an epic's own integration PR
+    #    (`branching.is_epic_integration_pr`, #265), which continues on its `epic/<N>-<slug>` head.
     current_user, user_decision = _fetch_current_user(cwd)
     if user_decision is not None:
         return None, None, user_decision
@@ -191,6 +194,14 @@ def build_open(issue_number, repo, root=".", scratch_dir=None, cwd=None, design=
     ]
     if prior_pr_row in branching.CONTINUE_ROWS:
         mode = branching.MODE_CONTINUE
+    elif branching.is_epic_integration_pr(issue_type, prior_pr_row, prior_pr_fact, issue_number):
+        # The row name stays as classified (the PR is someone else's); the open reuses its head.
+        mode = branching.MODE_CONTINUE
+        attention.append(
+            "the open epic integration PR #%s on `%s` is authored by %s — the worktree opens on its "
+            "integration branch"
+            % (prior_pr_fact.get("number"), prior_pr_fact.get("headRefName"), prior_pr_fact.get("author"))
+        )
     elif prior_pr_row in branching.GATED_ROWS:
         mode = branching.MODE_GATED
     else:

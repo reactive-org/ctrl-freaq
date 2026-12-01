@@ -110,5 +110,48 @@ class ResolveParentEpicBranchTests(unittest.TestCase):
         self.assertEqual(calls[0][:2], ["gh", "issue"])
 
 
+class IsEpicIntegrationPrTests(unittest.TestCase):
+    """#265: the one shared exception to "a foreign open/draft PR gates" — only an epic, only a
+    gated row, only its own `epic/<N>-<slug>` head."""
+
+    ACTIVE = branching.PRIOR_PR_ROW_OPEN_OTHER_ACTIVE
+    STALE = branching.PRIOR_PR_ROW_OPEN_OTHER_STALE
+
+    def _call(self, head, issue_type="epic", row=None, number=100):
+        return branching.is_epic_integration_pr(
+            issue_type, row or self.ACTIVE, {"headRefName": head}, number
+        )
+
+    def test_an_epics_own_integration_head_matches_in_both_gated_rows(self):
+        self.assertTrue(self._call("epic/100-x", row=self.ACTIVE))
+        self.assertTrue(self._call("epic/100-x", row=self.STALE))
+
+    def test_the_issue_number_may_be_a_string(self):
+        self.assertTrue(self._call("epic/100-x", number="100"))
+
+    def test_an_epics_own_number_head_without_the_epic_prefix_still_gates(self):
+        # The narrowing: `branch_belongs_to_issue` accepts this head, the predicate does not.
+        self.assertTrue(branching.branch_belongs_to_issue("100-x", 100))
+        self.assertFalse(self._call("100-x"))
+
+    def test_another_epics_branch_or_an_unrelated_head_does_not_match(self):
+        self.assertFalse(self._call("epic/101-x"))
+        self.assertFalse(self._call("epic/1000-x"))
+        self.assertFalse(self._call("999-unrelated"))
+
+    def test_only_an_epic_matches(self):
+        self.assertFalse(self._call("epic/100-x", issue_type="standard"))
+        self.assertFalse(self._call("epic/100-x", issue_type="story"))
+
+    def test_a_continue_row_is_not_an_exception_to_a_gate(self):
+        self.assertFalse(self._call("epic/100-x", row=branching.PRIOR_PR_ROW_OPEN_YOURS))
+        self.assertFalse(self._call("epic/100-x", row=branching.PRIOR_PR_ROW_NONE))
+
+    def test_a_missing_fact_or_head_does_not_match(self):
+        self.assertFalse(branching.is_epic_integration_pr("epic", self.ACTIVE, None, 100))
+        self.assertFalse(branching.is_epic_integration_pr("epic", self.ACTIVE, {}, 100))
+        self.assertFalse(branching.is_epic_integration_pr("epic", self.ACTIVE, {"headRefName": None}, 100))
+
+
 if __name__ == "__main__":
     unittest.main()

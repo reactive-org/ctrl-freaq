@@ -842,6 +842,19 @@ class EpicIntegrationPrGateDowngradeTests(PrepResolverSandboxTestCase):
         self.assertEqual(envelope["vector"]["mode"], "gated")
         self.assertIn("gate", envelope["vector"])
 
+    def test_foreign_pr_on_the_epics_own_number_head_now_gates(self):
+        # #265's narrowing: `branch_belongs_to_issue` accepts a `<N>-<slug>` head for an epic, but no
+        # pipeline path mints one, so a teammate's PR there is a competing claim. The shared
+        # `branching.is_epic_integration_pr` matches only the `epic/<N>-<slug>` arm.
+        self._push_epic_branch()
+        envelope = self._envelope(
+            issue="100", fixture_case="prep_resolver_epic_foreign_pr_own_number_head",
+            ambient="epic/100-sandbox-fixture",
+        )
+        self.assertEqual(envelope["vector"]["mode"], "gated")
+        self.assertIn("gate", envelope["vector"])
+        self.assertEqual(envelope["vector"]["gate"]["prior_pr"]["headRefName"], "100-sandbox-fixture")
+
 
 class BranchCollisionSuffixTests(unittest.TestCase):
     """Collision fixture: existing -v2 branch yields -v3 (S9 DoD's third box) — exercised directly

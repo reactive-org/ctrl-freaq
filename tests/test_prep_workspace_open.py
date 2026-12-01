@@ -233,6 +233,81 @@ class GatedRowTests(PrepWorkspaceOpenSandboxTestCase):
         self.assertFalse((self.root / ".worktrees").exists())
 
 
+class EpicIntegrationPrTests(PrepWorkspaceOpenSandboxTestCase):
+    """#265: an epic's own integration PR by another author, active or stale, opens the worktree on
+    its `epic/<N>-<slug>` head (the continue row's path) — never a gate card, never a new branch —
+    and `attention` names the PR and its author. `branching.is_epic_integration_pr` decides it."""
+
+    CASE = "prep_workspace_open_epic_foreign_integration_pr"
+
+    def _push_epic_branch(self):
+        _git(["fetch", "origin"], self.root)
+        _git(["branch", "epic/100-sandbox-fixture", "origin/main"], self.root)
+        _git(["push", "origin", "epic/100-sandbox-fixture"], self.root)
+
+    def _stamped_active_fixture(self):
+        """The fixture's static 2025 `updatedAt` is stale forever; an ACTIVE row must be stamped at
+        run time (a fixed recent date rots across the 14-day boundary — see
+        tests/test_prep_resolver.py `_stamped_active_fixture`)."""
+        import datetime
+        import shutil
+
+        src = shimenv.fixture_case_dir(self.CASE)
+        dst = Path(tempfile.mkdtemp(prefix="gh-workspace-open-stamp-"))
+        self.addCleanup(lambda: shutil.rmtree(dst, ignore_errors=True))
+        for f in src.iterdir():
+            (dst / f.name).write_bytes(f.read_bytes())
+        fresh = (
+            datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=2)
+        ).strftime("%Y-%m-%dT%H:%M:%SZ")
+        prs_path = dst / "open_prs.json"
+        prs = json.loads(prs_path.read_text(encoding="utf-8"))
+        for pr in prs:
+            pr["updatedAt"] = fresh
+        prs_path.write_text(json.dumps(prs), encoding="utf-8")
+        return dst
+
+    def _assert_opened_on_the_integration_branch(self, envelope, row):
+        self.assertEqual(envelope["status"], "ok")
+        self.assertEqual(envelope["vector"]["type"], "epic")
+        self.assertEqual(envelope["vector"]["mode"], "continue")
+        self.assertEqual(envelope["vector"]["prior_pr_row"], row)
+        self.assertNotIn("gate", envelope["vector"])
+        self.assertEqual(envelope["branch"]["name"], "epic/100-sandbox-fixture")
+        self.assertEqual(envelope["branch"]["source"], "pr-head")
+        # The manifest carries no `gh issue develop` entry: the shim would fail loudly on one.
+        self.assertFalse(envelope["link"]["attempted"])
+        self.assertTrue(Path(envelope["workspace"]["path"]).is_dir())
+        self.assertEqual(
+            _git(["rev-parse", "--abbrev-ref", "HEAD"], envelope["workspace"]["path"]),
+            "epic/100-sandbox-fixture",
+        )
+        self.assertTrue(
+            any("#77" in line and "someone-else" in line for line in envelope["attention"]),
+            envelope["attention"],
+        )
+
+    def test_an_active_foreign_integration_pr_opens_the_epic_worktree(self):
+        self._push_epic_branch()
+        fixtures_dir = self._stamped_active_fixture()
+        env = shimenv.intercepted_env(base_env=os.environ, extra={"GH_SHIM_FIXTURES": str(fixtures_dir)})
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "100", "octo/widgets", "--root", str(self.root),
+             "--scratch-dir", self.scratch],
+            env=env, capture_output=True, encoding="utf-8", check=False,
+        )
+        self.assertEqual(result.returncode, 0, msg="stderr: %s" % result.stderr)
+        envelope = _parse_one_envelope(result.stdout)
+        envelope_asserts.assert_full_envelope_conformance(envelope)
+        self._assert_opened_on_the_integration_branch(envelope, "open-pr-other-active")
+
+    def test_a_stale_foreign_integration_pr_opens_the_epic_worktree(self):
+        # `Start fresh` on an epic would mint a second integration branch, so stale continues too.
+        self._push_epic_branch()
+        envelope = self._envelope(fixture_case=self.CASE)
+        self._assert_opened_on_the_integration_branch(envelope, "open-pr-other-stale")
+
+
 class ContinueRowTests(PrepWorkspaceOpenSandboxTestCase):
     def test_own_open_pr_reuses_its_head_branch_without_linking(self):
         # The manifest carries NO `gh issue develop` entries — the shim exits loudly on any
