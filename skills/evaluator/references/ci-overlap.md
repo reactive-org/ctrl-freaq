@@ -78,7 +78,7 @@ order:
    `<facts.scratch>/out-of-plan-triage.md`, `design-comparison.md`, `design-explanations.json`,
    `design-classification.md`, `design-sites.txt` and `highlight-sites.txt` — the files S4.6 passes to `flags` only
    when this run wrote them, so a copy from the old head must not be read at the new one — and `<facts.scratch>/issue-body-corrected.md`,
-   which drops the held S4-untick with the old head. Then update the base per `base-update.md` §1–§3. Its full prep
+   which drops the held S4-untick with the old head. (`base-update.md` §3 deletes the rest again on every update that lands, wherever the check fired.) Then update the base per `base-update.md` §1–§3. Its full prep
    at the new head is the session's new opening run: a `pending` there overlaps again (§1), and every S4–S4.6 step
    `base-update.md` §4 does not carry runs again at the new head, a conditional step writing its file only when it
    runs. The new run applies only an un-tick it staged itself; under `facts.carry_forward.holds` it stages none, since
@@ -113,19 +113,29 @@ order:
 5. **Re-classify** by the spine's S3.2 `green` / `red` / `none` bullets, unchanged, then S3.3–S3.5: the
    `Health check` card, the local gate, the `CI vs local` card and the cache comment. The local gate's commands
    complete before step 6, even when the stack profile has them run in the background.
-6. **The held S4-untick** — apply `<facts.scratch>/issue-body-corrected.md` with the spine's S4-untick
-   `edit-body`, when §3 staged one. It still lands before the verdict review posts.
+6. **The held S4-untick** — when §3 staged one, stage `<facts.scratch>/issue-body-corrected.md` again from the issue
+   as it reads now, never §3's copy, which would revert any edit made to the issue while CI ran (`edit-body` replaces
+   the whole body): read the issue through the issue-fetch envelope, `gh_gather.py <issue> <owner/repo> ""
+   "<facts.scratch>"` (its body in `issue_body`, or at `issue_body_path` when it spills), and replace only the bullet
+   lines S4 rejected with the spine's sticky-veto form. A rejected bullet that this refresh's `facts.dod[<issue>]` no
+   longer reads as S4 judged it — re-worded, un-ticked or gone — gets no un-tick: the verdict review names it, and S4
+   is not judged again. Then apply the file with the spine's S4-untick `edit-body`. It still lands before the verdict
+   review posts.
 7. **S4.6 from §2**, exactly as **Re-check** does (`review-threads.md` §5): `flags` over this refresh's thread read,
-   reusing `assess.json`, the triage and the design files, so a reply the operator gave while CI ran is read before
-   the gate. `highlight-sites.txt` is written again from this refresh's `facts.highlights`, which already sees any
+   reusing `assess.json`, the triage and the design files a **Re-check** reuses — `design-comparison.md` and the
+   captures; design-check steps 3.1 and 3.2 re-run from this refresh's `facts.design_departures` when **Re-check**
+   would, rewriting `design-explanations.json` and `design-classification.md` — so a reply the operator gave while CI
+   ran is read before the gate. `--pr-body` is this refresh's PR body (§5). `highlight-sites.txt` is written again from this refresh's `facts.highlights`, which already sees any
    highlight thread the overlap posted. The step values, the `<!-- ui-prototype -->` block and the fidelity level stay the opening run's, since a
    `--refresh` carries none. Any successor or new thread posts (with its captures comment first, as §4 says), then
    §5's summary and gate, then §6.
 8. **S5** — the verdict.
 
-The join's refresh is the one stated exception to S4.6's rule of no prep refresh between `review-post` and the gate:
-it sits between the overlap's `review-post` and the gate, and it is a **Re-check** in all but name. The gate then
-reads the refreshed facts plus the join's own `flags` and `review-post` payload. Between the join's own
+The join's refresh is the one stated exception to S4.6's rule of no prep refresh between `review-post` and the gate —
+whichever run of it: step 1 run again on each restart, and step 3's already-current re-read (`base-update.md` §2). It
+sits between the overlap's `review-post` and the gate, and it is a **Re-check** in all but name. The gate then reads
+the last run's refreshed facts (the step values, block and fidelity still the opening run's, step 7) plus the join's
+own `flags` and `review-post` payload. Between the join's own
 `review-post` and the gate there is still no refresh but **Re-check**.
 
 ## §5 Which writes wait
@@ -137,14 +147,19 @@ the last — so the split is by group, not write by write:
 - **Early, during the overlap, in the existing order:** the S4.5 `## Security review` record, then the
   design-captures comment, then the S4.6 `review-post`. They post before CI settles so the operator can answer the
   threads while CI runs; a head that moves during the wait leaves them for the next session's own checks (§6).
-- **Held until the join:** the S4-untick `edit-body`, written at step 6, after the head is confirmed unmoved and
+- **Held until the join:** the S4-untick `edit-body`, written at step 6, restaged there from the issue as it then reads, after the head is confirmed unmoved and
   before the verdict review posts. It is the evaluator's ruling on what shipped, which the resolver reads as a sticky
   veto, so it is only ever written against a head the run goes on to gate.
 - **After the gate, as today:** S4.6 §6's thread-dismissal record, and S5.5's dispositions and the verdict record
   after S5.
 
 PR-body writes restage in sequence, as today: S4.5's `pr-body-polish.md` first, every later PR-body write restaged
-from the body last written.
+from the body last written. After the join, the body last written is read from the newest refresh — the join's, or a
+later **Re-check**'s — at `facts.design_departures.body_path` (prep stages the PR body there on every run, `--refresh`
+included), which already carries S4.5's record. The next write (S4.6 §6's dismissal record, else S5.5's dispositions)
+rewrites only its own section of that body, never S4.5's staged copy, so an edit made to the PR body while CI ran,
+which the gate has read, stands. Each write after it restages from the body it wrote. Every PR-body read after the
+join takes the same body (step 7).
 
 ## §6 Leaving before the verdict
 
@@ -156,8 +171,9 @@ reruns the security pass (`covers_head` false), and each posted thread is matche
 check (`../../_shared/review-threads.md`).
 
 **Every other exit at the join before S5** names the same early writes in its `Why:`, and says the held S4-untick was
-dropped: a `base-moved` that ends in one of `base-update.md` §2's four cases, a base update that conflicts and ends on
-`DIRTY`, and the three-consecutive-`CI_NOT_REGISTERED` exit. A base update that lands goes on at the new head instead
+dropped when it leaves before step 6: a `base-moved` that ends in one of `base-update.md` §2's four cases, a base update that conflicts and ends on
+`DIRTY`, and the three-consecutive-`CI_NOT_REGISTERED` exit. An exit from step 6 on — the
+`Threads` card's **End session** — names the un-tick step 6 wrote instead. A base update that lands goes on at the new head instead
 (§4 step 3), where the next join's exit, or the verdict, says what that run wrote.
 
 **The `health:` marker** on an exit before S5, from the existing closed set only
@@ -167,8 +183,10 @@ dropped: a `base-moved` that ends in one of `base-update.md` §2's four cases, a
   interrupted session, or a card left unanswered, before the join; a `head-moved` the join found (the CI read then
   describes a head this run never gated); a `base-moved` that ends in one of `base-update.md` §2's four cases; a
   base update that conflicts and ends on `DIRTY`; the three-consecutive-`CI_NOT_REGISTERED` exit.
-- From step 5 on — the `Threads` card's **End session**, for example — `✅ at <short-sha>` or `❌ at <short-sha>`,
-  per the re-classified result and any local gate that ran.
+- From step 5 on — the `Threads` card's **End session**, for example — `✅ at <short-sha>` or `❌ at <short-sha>`
+  once `HEALTH_OK` is `true` or `false`, per the re-classified result and any local gate that ran; `not run` while it
+  is unset or `null`: an exit inside step 5 before it settles (a `Health check` or `CI vs local` card left unanswered,
+  the local gate unfinished) and S3.3's **Skip for now** (`HEALTH_OK=null`).
 
 `review:` stays the verdict review's marker: the S4.6 threads review the overlap posts leaves it `not run` on an exit
 before S5, as the End-session row already reads.

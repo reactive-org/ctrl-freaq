@@ -187,7 +187,7 @@ sticky-veto form from [`../../_shared/dod-annotations.md`](../../_shared/dod-ann
 `- [ ] <text> (resolver claimed phase <N>, commit <short-sha>; evaluator rejected: <one-line reason>)`
 (`<short-sha>` is 7-char, per that contract).
 Sanitize any `(`/`)` in the reason to `[`/`]`. Stage the corrected body to `<facts.scratch>/issue-body-corrected.md` and
-apply it **before** the verdict review posts — on an opening `pending`, at the CI join ([`ci-overlap.md`](../references/ci-overlap.md) §5) —
+apply it **before** the verdict review posts — on an opening `pending`, at the CI join ([`ci-overlap.md`](../references/ci-overlap.md) §4 step 6, restaged there from the issue as it then reads) —
 (a reader following the review's `## DoD verification` to the issue must see the un-tick already in place):
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py edit-body <owner/repo> <issue> \
@@ -240,7 +240,7 @@ claim holds at head. All of that, this trigger included, needs `facts.polish.dis
 `drop` with a reason. The operator decides **every** entry this step takes under `facts.rigor.steps.polish_card`, and under `none` only an unfixed `apply`, on any verdict and under either policy — the reference's digest
 and `Polish` card, per the shared triage, asked before the S7-gate card, which never carries the ledger. An answer that
 applies an entry makes the verdict COMMENT, routed to the resolver (`#<issue>`) or — on a re-plan, or when applying it changes
-the plan — `planner revise`. Write the final dispositions once, restaged from the body last written (S4.5's record) — after any answer,
+the plan — `planner revise`. Write the final dispositions once, restaged from the body last written (S4.5's record, or S4.6's dismissal record when one followed; after a CI join, as its refresh read it — `ci-overlap.md` §5) — after any answer,
 before the verdict review posts — with `gh_persist.py edit-pr-body`; `file` entries are filed after the merge by the playbook's residual step.
 
 ## S6 — Merge strategy

@@ -62,6 +62,12 @@ finds the base moved updates it.
 
 ## §3 The full prep at the new head
 
+Before it, delete the conditional S4.6 inputs this session may have written at the old head — the files
+[`ci-overlap.md`](ci-overlap.md) §4 step 3 lists, bar `issue-body-corrected.md`, which only a held un-tick at the join
+leaves and step 3 deletes itself. S4.6 passes each to `flags` only when this run wrote it, and the run at the new head
+must never read the old head's copy: at the S7-gate step 1 and S7-merge points S4.6 has already run. A file the join
+already deleted is no error. §4's carried triage is copied in place later, at S4.6.
+
 After a merged and pushed update, run the **full** prep — never `--refresh`, which reads no checkout, reports
 `rigor: null` and never recomputes `config.sensitive_paths`, `design` or `carry_forward`, all of which the new head
 needs — and with no `--gated-head`:

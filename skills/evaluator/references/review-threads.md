@@ -211,7 +211,7 @@ With no `--triage`, an unreadable verdict, no `## Triage` section or `code: AMBI
 (`OUT_OF_PLAN_TRIAGE_UNREAD`), every out-of-plan file keeps its own thread, as without the triage.
 
 `--pr-body` is S4.5's `<facts.scratch>/pr-body-polish.md` when S4.5 changed the record this run (its new
-`SEC-<n>` entries thread now), else the PR body from `facts.sections`, staged to a file when it is inline. The envelope is always `ok`.
+`SEC-<n>` entries thread now), else the PR body from `facts.sections`, staged to a file when it is inline; at the CI join, that refresh's body, which already carries S4.5's record ([`ci-overlap.md`](ci-overlap.md) §5). The envelope is always `ok`.
 `diff_available: false` (`REVIEW_THREADS_DIFF_UNAVAILABLE`) means the gated diff could not be read: nothing is
 posted or retired, and the run must not approve. Otherwise:
 
@@ -336,7 +336,9 @@ never re-read it to check it landed.
 ## 5. Summary, then the gate
 
 Render `## PR summary` and `## Review items` per [`pr-summary.md`](pr-summary.md) from the facts in hand, the
-`review-post` payload included, then gate. The gate reads the opening facts plus that payload: a thread just
+`review-post` payload included, then gate. The gate reads the opening facts plus that payload; after a **Re-check** or the CI join's refresh,
+that refresh's facts stand in for the ones a `--refresh` re-derives, while the step values, config, `<!-- ui-prototype -->`
+block and fidelity level stay the opening run's ([`ci-overlap.md`](ci-overlap.md) §4). A thread just
 posted is `unreviewed` by construction. **No prep refresh between `review-post` and the gate** except the
 card's **Re-check** and the CI join's refresh, which sits between the overlap's `review-post` and the gate
 ([`ci-overlap.md`](ci-overlap.md) §4).

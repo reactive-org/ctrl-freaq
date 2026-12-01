@@ -1461,6 +1461,37 @@ class CiOverlapTests(unittest.TestCase):
         self.assertLess(s32.index("§4 step 3"), s32.index("base-update.md"))
         self.assertNotIn("a standard or story PR updates the base per", s32)
 
+
+    def test_writes_after_the_join_start_from_what_github_holds_now(self):
+        # Cold read on #258: the held un-tick and the PR-body chain must not revert an edit made while CI ran.
+        join = self._section("## §4 The CI join", "## §5 Which writes wait")
+        step6 = join[join.index("6. **The held S4-untick**"):join.index("7. **S4.6 from §2**")]
+        self.assertIn("never §3's copy, which would revert any edit made to the issue while CI ran", step6)
+        self.assertIn("gh_gather.py <issue> <owner/repo>", step6)
+        self.assertIn("gets no un-tick: the verdict review names it, and S4 is not judged again", step6)
+        writes = self._section("## §5 Which writes wait", "## §6 Leaving before the verdict")
+        self.assertIn("After the join, the body last written is read from the newest refresh", writes)
+        self.assertIn("so an edit made to the PR body while CI ran, which the gate has read, stands", writes)
+        router = " ".join(ROUTER.read_text(encoding="utf-8").split())
+        self.assertIn("and the CI join's issue read before its held S4-untick", router)
+        threads = " ".join(self.THREADS.read_text(encoding="utf-8").split())
+        self.assertIn("after a **Re-check** or the CI join's refresh, that refresh's facts stand in", threads)
+
+    def test_health_is_not_run_until_a_result_exists(self):
+        leave = self._section("## §6 Leaving before the verdict", "`review:` stays")
+        self.assertIn("once `HEALTH_OK` is `true` or `false`", leave)
+        self.assertIn("`not run` while it is unset or `null`", leave)
+        self.assertIn("S3.3's **Skip for now** (`HEALTH_OK=null`)", leave)
+        flat = " ".join(self.RENDERINGS.read_text(encoding="utf-8").split())
+        self.assertIn("while it is unset or `null` (S3.3's **Skip for now**), still `not run`", flat)
+
+    def test_every_landed_base_update_clears_the_old_heads_inputs(self):
+        prep = " ".join(_between((SKILL_DIR / "references" / "base-update.md").read_text(encoding="utf-8"),
+                                 "## §3 The full prep", "## §4 Carry-forward").split())
+        self.assertIn("Before it, delete the conditional S4.6 inputs this session may have written at the old head", prep)
+        self.assertIn("at the S7-gate step 1 and S7-merge points S4.6 has already run", prep)
+        self.assertLess(prep.index("Before it, delete"), prep.index("After a merged and pushed update"))
+
     def test_no_raw_gh_write_in_the_new_reference(self):
         for line in _fenced_lines(self.raw):
             self.assertIsNone(re.search(r"gh +(issue|pr) +(create|edit|comment|review|close|reopen)", line), line)
