@@ -2245,6 +2245,13 @@ class PhaseContinuationTests(unittest.TestCase):
         # P3.1: a round only held notes ask for names no thread ids.
         self.assertIn("when only held notes ask for it, `**Reworking Phase <P> — <title>** · changes asked in notes <url>`",
                       self.flat)
+        # P4.2: its record line and after-push line have a notes-only form too.
+        self.assertIn("or `changes — notes <url>` when only held notes ask for it (§4.1)", self.flat)
+        self.assertIn("(`changes — notes <url>` when only held notes ask for it), the threads get their replies", self.flat)
+        self.assertIn("(`answered: notes <url>` when only held notes asked for the round)", self.flat)
+        record = " ".join((REPO_ROOT / "skills/_shared/review-loop-record.md").read_text(encoding="utf-8").split())
+        self.assertIn("or `Checkpoint: phase <P> · changes — notes <url>` when only the operator's held notes ask for it",
+                      record)
         self.assertNotIn("a terminating answer, the 90% wrap-up) → post the pending-round record", self.flat)
 
     def test_context_usage_rule(self):

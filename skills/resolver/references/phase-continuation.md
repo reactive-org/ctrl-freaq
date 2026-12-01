@@ -143,8 +143,8 @@ heading, `budget` for that exit, or `left open: <R ids>` for a defect the pass l
 when it raised. `end` names which ending: `--pause`, the terminating answer, §1's operator-phase hard stop, or
 `context` (with the reading's share). A `--pause`, operator-phase or `context` end adds `; highlighted: <trigger>`
 when a trigger also held, so the record shows the phase review §2.2 posted; a terminating answer never does, since
-no phase review posts on one. A changes round records `changes — <F ids>[; notes <url>]` under its own phase
-(§4.1). The shape is
+no phase review posts on one. A changes round records `changes — <F ids>[; notes <url>]` under its own phase,
+or `changes — notes <url>` when only held notes ask for it (§4.1). The shape is
 [`../../_shared/review-loop-record.md`](../../_shared/review-loop-record.md)'s, whose reader skips the line.
 
 ### 2.2 The phase review
@@ -152,8 +152,8 @@ no phase review posts on one. A changes round records `changes — <F ids>[; not
 A review the operator owes is left on the PR, as review threads a person resolves or replies to in GitHub
 ([`../../_shared/review-threads.md`](../../_shared/review-threads.md), #170; a review pause until #257). **It posts
 exactly when the pass highlights the phase**: one of §2's triggers held — the `Checkpoint:` value is **highlight**,
-or an `end` recorded `; highlighted:`. It never posts on a final pass (the evaluator posts there, and highlights no
-phase) — bar one exception, the **design-only review** below — on `continue`, on an `end` with no trigger, on a
+or an `end` recorded `; highlighted:`. It never posts on a final pass (the evaluator posts there: its backstop highlights the last `code-shipping` phase
+only when the plan marks it `highlight` or a legacy `pause` outright, never by the no-key default) — bar one exception, the **design-only review** below — on `continue`, on an `end` with no trigger, on a
 terminating answer, or on a changes round (§4.1), whose threads get replies instead. It runs **last in S5.2**, after
 the thread replies: a reply re-bases the thread it answers (the contract's §6), so the review reads a thread the round
 just fixed as `unreviewed` at its new reference, never as `superseded`, which would post a needless successor.
@@ -410,10 +410,10 @@ its notes as `reply_reason`), or chat notes named `<P>` (§4.4). It never stops 
    later phases' code, so it never sets the base here. Then S5.2 runs no shipped-diff call ([`review-level.md`](review-level.md)
    §5 — a changes round takes no checkpoint, §2), names any warning sign the round raised or the loop-entry `raised`
    on its `changes` line and in the `## Session summary`, pushes once and posts **no** phase review, the loop comment posts `## Review loop — phase <P>` with
-   `Checkpoint: phase <P> · changes — <F ids>[; notes <url>]`, the threads get their replies (which re-base them,
+   `Checkpoint: phase <P> · changes — <F ids>[; notes <url>]` (`changes — notes <url>` when only held notes ask for it), the threads get their replies (which re-base them,
    the contract's §6), and S6 re-projects `<P>`'s tracker row and DoD ticks onto the new head.
 6. **After the push**, print `**Phase <P> — <title> changes pushed** · <link from the round's base to the new head> ·
-   answered: <F ids>[ · notes <url>]` and the continuation clause (§4), naming the tracker cursor's next phase (§1),
+   answered: <F ids>[ · notes <url>]` (`answered: notes <url>` when only held notes asked for the round) and the continuation clause (§4), naming the tracker cursor's next phase (§1),
    never `<P>+1`, and the `end` reading decides: `under` with
    no crossing projection → §5, whose next prep may find another changes round; `finish`, `wrap` or a crossing
    projection → a `context` end (§4's `end` shape: the summary, the handoff). The push has happened, so this is a

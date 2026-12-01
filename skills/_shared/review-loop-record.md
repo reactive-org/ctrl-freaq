@@ -161,7 +161,8 @@ can be audited across PRs. The line's shape is unchanged.
 review posted with its `highlight` thread and the session went on, the context rule permitting: no card, no stop.
 A **changes round** — a pass that reworks an already-shipped phase `<P>`, because a thread on it reads
 `changes-requested` (`facts.phase_changes`) or the operator's chat notes asked for it — records
-`Checkpoint: phase <P> · changes — <F ids>[; notes <url>]`, under its own `## Review loop — phase <P>` heading.
+`Checkpoint: phase <P> · changes — <F ids>[; notes <url>]`, or `Checkpoint: phase <P> · changes — notes <url>` when only
+the operator's held notes ask for it, under its own `## Review loop — phase <P>` heading.
 `end` records `--pause`, a terminating answer (which stages the line on a final pass too), an operator-phase hard
 stop, or a `context` end (the session's context usage leaves no room for another phase); all but a terminating
 answer add `; highlighted: <trigger>` when a trigger also held, which says the phase review posted all the same — the

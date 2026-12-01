@@ -360,7 +360,9 @@ Run only the dimensions named in the inputs.
    - A **missing `checkpoint:` line on a non-last `code-shipping` phase** is a SUGGESTION only (absent
      reads as `highlight`, so it fails safe).
    - A `checkpoint:` on the last `code-shipping` phase or on an `operator`/`decision-only` phase is a
-     NIT — the resolver stops there regardless.
+     NIT — the resolver ends the session there and posts no highlight. On the last `code-shipping` phase a
+     `highlight` value (or a legacy `pause`) still has the evaluator's backstop post a merge-gating highlight
+     thread for that phase, so say so in the finding.
 
    You do not judge `## Review level` levels or their dependents here: a later phase a level's reason
    leaves unnamed is `parse.py phases`' `unnamed_dependents` finding, fixed before you run.
