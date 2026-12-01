@@ -5,7 +5,8 @@ lands directly on `main`.
 
 **Run the spine first.** Read [`evaluate-spine.md`](evaluate-spine.md) and execute it end to end
 (identify → health gate → five-dimension evaluation → verdict → merge strategy → merge-approval gate →
-merge). Everything below runs **only after S7-merge actually merged**; on any no-merge exit, skip to
+merge; a CI run pending at the opening overlaps the evaluation up to the threads' post, the threads gate and the verdict
+waiting for its CI join). Everything below runs **only after S7-merge actually merged**; on any no-merge exit, skip to
 the handoff.
 
 ## After the merge — close any remaining deliverable slices

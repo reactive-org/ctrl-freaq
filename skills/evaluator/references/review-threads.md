@@ -8,7 +8,8 @@ file does not restate them. **Facts by script, meaning by model**: `blast_radius
 propose plan-adherence threads, pick the line for a security finding, and judge what a reply asks for.
 
 S4.6 runs on every evaluation that reaches it, whatever the health result, after S4.5 and before S5, so one
-revision run fixes everything. The pipeline never resolves or unresolves a thread (contract §11): the human
+revision run fixes everything. When CI is still pending at the opening prep, §1–§4 run while CI runs and §5 waits for
+the CI join ([`ci-overlap.md`](ci-overlap.md)), which resumes this step from §2 as **Re-check** does. The pipeline never resolves or unresolves a thread (contract §11): the human
 does, in GitHub.
 
 ## 1. The signals at the gated head
@@ -210,7 +211,7 @@ With no `--triage`, an unreadable verdict, no `## Triage` section or `code: AMBI
 (`OUT_OF_PLAN_TRIAGE_UNREAD`), every out-of-plan file keeps its own thread, as without the triage.
 
 `--pr-body` is S4.5's `<facts.scratch>/pr-body-polish.md` when S4.5 changed the record this run (its new
-`SEC-<n>` entries thread now), else the PR body from `facts.sections`, staged to a file when it is inline. The envelope is always `ok`.
+`SEC-<n>` entries thread now), else the PR body from `facts.sections`, staged to a file when it is inline; at the CI join, that refresh's body, which already carries S4.5's record ([`ci-overlap.md`](ci-overlap.md) §5). The envelope is always `ok`.
 `diff_available: false` (`REVIEW_THREADS_DIFF_UNAVAILABLE`) means the gated diff could not be read: nothing is
 posted or retired, and the run must not approve. Otherwise:
 
@@ -335,9 +336,12 @@ never re-read it to check it landed.
 ## 5. Summary, then the gate
 
 Render `## PR summary` and `## Review items` per [`pr-summary.md`](pr-summary.md) from the facts in hand, the
-`review-post` payload included, then gate. The gate reads the opening facts plus that payload: a thread just
+`review-post` payload included, then gate. The gate reads the opening facts plus that payload; after a **Re-check** or the CI join's refresh,
+that refresh's facts stand in for the ones a `--refresh` re-derives, while the step values, config, `<!-- ui-prototype -->`
+block and fidelity level stay the opening run's ([`ci-overlap.md`](ci-overlap.md) §4). A thread just
 posted is `unreviewed` by construction. **No prep refresh between `review-post` and the gate** except the
-card's **Re-check**.
+card's **Re-check** and the CI join's refresh, which sits between the overlap's `review-post` and the gate
+([`ci-overlap.md`](ci-overlap.md) §4).
 
 - **No APPROVE** while `facts.review_threads.available` is false, `flags` reported
   `diff_available: false`, `flags` wrote a spec — new threads, or a retire-only one — whose `review-post` did not return an `ok` envelope (§4), or any gating thread is `unreviewed`, `changes-requested`, `operator-thread`, or

@@ -18,7 +18,7 @@ The update runs on a **standard or story PR** (`facts.pr_type`) when a prep repo
 `base-moved`, at four check points:
 
 1. **The opening prep** — before S3.1, so a health-cache hit never skips the check.
-2. **The S3.2 refresh** after the CI wait.
+2. **The S3.2 refresh** at the CI join after the watch returns ([`ci-overlap.md`](ci-overlap.md) §4).
 3. **The S7-gate step 1 refresh.**
 4. **The S7-merge pre-merge refresh.**
 
@@ -49,9 +49,9 @@ evaluator's one commit, made in its own asserted workspace. Route its outcome by
 
 | Outcome | Route |
 |---|---|
-| `sync_base.already_current` (the base tip was already in the head — GitHub's compare lagging the fetch) | Re-run `prep_evaluator.py --refresh --gated-head <gated head>` and read its `merge_guard` again: no skip reason → go on at the same head, from where the check fired; still `base-moved` → run the update again, each run counting toward the bound, so a lag that never clears ends past the bound. |
+| `sync_base.already_current` (the base tip was already in the head — GitHub's compare lagging the fetch) | Re-run `prep_evaluator.py --refresh --gated-head <gated head>` and read its `merge_guard` again: no skip reason → go on at the same head, from where the check fired (at the CI join, as [`ci-overlap.md`](ci-overlap.md) §4 step 3 says: the overlap inputs it cleared are made again first); still `base-moved` → run the update again, each run counting toward the bound, so a lag that never clears ends past the bound. |
 | `merged` and `pushed` | §3: the full prep at the new head. |
-| `conflict` set (the merge was aborted; nothing pushed; the worktree as it was) | Today's `DIRTY` route: S7-skip as `DIRTY`, the re-gate handoff, `conflict.files` named in `Why:`. At the opening and S3.2 points this ends the session before any evaluation runs. |
+| `conflict` set (the merge was aborted; nothing pushed; the worktree as it was) | Today's `DIRTY` route: S7-skip as `DIRTY`, the re-gate handoff, `conflict.files` named in `Why:`. At the opening point this ends the session before any evaluation runs; at the S3.2 join, after the evaluation that overlapped the CI wait, whose writes `Why:` names ([`ci-overlap.md`](ci-overlap.md) §6). |
 | A `needs_decision` envelope, `AMBIGUOUS` (a base that is not a branch name, no worktree, a dirty worktree, or a head ahead of, behind or diverged from its remote tip) | A `relation` of `behind` means the PR head moved remotely: today's `head-moved` route, no card, nothing here runs (§1). Any other refusal: its card under the router's universal rule, except what follows the answer: an answer that clears it (the worktree cleaned, or an unpushed or diverged local commit dealt with so the branch sits at the PR head the session gated) re-runs `sync-base` itself, not the router's `--refresh`, and that run counts toward the bound. An answer that does not re-run the update — **leave the base as it is**, or any answer that leaves the worktree off the PR head — ends the session on the re-gate handoff, `merge: skipped (base-moved)`. |
 | `push_error` set (the push was rejected; the script put the worktree back at the PR head, so `merged` and `pushed` read `false`) | `prep_evaluator.py --refresh --gated-head <the unchanged gated head>`: `merge_guard.head_moved` → today's `head-moved` route (someone else pushed the PR branch). The head did not move (a rejecting `pre-push` hook, or a push that did not land) → the hard-exit route (this table's last row), `push_error` quoted in `Why:`. |
 | A **hard exit** — exit 1, stderr, no envelope: a failed fetch, a git failure in the behind test, a merge failing with no conflicting files (a rejecting `pre-merge-commit` hook included), or a failed `merge --abort` / `reset --keep` | Show the stderr, stop without retrying, and end on the re-gate handoff, `merge: skipped (base-moved)`, the stderr quoted in `Why:`. A verdict record already written stays as it is. The next session's full prep checks the worktree through `attach`, which refuses one that is not at the PR head. |
@@ -61,6 +61,13 @@ answered without the update, a hard exit, and a rejected push that left the head
 finds the base moved updates it.
 
 ## §3 The full prep at the new head
+
+Before it, delete the conditional S4.6 inputs this session may have written at the old head — the files
+[`ci-overlap.md`](ci-overlap.md) §4 step 3 lists, the S4-untick's `issue-body-corrected.md` included, which S4-untick
+stages and leaves in the scratch dir after applying it, with or without the overlap. S4.6 passes each of the others
+to `flags` only when this run wrote it, and S4-untick applies only a body this run staged, so the run at the new head
+must never read the old head's copy: at the S7-gate step 1 and S7-merge points S4.6 has already run. A file the join
+already deleted is no error. §4's carried triage is copied in place later, at S4.6.
 
 After a merged and pushed update, run the **full** prep — never `--refresh`, which reads no checkout, reports
 `rigor: null` and never recomputes `config.sensitive_paths`, `design` or `carry_forward`, all of which the new head
@@ -86,8 +93,9 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/prep_evaluator.py <PR> <owner/repo> --after-push <
 refresh would read every refresh as `head-moved`; passing a refresh's own head would disable the pin.
 
 Then go on from **S3** at the new head: the health cache keys on the head, so S3.1 misses and S3.2 reads CI. When
-the CI watch returns at once with no checks, re-run `--refresh --gated-head <new head> --expect-ci` (one bounded
-read, about 150 s). After **three consecutive** `CI_NOT_REGISTERED` reads — the full prep's own `--expect-ci` read counting as the first — end the session on the re-gate handoff
+the CI watch returns at once with no checks — read at the CI join ([`ci-overlap.md`](ci-overlap.md) §4 step 4) — the join re-reads by starting again at its step 1
+(`--refresh --gated-head <new head> --expect-ci`, one bounded read, about 150 s), and routes what it reads there: checks
+registered and running go back to the watch, finished ones on to the re-classification. After **three consecutive** `CI_NOT_REGISTERED` reads — the full prep's own `--expect-ci` read counting as the first — end the session on the re-gate handoff
 with `merge: not run` (the CI-not-registered row of `handoff-renderings.md`) rather than fall through to the local
 gate. Prep never waits for CI to finish: the wait for a result stays S3.2's.
 
@@ -120,7 +128,8 @@ full, as before:
   update in the chain finds `Reviewed:` at its recorded head again. Without `security_skip` the pass runs as today.
 
 **Still run at the new head:**
-- S3 — the health cache, the CI wait, or the local gate when `facts.ci.class` is `none`;
+- S3 — the health cache, the CI wait, or the local gate when `facts.ci.class` is `none`; the CI wait overlapping
+  S4–S4.6 per [`ci-overlap.md`](ci-overlap.md);
 - the live review-thread read and its gate — a failed or partial read still blocks APPROVE;
 - `blast_radius.py assess`, `review_threads.py narrow` and `review_threads.py flags`, fed the carried files (a `null`
   one passed as nothing, as the recorded run passed it) — except a step that now has input the recorded run lacked:
