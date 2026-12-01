@@ -940,80 +940,6 @@ def build_interrupted(
     )
 
 
-def _pause_reviews(threads):
-    """The marked review entries of a `read_threads` conversation (`conversation_path`), or `None` when the
-    read was not available or the file cannot be read. Never raises."""
-    if not threads.get("available") or not threads.get("conversation_path"):
-        return None
-    try:
-        conversation = json.loads(Path(threads["conversation_path"]).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(conversation, list):
-        return None
-    return [
-        c for c in conversation
-        if isinstance(c, dict) and c.get("kind") == "review" and c.get("marked") and c.get("phase") is not None
-    ]
-
-
-def build_review_owed(pr_comments, threads):
-    """`facts.review_owed` (phase-continuation.md §4.5): each phase whose review an earlier session still owed a
-    human when it ended, from the trusted loop comments of the continued PR (`pr_comments`, `facts.resume`'s
-    staged set — already trusted, #139) and its review threads (`threads`, `facts.review_threads`).
-
-    `None` when no review-thread read is in scope (fresh mode, `--refresh`, a row that asserts no workspace):
-    a session with no continued PR has no earlier session's review to name. Otherwise a list, in phase order, of
-    `{"phase", "trigger", "checkpoint_url", "posted", "review_url", "waiting", "waiting_truncated"}`.
-
-    A phase's latest trusted `Checkpoint:` record (`parse.scan_checkpoints`, comments in `createdAt` order, the
-    last line wins) decides: it is owed when that record is an `end` carrying `review required:`, whose text is
-    `trigger`. A later `continue`, `review` (a Review card was raised) or `end` without it for the same phase
-    clears it. On an `available` thread read, `posted` is whether a marked pause review stamped with that phase
-    was created at or after the record's comment, `review_url` the latest one's URL, and `waiting` how many of
-    the phase's threads wait on a person (`review_threads.is_waiting`; a floor when `waiting_truncated`). An
-    owed review whose phase has threads and none still waits was answered there, so it is dropped. A body-only
-    pause review (no threads) or an unposted one stays listed: nothing on GitHub records that a person read it.
-    On a failed or unreadable read, `posted`, `review_url` and `waiting` are `None`, never `False` or `0`.
-    Never raises."""
-    if not isinstance(threads, dict) or not threads.get("present"):
-        return None
-    comments = sorted(
-        (c for c in (pr_comments or []) if isinstance(c, dict)), key=lambda c: c.get("createdAt") or ""
-    )
-    latest = {}
-    for comment in comments:
-        for record in parse.scan_checkpoints(comment.get("body")):
-            latest[record["phase"]] = (record, comment)
-    reviews = _pause_reviews(threads)
-    listed = [t for t in threads.get("threads") or [] if isinstance(t, dict)] if threads.get("available") else []
-    owed = []
-    for phase in sorted(latest):
-        record, comment = latest[phase]
-        if record["value"] != "end" or not record["review_required"]:
-            continue
-        entry = {
-            "phase": phase, "trigger": record["review_required"], "checkpoint_url": comment.get("url"),
-            "posted": None, "review_url": None, "waiting": None, "waiting_truncated": False,
-        }
-        if reviews is not None:
-            since = comment.get("createdAt") or ""
-            posted = sorted(
-                (r for r in reviews if r.get("phase") == phase and (r.get("createdAt") or "") >= since),
-                key=lambda r: r.get("createdAt") or "",
-            )
-            in_phase = [t for t in listed if review_threads.in_phase(t, phase)]
-            waiting = sum(1 for t in in_phase if review_threads.is_waiting(t))
-            if in_phase and not waiting and not threads.get("truncated"):
-                continue
-            entry.update(
-                posted=bool(posted), review_url=posted[-1].get("url") if posted else None, waiting=waiting,
-                waiting_truncated=bool(threads.get("truncated")),
-            )
-        owed.append(entry)
-    return owed
-
-
 def _build_tracker(prior_pr_fact, phases, repo, scratch_dir=None, cwd=None, current_user_login=None):
     """Fetch the prior PR's body and diff its `## Phase tracker` against `phases`. Returns
     `(tracker_facts, pr_extras, notices, decision_or_none)` — `pr_extras` carries what the same
@@ -1077,10 +1003,10 @@ def _build_tracker(prior_pr_fact, phases, repo, scratch_dir=None, cwd=None, curr
         # security pass matches its findings against these entries.
         "security": dict(parse.scan_security(pr_body), dismissals_trusted=own_pr),
         # The `## Out-of-plan changes` lines (skills/_shared/review-threads.md §8) S5.2 keeps.
-        # Its reasons reach a review pause's thread text (#170) on the same terms as the ledger's answers.
+        # Its reasons reach a phase review's thread text (#170) on the same terms as the ledger's answers.
         "out_of_plan": dict(parse.scan_out_of_plan(pr_body), reasons_trusted=own_pr),
         # The `## Design departures` lines (#241, skills/_shared/design-check.md "The departures section") S5.2
-        # keeps: what `explain --trusted` reads at a build-check pause, on the same terms as the records above.
+        # keeps: what `explain --trusted` reads at a build-check phase review, on the same terms as the records above.
         # `body_path` is null: the resolver's `explain` reads the body its own S5.2 posted, never this fetched one.
         "design_departures": dict(parse.scan_design_departures(pr_body), trusted=own_pr, body_path=None),
         # A soft-reject flips the PR back to draft; the evaluator's self-approval downgrade (an
@@ -1098,6 +1024,24 @@ def _build_tracker(prior_pr_fact, phases, repo, scratch_dir=None, cwd=None, curr
             Path(scratch_dir) / ("pr-%s-resume-comments.json" % prior_pr_fact["number"]),
         )
     return tracker, extras, notices, None
+
+
+def build_phase_changes(threads_fact, tracker):
+    """``(phase_changes, notices)`` — ``facts.phase_changes`` (#257, spine S4's changes round): the shipped phases
+    (the tracker's checked main rows) with a pipeline thread stamped with that phase in `changes-requested`, through
+    ``review_threads.phase_changes``. ``[]`` with no PR in scope (``present`` false, and on --refresh), and ``[]`` plus
+    a ``PHASE_CHANGES_UNREAD`` notice when the thread read failed (``available`` false). Computed on every run a
+    thread read ran, a revision run (every phase ticked) included: which flow acts on it is the spine's call. Pure."""
+    if not (threads_fact or {}).get("present"):
+        return [], []
+    if not threads_fact.get("available"):
+        return [], ["%s: the review threads could not be read, so no earlier phase's change request is known; "
+                    "facts.phase_changes is empty, not clear" % PHASE_CHANGES_UNREAD]
+    shipped = [
+        row["phase"] for row in (tracker or {}).get("rows") or []
+        if row.get("checked") and row.get("sub_label") is None and isinstance(row.get("phase"), int)
+    ]
+    return review_threads.phase_changes(threads_fact.get("threads") or [], shipped), []
 
 
 def last_shipped_phase(rows, workspace_path):
@@ -1162,6 +1106,9 @@ def _forward_decision(decision, notices=None):
 # current body could not be read. The epic route's S4.2 refresh then SKIPS its write — re-rendering
 # without the current body would drop every section it does not own (`## Polish`, `## Follow-ups`).
 INTEGRATION_PR_BODY_UNAVAILABLE = "INTEGRATION_PR_BODY_UNAVAILABLE"
+# #257: the review threads could not be read, so `facts.phase_changes` is `[]` and says nothing about whether a person
+# asked an earlier phase to change; the spine reads the notice before trusting the empty list.
+PHASE_CHANGES_UNREAD = "PHASE_CHANGES_UNREAD"
 
 
 def _stage_integration_pr_body(integration_pr, repo, scratch_dir, cwd=None, with_comments=False):
@@ -1731,6 +1678,9 @@ def build_facts(issue_number, repo, root=".", scratch_dir=None, refresh=False, c
     # A design thread accepted against the record it was compared with still gates (#206): its `design.adopted`. Every
     # row annotates the threads, so `threads[].design` is always present; a fact only when a plan was read.
     review_threads_fact = review_threads.design_clearance(review_threads_fact, design_fact if plan_body else None)
+    # 9d) The earlier phases a person asked to change (#257): the changes round spine S4 runs before any later phase.
+    phase_changes, phase_changes_notices = build_phase_changes(review_threads_fact, tracker)
+    thread_notices = list(thread_notices) + phase_changes_notices
 
     # 10) Distiller input bundle — staged PATHS only (never above-threshold inline bytes; this
     #     step's DoD box). Reuses gh_gather's own spill files rather than re-writing copies.
@@ -1803,13 +1753,13 @@ def build_facts(issue_number, repo, root=".", scratch_dir=None, refresh=False, c
             current_user=current_user_login,
             branch=work_workspace_envelope["branch"] if work_workspace_envelope is not None else None,
         ),
-        # Each phase whose review an earlier session ended still owing (phase-continuation.md §4.5), from the
-        # trusted loop comments' `Checkpoint:` lines and the thread read; null with no thread read in scope.
-        "review_owed": build_review_owed(pr_extras["resume_comments"], review_threads_fact),
         # The review threads and trusted conversation of the PR this run pushes to (#145): the
         # continued PR, or an epic target's open integration PR; `{present: false}` when there is
         # none, and on --refresh.
         "review_threads": review_threads_fact,
+        # The shipped phases with a `changes-requested` thread stamped with that phase (#257), ascending; `[]` with no
+        # PR, and with a `PHASE_CHANGES_UNREAD` notice on a failed thread read.
+        "phase_changes": phase_changes,
         # The `## Out-of-plan changes` lines already on that PR, which S5.2 keeps (#145).
         "out_of_plan": pr_extras["out_of_plan"],
         "design_departures": pr_extras["design_departures"],

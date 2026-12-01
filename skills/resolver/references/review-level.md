@@ -2,7 +2,7 @@
 
 The spine's S5.1 "Invocation" passes `code-review` a `<level>`. This reference is where that level comes from,
 how it is recorded, the PR-body risk statement written from the same evidence, (§5) the same signals read
-again over the shipped diff for the pause decision, and (§6) the judgment of what the diff actually reaches. The level measures what one
+again over the shipped diff for the highlight decision, and (§6) the judgment of what the diff actually reaches. The level measures what one
 missed bug costs: the change's **blast radius**, meaning the later phases or stories that build on it, the contracts
 and seams it touches, and whether it touches security, data or money. A line or file count measures volume, not
 cost, so it sets nothing.
@@ -16,7 +16,7 @@ cost, so it sets nothing.
 - **No valid line means `high`.** That is the `full` value of the pass's `steps.unplanned_level` (§2), which the
   script applies. That covers no section at all, and a line that is absent, does not parse
   (`low` and `max` included) or names its phase twice. The stricter value is the safe one, like an absent
-  `checkpoint:` meaning `pause`.
+  `checkpoint:` meaning `highlight` (#257; `pause` before it).
 - **The final cumulative pass starts from the highest level any phase declared** (an undeclared phase counts
   as `steps.unplanned_level`). Its range spans every phase, so its level does too.
 - **The diff can raise it one step, capped at `xhigh`.** `medium` goes to `high`, and `high` goes to `xhigh`.
@@ -105,6 +105,8 @@ judgment and omit `--judgment` too (§6).
 
 - **final** pass (and a revision run): `--final --base-ref <facts.workspace.base_ref>`. This is the merge gate's
   own call on the same cumulative range.
+- **changes round** ([`phase-continuation.md`](phase-continuation.md) §4.1, #257): `--phase <P> --since <sha>`, `<P>`
+  the reworked phase and `<sha>` the round's base, the pushed head it started from (`facts.workspace.upstream_sha`).
 - **non-final** pass: `--since <sha>`, where `<sha>` is the Scope rule's base (`facts.tracker.last_shipped.commit_sha`).
   When that base is the branch name (phase 1, or an unreachable `last_shipped`), pass it as
   `--base-ref <facts.workspace.base_ref>` instead.
@@ -143,7 +145,8 @@ them.
 - **`## How to revert`**: the revert of the merge, plus every step a revert alone does not undo, such as a migration
   or data change, a config or flag, or a published artifact. When there is none, say so.
 
-Write both at S5.2, from the §2 call and, on a non-final pass, the §5 call, which runs before the PR-body write, so
+Write both at S5.2, from the §2 call and, on a non-final pass, the §5 call, which runs before the PR-body write (a changes round makes none:
+[`phase-continuation.md`](phase-continuation.md) §4.1 step 5, so its refresh reads its loop-entry §2 payload), so
 they cite every path the phase shipped, its fix rounds' commits included. Fresh mode writes them into the staged
 `pr.md` before `create-pr` (`resolve-spine.md` S5 lists the sections). Each later phase rewrites both with the PR-body
 write it already makes, so they describe the whole PR as it stands, not only the latest phase.
@@ -165,7 +168,7 @@ Rigor: <level>[ · phase <N> <passes>[, phase <M> <passes>…]]
 - **A phase's list renders** only when one of its passes is not a plain pass at the head level, so a PR whose every pass
   ran at one level carries `Rigor: <level>` alone.
 
-Every pass's S5.2 PR-body write (fresh mode: the staged `pr.md`; the epic integration PR, whose body is `epic.md`'s own and always `full`, carries none) refreshes it, a changes-required pass and a revision
+Every pass's S5.2 PR-body write (fresh mode: the staged `pr.md`; the epic integration PR, whose body is `epic.md`'s own and always `full`, carries none) refreshes it, a changes round and a revision
 run included, by running over the body it has just staged, last, before the write:
 
 ```bash
@@ -201,9 +204,9 @@ its own.
 
 ## §5 The shipped-diff call at S5.2 (non-final pass)
 
-The pause decision reads the same signals over what the phase actually shipped: the pass's review range plus
+The highlight decision reads the same signals over what the phase actually shipped: the pass's review range plus
 everything its fix rounds committed. After S5.2's push, and before its PR-body write and the loop comment, a **non-final** pass
-runs the §2 call again with **the same range flag this pass's S5.1 call used** (`--since <sha>`, or
+— a changes round excepted ([`phase-continuation.md`](phase-continuation.md) §4.1 step 5: it takes no checkpoint) — runs the §2 call again with **the same range flag this pass's S5.1 call used** (`--since <sha>`, or
 `--base-ref <facts.workspace.base_ref>` when that base was the branch).
 
 The judgment follows §2's **Order**, read from the pass's `steps.judgment`. When it is true (the `full` value) and
@@ -221,19 +224,19 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/blast_radius.py assess "<facts.workspace.path>" \
 ```
 
 A pass its loop-entry payload put on `full` rules passes `--rigor full`, not `--rigor <facts.rigor.level>`: a fix round
-may have reverted the sensitive file, and its payload must still be computed on `full`'s row, as the pass's pause
-rule reads it (the pause call does the same, [`phase-continuation.md`](phase-continuation.md) §2.2).
+may have reverted the sensitive file, and its payload must still be computed on `full`'s row, as the pass's highlight
+rule reads it (the phase review's `pause` call does the same, [`phase-continuation.md`](phase-continuation.md) §2.2).
 
-Its envelope, saved to `assess-shipped.json`, is the pause review's signals ([`phase-continuation.md`](phase-continuation.md)
-§2.2). Its `raised` is a review trigger ([`phase-continuation.md`](phase-continuation.md) §2), and its `why` goes into the
+Its envelope, saved to `assess-shipped.json`, is the phase review's signals ([`phase-continuation.md`](phase-continuation.md)
+§2.2). Its `raised` is a highlight trigger ([`phase-continuation.md`](phase-continuation.md) §2), and its `why` goes into the
 `Checkpoint:` line's why when it raised. Its `level` sets nothing: this pass's review is done. The range is never
 `facts.workspace.upstream_sha` (the phase link's anchor), which after an interrupted run or an S4 **Rebuild un-ticked**
 would miss commits this phase ships. A final pass makes no S5.2 call: the session stops after it anyway.
 
 **A late `full_rules`** (#198). When this payload reports `full_rules` and the loop-entry payload did not — a fix round
 touched a sensitive path, the rigor block or the `<!-- ui-prototype -->` block, after the loop-entry read — the pass switches to `full` rules from here:
-its steps become this payload's, so the pause decision ([`phase-continuation.md`](phase-continuation.md) §2) and the
-pause review's threads (§2.2 there) read `full`'s values, and S5.2's `Rigor:` refresh marks the pass with `!`
+its steps become this payload's, so the highlight decision ([`phase-continuation.md`](phase-continuation.md) §2) and the
+phase review's threads (§2.2 there) read `full`'s values, and S5.2's `Rigor:` refresh marks the pass with `!`
 ([`resolve-spine.md`](../playbooks/resolve-spine.md) S5.2). S5.1 is not reopened: the evaluation runs on `full` rules
 over the same range.
 
@@ -245,8 +248,8 @@ see only which paths changed. The judgment reads what the diff actually does: a 
 `verdict: hold`, a `raise` citing each `dependents`, `contract`, `seam`, `security`, `data` or `money` site the
 plan's level reason did not account for. The issue (#128) left four questions to the plan; these are the answers:
 
-- **It only raises.** A `raise` raises the level and, at §5, raises a review; a `hold` changes nothing. It never
-  lowers either, and no verdict removes a level or a pause the fact signals add: they stay the floor beneath it.
+- **It only raises.** A `raise` raises the level and, at §5, highlights the phase; a `hold` changes nothing. It never
+  lowers either, and no verdict removes a level or a highlight the fact signals add: they stay the floor beneath it.
 - **One step total.** A `raise` joins the fact signals in the one `raised` the script computes, and the level then
   steps up once, capped at `xhigh`. A fact signal plus a judged raise is still one step.
 - **What it reads.** The staged scope diff, the workspace (for the callers, consumers and seams the diff reaches),

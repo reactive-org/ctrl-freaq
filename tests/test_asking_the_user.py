@@ -40,9 +40,10 @@ class ContractTests(unittest.TestCase):
                     "a tracked open question", "overriding a gate or audit blocker",
                     # The resolver's Tracker card un-ticks shipped rows; it must never be announced.
                     "deciding what shipped (un-ticking or re-attributing a ticked phase or DoD row",
-                    # #97: only the operator's answer continues a resolver session past a pause.
-                    "a resolver **review** after a non-final phase (`header: \"Review\"`)"):
+                    ):
             self.assertIn(act, self.text)
+        # #257: the resolver's Review card is retired — a highlight posts its review and the session goes on.
+        self.assertNotIn("a resolver **review** after a non-final phase", self.text)
         self.assertIn("an honest confirm", self.text)
         # #145: a security dismissal by thread is the human's act in GitHub; the card keeps two cases.
         self.assertIn("dismissing by resolving a review thread is the human's act in GitHub", self.text)
@@ -280,7 +281,8 @@ class NoSuffixInSpecsTests(unittest.TestCase):
     test forbids. Case-sensitive on purpose: lowercase prose such as seam-dispositions.md's "(recommended)"
     table entry documents a per-row rule, not a label."""
 
-    ALLOWED = {"resolver/references/phase-continuation.md": ('never marked "(Recommended)"',)}
+    # #257 retired the resolver's Review card, the one file that named the suffix to forbid it.
+    ALLOWED = {}
 
     def test_no_skill_file_writes_the_suffix_into_a_card(self):
         found = []
@@ -295,9 +297,11 @@ class NoSuffixInSpecsTests(unittest.TestCase):
                 found.append(rel)
         self.assertEqual(found, [], "a fixed (Recommended) suffix written into a skill file")
 
-    def test_the_allowed_fragment_still_exists(self):
-        flat = _flat((SKILLS_DIR / "resolver" / "references" / "phase-continuation.md").read_text(encoding="utf-8"))
-        self.assertIn('never marked "(Recommended)"', flat)
+    def test_every_allowed_fragment_still_exists(self):
+        for rel, fragments in self.ALLOWED.items():
+            flat = _flat((SKILLS_DIR / rel).read_text(encoding="utf-8"))
+            for fragment in fragments:
+                self.assertIn(fragment, flat, rel)
 
 
 if __name__ == "__main__":

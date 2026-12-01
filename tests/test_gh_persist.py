@@ -2885,6 +2885,39 @@ class ReviewThreadOpsTests(unittest.TestCase):
             self.assertTrue(Path(self._stamped(name)).read_text(encoding="utf-8").split("\n")[1]
                             .endswith(" · phase 2 -->"), name)
 
+    def test_a_threads_own_phase_is_stamped_in_place_of_the_specs(self):
+        # #257: a highlight root carries the phase it highlights, on a phase review of another phase and on the
+        # evaluator's review (no spec phase); every other root keeps the spec's, and the review stamp is the spec's.
+        for spec_phase in (4, None):
+            with self.subTest(spec_phase=spec_phase):
+                self._write_spec(threads=[self._thread_spec(1, "a.py", ["highlight:2"], phase=2),
+                                          self._thread_spec(2, "b.py", ["sensitive:b.py"])],
+                                 **({"phase": spec_phase} if spec_phase else {}))
+                result = _run_script(["review-post", "o/r", "5", str(self.spec), "--dry-run"])
+                self.assertEqual(result.returncode, 0, msg=result.stderr)
+                highlight = Path(self._stamped("g1.md")).read_text(encoding="utf-8").split("\n")[1]
+                other = Path(self._stamped("g2.md")).read_text(encoding="utf-8").split("\n")[1]
+                review = Path(self._stamped("review.md")).read_text(encoding="utf-8").split("\n")[1]
+                self.assertTrue(highlight.endswith(" · flags highlight:2 · phase 2 -->"), highlight)
+                if spec_phase:
+                    self.assertTrue(other.endswith(" · phase 4 -->"), other)
+                    self.assertTrue(review.endswith(" · phase 4 -->"), review)
+                else:
+                    self.assertNotIn("phase", other)
+                    self.assertNotIn("phase", review)
+                self.assertEqual(gh_persist.review_threads.parse_stamp(
+                    Path(self._stamped("g1.md")).read_text(encoding="utf-8"))["phase"], 2)
+
+    def test_a_threads_own_phase_the_grammar_cannot_carry_is_a_usage_error(self):
+        for bad in (0, -1, "2", True, 1.5):
+            self._write_spec(phase=4, threads=[self._thread_spec(1, "a.py", ["highlight:2"], phase=bad)])
+            for stale in self.tmp.glob("*.stamped.md"):
+                stale.unlink()
+            result = _run_script(["review-post", "o/r", "5", str(self.spec), "--dry-run"])
+            self.assertEqual(result.returncode, 2, msg=(bad, result.stderr))
+            self.assertIn("`phase` must be a positive integer", result.stderr)
+            self.assertEqual(list(self.tmp.glob("*.stamped.md")), [], bad)
+
     def _thread_spec(self, f, path, flags, **extra):
         body = self.tmp / ("g%d.md" % f)
         body.write_text("Grouped.\n", encoding="utf-8")

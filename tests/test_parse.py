@@ -617,17 +617,35 @@ class ParsePhasesSubIssueModuleTests(unittest.TestCase):
 
 
 class ParsePhasesCheckpointModuleTests(unittest.TestCase):
-    """The `checkpoint:` key records whether the resolver may continue to the next phase in the same
-    session once this one ships. Recognized but **not required**: an absent line is `None`, which
-    the resolver reads as `pause` — the behaviour every plan authored before the key had.
+    """The `checkpoint:` key records whether the resolver highlights the phase for review once it ships
+    (#257; `pause` before it) or just continues. Recognized but **not required**: an absent line is
+    `None`, which every reader treats as `highlight`. The legacy `pause` forms report `"highlight"`, so no
+    reader sees the legacy word.
     """
 
     def test_three_states_across_the_fixture(self):
+        # The legacy fixture: its `pause` line reports `highlight` (#257).
         text = _fixture_text(PHASES_FIXTURES_DIR, "well_formed_checkpoint.md")
+        self.assertIn("checkpoint: pause", text)
         phases = parse.parse_phases(text)
         self.assertEqual(
-            [p["checkpoint"] for p in phases], ["continue", "pause", None, None]
+            [p["checkpoint"] for p in phases], ["continue", "highlight", None, None]
         )
+
+    def test_highlight_fixture_reads_every_form(self):
+        phases = parse.parse_phases(_fixture_text(PHASES_FIXTURES_DIR, "well_formed_checkpoint_highlight.md"))
+        self.assertEqual(
+            [(p["checkpoint"], p["checkpoint_category"]) for p in phases],
+            [("highlight", "security"), ("highlight", "contract"), ("highlight", None), (None, None)],
+        )
+
+    def test_legacy_pause_and_highlight_read_the_same(self):
+        for category in (None,) + parse.PHASE_CHECKPOINT_CATEGORIES:
+            suffix = "" if category is None else " · %s" % category
+            legacy = parse.parse_phases(self._one_phase("pause" + suffix))[0]
+            current = parse.parse_phases(self._one_phase("highlight" + suffix))[0]
+            self.assertEqual(legacy, current, suffix)
+            self.assertEqual((current["checkpoint"], current["checkpoint_category"]), ("highlight", category))
 
     def test_pre_contract_plan_parses_with_checkpoint_none(self):
         text = _fixture_text(PHASES_FIXTURES_DIR, "well_formed_multi_phase.md")
@@ -644,7 +662,9 @@ class ParsePhasesCheckpointModuleTests(unittest.TestCase):
         with self.assertRaises(parse._PhasesMalformed) as ctx:
             parse.parse_phases(text)
         self.assertIn("checkpoint", ctx.exception.reason)
-        self.assertIn("'pause · <category>', 'pause' or 'continue'", ctx.exception.reason)
+        self.assertIn(
+            "'highlight · <category>', 'highlight', 'pause · <category>', 'pause' or 'continue'", ctx.exception.reason
+        )
         for category in parse.PHASE_CHECKPOINT_CATEGORIES:
             self.assertIn(category, ctx.exception.reason)
 
@@ -684,7 +704,8 @@ class ParsePhasesCheckpointModuleTests(unittest.TestCase):
             parse.parse_phases(text)
         self.assertIn("more than once", ctx.exception.reason)
 
-    # The pause category (#219): `pause · <category>`, a bare `pause`, or `continue`, nothing else.
+    # The category (#219): `highlight · <category>` (or the legacy `pause · <category>`), a bare `highlight`
+    # or `pause`, or `continue`, nothing else.
 
     @staticmethod
     def _one_phase(checkpoint_line):
@@ -708,24 +729,25 @@ class ParsePhasesCheckpointModuleTests(unittest.TestCase):
             ),
         )
 
-    def test_experience_is_a_pause_category_only(self):
-        # #206: `experience` qualifies a `pause`; it adds no `checkpoint:` answer.
-        phase = parse.parse_phases(self._one_phase("pause · experience"))[0]
-        self.assertEqual((phase["checkpoint"], phase["checkpoint_category"]), ("pause", "experience"))
-        for line in ("continue · experience", "pause · Experience", "experience"):
+    def test_experience_is_a_highlight_category_only(self):
+        # #206: `experience` qualifies a `highlight` (or legacy `pause`); it adds no `checkpoint:` answer.
+        for word in ("highlight", "pause"):
+            phase = parse.parse_phases(self._one_phase("%s · experience" % word))[0]
+            self.assertEqual((phase["checkpoint"], phase["checkpoint_category"]), ("highlight", "experience"))
+        for line in ("continue · experience", "highlight · Experience", "pause · Experience", "experience"):
             with self.assertRaises(parse._PhasesMalformed, msg=line):
                 parse.parse_phases(self._one_phase(line))
 
     def test_every_category_parses_with_any_spacing_around_the_separator(self):
         for category in parse.PHASE_CHECKPOINT_CATEGORIES:
-            for line in ("pause · %s", "pause·%s", "pause  ·   %s"):
+            for line in ("highlight · %s", "highlight·%s", "highlight  ·   %s", "pause · %s", "pause·%s"):
                 phase = parse.parse_phases(self._one_phase(line % category))[0]
                 self.assertEqual(
-                    (phase["checkpoint"], phase["checkpoint_category"]), ("pause", category), line % category
+                    (phase["checkpoint"], phase["checkpoint_category"]), ("highlight", category), line % category
                 )
 
-    def test_bare_pause_continue_and_absent_have_no_category(self):
-        for line, checkpoint in (("pause", "pause"), ("continue", "continue")):
+    def test_bare_highlight_pause_continue_and_absent_have_no_category(self):
+        for line, checkpoint in (("highlight", "highlight"), ("pause", "highlight"), ("continue", "continue")):
             phase = parse.parse_phases(self._one_phase(line))[0]
             self.assertEqual((phase["checkpoint"], phase["checkpoint_category"]), (checkpoint, None))
         phase = parse.parse_phases(_fixture_text(PHASES_FIXTURES_DIR, "well_formed_checkpoint.md"))[2]
@@ -735,20 +757,24 @@ class ParsePhasesCheckpointModuleTests(unittest.TestCase):
         phases = parse.parse_phases(_fixture_text(PHASES_FIXTURES_DIR, "well_formed_checkpoint_category.md"))
         self.assertEqual(
             [(p["checkpoint"], p["checkpoint_category"]) for p in phases],
-            [("pause", "security"), ("pause", "contract"), ("pause", None), ("continue", None), (None, None)],
+            [("highlight", "security"), ("highlight", "contract"), ("highlight", None), ("continue", None), (None, None)],
         )
 
     def test_checkpoint_category_key_is_always_present_in_the_payload(self):
         for fixture in (
             "well_formed_multi_phase.md", "well_formed_sub_issue_mapped.md", "well_formed_checkpoint.md",
-            "well_formed_checkpoint_category.md",
+            "well_formed_checkpoint_category.md", "well_formed_checkpoint_highlight.md",
         ):
             for phase in parse.parse_phases(_fixture_text(PHASES_FIXTURES_DIR, fixture)):
                 self.assertIn("checkpoint_category", phase, fixture)
-                self.assertIn(phase["checkpoint"], ("pause", "continue", None), fixture)
+                # The legacy word never reaches a reader (#257).
+                self.assertIn(phase["checkpoint"], ("highlight", "continue", None), fixture)
 
     def test_bad_categories_raise_naming_the_set(self):
-        for line in ("pause · bogus", "pause ·", "continue · data", "pause · Security", "· data", "pause · data · x"):
+        for line in (
+            "pause · bogus", "pause ·", "continue · data", "pause · Security", "· data", "pause · data · x",
+            "highlight · nope", "highlight ·", "highlight · Security", "Highlight", "highlighted",
+        ):
             with self.assertRaises(parse._PhasesMalformed, msg=line) as ctx:
                 parse.parse_phases(self._one_phase(line))
             self.assertIn("checkpoint", ctx.exception.reason, line)
@@ -1888,71 +1914,6 @@ class InterruptedScanTests(unittest.TestCase):
         self.assertEqual(scan["unparsed"], [])
 
 
-class CheckpointScanTests(unittest.TestCase):
-    """`scan_checkpoints`: a loop comment's `Checkpoint:` lines, read for `facts.review_owed`
-    (resolver/references/phase-continuation.md §4.5). `scan_review_loop` still skips the line."""
-
-    # PR #256's phase 1 record, verbatim: a re-route end that still owed the review.
-    PR_256 = (
-        "Checkpoint: phase 1 · end — re-route to the planner (Audit override: two plan gaps bind phases 2 and 4); "
-        "review required: Audit, and the shipped diff raised its level (judged blast radius: seam at "
-        "`scripts/workspace.py:196` (+1 more))"
-    )
-
-    @staticmethod
-    def comment(*lines, marker=True):
-        return "\n".join(([parse.REVIEW_LOOP_MARKER] if marker else []) + ["## Review loop — phase 1", *lines])
-
-    def test_the_pr_256_re_route_end_owes_its_trigger(self):
-        (record,) = parse.scan_checkpoints(self.comment(self.PR_256, "Review runs: phase 1 · 5 · settled"))
-        self.assertEqual((record["phase"], record["value"]), (1, "end"))
-        self.assertEqual(
-            record["review_required"],
-            "Audit, and the shipped diff raised its level (judged blast radius: seam at `scripts/workspace.py:196` "
-            "(+1 more))",
-        )
-        self.assertTrue(record["why"].startswith("re-route to the planner"))
-
-    def test_every_end_form_that_owes_a_review(self):
-        for line, trigger in (
-            ("Checkpoint: phase 2 · end — context at 71%; review required: checkpoint pause · experience",
-             "checkpoint pause · experience"),
-            ("Checkpoint: phase 2 · end — context; review required: changes required", "changes required"),
-            ("Checkpoint: phase 2 · end — no usage reading; review required: no checkpoint key", "no checkpoint key"),
-            ("Checkpoint: phase 2 · end — --pause; review required: Audit", "Audit"),
-        ):
-            (record,) = parse.scan_checkpoints(self.comment(line))
-            self.assertEqual(record["review_required"], trigger, line)
-
-    def test_values_that_owe_nothing(self):
-        for line in (
-            "Checkpoint: phase 2 · continue — checkpoint continue",
-            "Checkpoint: phase 2 · review — checkpoint pause · seam",
-            # A Review card was raised: the operator was asked then, whatever the `<why>` says.
-            "Checkpoint: phase 2 · review — changes required; review required: changes required",
-            "Checkpoint: phase 2 · end — --pause",
-            "Checkpoint: phase 2 · end — Re-plan",
-        ):
-            (record,) = parse.scan_checkpoints(self.comment(line))
-            self.assertIsNone(record["review_required"], line)
-
-    def test_lines_outside_the_grammar_and_unmarked_comments(self):
-        for line in (
-            "Checkpoint: phase 2 · paused — unknown value",
-            "Checkpoint: phase two · end — review required: Audit",
-            "Checkpoint: phase 2 · end",
-            "checkpoint: phase 2 · end — review required: Audit",
-        ):
-            self.assertEqual(parse.scan_checkpoints(self.comment(line)), [], line)
-        self.assertEqual(parse.scan_checkpoints(self.comment(self.PR_256, marker=False)), [])
-        self.assertEqual(parse.scan_checkpoints(None), [])
-
-    def test_every_line_in_order_and_the_loop_reader_still_skips_it(self):
-        text = self.comment("Checkpoint: phase 1 · review — Audit", self.PR_256, "Review runs: phase 1 · 2 · settled")
-        self.assertEqual([r["value"] for r in parse.scan_checkpoints(text)], ["review", "end"])
-        self.assertEqual(parse.scan_review_loop(text)["unparsed"], [])
-
-
 class ReviewLevelParseTests(unittest.TestCase):
     """`parse_review_levels` / `planned_paths` / `review_level_coverage` (#97) — the plan's
     `## Review level` lines and the paths it names, read by scripts/blast_radius.py. Never raising."""
@@ -2100,7 +2061,7 @@ class ReviewLevelParseTests(unittest.TestCase):
         )
         self.assertEqual(
             [(p["checkpoint"], p["checkpoint_category"]) for p in envelope["phases"]][:3],
-            [("pause", "security"), ("pause", "contract"), ("pause", None)],
+            [("highlight", "security"), ("highlight", "contract"), ("highlight", None)],
         )
 
     # The plan-path check (#181): spans `planned_paths` cannot read as a literal path.
@@ -2352,7 +2313,7 @@ class ParsePhasesCliTests(unittest.TestCase):
         envelope_asserts.assert_full_envelope_conformance(envelope)
         self.assertEqual(envelope["status"], "ok")
         self.assertEqual(
-            [p["checkpoint"] for p in envelope["phases"]], ["continue", "pause", None, None]
+            [p["checkpoint"] for p in envelope["phases"]], ["continue", "highlight", None, None]
         )
 
     def test_phases_malformed_checkpoint_emits_phases_malformed_decision(self):

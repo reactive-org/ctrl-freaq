@@ -103,9 +103,9 @@ This is **not** a sub-agent prompt: no placeholders, no JSON return, and every g
     operator header. The pipeline's own entries are not input: a `marked` review body, and the loop comments
     led by `<!-- review-loop:v1 -->` (the resume seed reads those);
   - the `## Polish` `apply` entries ("The polish ledger", when `facts.polish.dispositions_trusted`);
-  - on a changes-required pass ([`phase-continuation.md`](phase-continuation.md) §4.1), the Review card's notes —
-    this session's answer, or, resuming a `changes` record, the issue comment its `note` links — whether or
-    not a thread repeats them.
+  - on a changes round ([`phase-continuation.md`](phase-continuation.md) §4.1), the operator's notes held for its
+    phase — this session's chat notes (§4.4 there), or, resuming a `changes` record, the issue comment its `note`
+    links — whether or not a thread repeats them.
 
   The reader lists only trusted authors' text, so an outside account's comment or thread is not input; it is
   counted in `untrusted`. When a PR exists but `facts.review_threads.present` is false, prep read no threads: the facts came from a
@@ -670,9 +670,11 @@ thread (§11). The human reads the reply and resolves it in GitHub, or answers i
 run's input: a pipeline thread as `changes-requested`, an operator-opened one as `operator-thread` with `pending_reply`
 false.
 
-The threads iteration 1 reads include the resolver's own **pause threads** (`phase` set,
-[`phase-continuation.md`](phase-continuation.md) §2.2) once a person replies to one; they are pipeline threads like
-the evaluator's, answered the same way.
+The threads iteration 1 reads include the resolver's own **phase-review threads** (`phase` set, its `highlight`
+thread among them, [`phase-continuation.md`](phase-continuation.md) §2.2) once a person replies to one; they are
+pipeline threads like the evaluator's, answered the same way. One stamped with a shipped phase and reading
+`changes-requested` is that phase's **changes round** (`facts.phase_changes`, `phase-continuation.md` §4.1), which a
+pass runs before building further; in a changes round iteration 1 takes only its own phase's threads.
 
 ## Guard rails — direct cards
 

@@ -79,17 +79,14 @@ The default code-change outcome. For a story PR under an open epic, the `Issue:`
 ## Re-route — multi-phase, non-final code phase pushed
 
 A code-shipping phase landed on the draft PR; the plan's `## Phases` still lists unshipped phases, and
-the session ends there — typically at a phase checkpoint pause: a review the operator did not continue past, a `context` end
+the session ends there — typically at a phase checkpoint: a `context` end
 (the session's context usage left no room for another phase), or `--pause` (`phase-continuation.md`, which prints its
 `## Session summary` immediately before this block), or on any other exit that pushed a non-final phase (an `Abort` / `Abort loop`
 answer). The next session continues the same multi-phase resolution. When this session shipped several phases, the `Why:`
-names each one.
-
-At a review (`phase-continuation.md` §4) this block prints **before** the Review card, and stands unless the operator
-answers **Reviewed, continue** while the context rule leaves room (or **Reviewed, changes required**, whose round ends
-in a new printed block). In a coordinator-started session it carries `(provisional: a review card is open)` on its own
-line above the heading. When the session continues it is superseded, and the session's final handoff, with the
-session-wide `Changes:` line, is the one that counts.
+names each one, and it names each highlighted phase whose review threads still wait on the operator, with its
+`/ctrl-freaq:review #<N> --phase <P>` command (#257: a highlight posts its review and the session goes on, so the
+handoff is where an unanswered one stays visible). The block prints once, when the session ends: a highlight raises
+no card and prints no early handoff.
 
 **90% wrap-up** (`phase-continuation.md` §4.2): this block's shape whatever the phase count, with the same
 `/ctrl-freaq:resolver #<N>` re-entry. The `plan:` field keeps the issue's own form — `(multi-phase: K of M …)` counts only
@@ -113,7 +110,7 @@ next session resumes phase 3 from its `Interrupted:` record on the PR."
 
     /ctrl-freaq:resolver #640
 
-**Why:** the plan's `## Phases` declares 4 phases; this run shipped Phase 2 (`harness PR`) onto the draft. Phase 2's `closes-dod` bullets have been projected onto the issue body's `## Definition of done`. The next planned phase is **Phase 2-measurement** (operator run — see the operator-action handoff if it fires next), followed by **Phase 3 — decision write-up**. The PR stays in draft until every phase has shipped and the evaluator runs its DoD check.
+**Why:** the plan's `## Phases` declares 4 phases; this run shipped Phase 2 (`harness PR`) onto the draft. Phase 2's `closes-dod` bullets have been projected onto the issue body's `## Definition of done`. The next planned phase is **Phase 2-measurement** (operator run — see the operator-action handoff if it fires next), followed by **Phase 3 — decision write-up**. Phase 2 was highlighted (`contract`), and its review thread still waits: `/ctrl-freaq:review #640 --phase 2`. The PR stays in draft until every phase has shipped and the evaluator runs its DoD check.
 ```
 
 ## Terminal-with-action — multi-phase, next phase is operator / decision-only
@@ -252,11 +249,10 @@ surfaced, the PR line carries `state: draft` and stays open so the resolver can 
 branch after the plan is refreshed.
 
 **After a shipped phase** (`phase-continuation.md` §2's re-route end: an answer this session gave let a non-final phase
-ship, then sends the plan back), the phase line and `## Session summary` print before this block, and when a review
-trigger held, the `Why:` also says that phase `<P>` still owes a human review, posted as its pause review on the PR, with
-`/ctrl-freaq:review #<N> --phase <P>` when it posted — the next resolver session will not ask for it
-(`phase-continuation.md` §4.5). The same holds for a re-route to the drafter, whose block then carries the `PR:` and
-`Changes:` lines too, since this session pushed.
+ship, then sends the plan back), the phase-end line and `## Session summary` print before this block, and when a trigger
+highlighted the phase, the `Why:` also names its phase review on the PR, whose `highlight` thread gates the merge, with
+`/ctrl-freaq:review #<N> --phase <P>` when threads wait. The same holds for a re-route to the drafter, whose block
+then carries the `PR:` and `Changes:` lines too, since this session pushed.
 
 ```
 ## Handoff

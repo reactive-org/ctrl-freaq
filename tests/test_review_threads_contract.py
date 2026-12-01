@@ -143,7 +143,7 @@ class DesignSummaryContractTests(unittest.TestCase):
         self.assertEqual(review_threads.flag_key_parts("design-departure:D1"), ("design-departure", None))
         for reason in review_threads.DESIGN_RETIREMENTS:
             self.assertIn("`%s`" % reason, flags, reason)
-        self.assertIn("Its `full` value holds all seven kinds", flags)
+        self.assertIn("Its `full` value holds all eight kinds", flags)
 
     def test_the_closing_order_follows_closing_kind(self):
         template = self._section("### Thread template", "`decision` (#169)")

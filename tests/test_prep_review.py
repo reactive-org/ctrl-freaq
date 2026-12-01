@@ -126,6 +126,11 @@ class OrderTests(unittest.TestCase):
                           (7, None)])
         self.assertEqual([pr.rank(t) for t in ordered], [1, 1, 2, 2, 3, 4, 5, 5, 6])
 
+    def test_a_highlight_ranks_with_design_sensitive_and_judgment(self):
+        # #257: a highlighted phase's own request to look at its code.
+        self.assertEqual(pr.rank(_t("unreviewed", f=1, flags=["highlight:2"])), 2)
+        self.assertEqual(pr.rank(_t("unreviewed", f=2, flags=["plan:x.py:3 — renamed"])), 3)  # the positive control
+
     def test_member_paths_are_at_head_names_and_a_renamed_single_file_keeps_its_excerpt(self):
         # Cold read C3: a successor on a renamed file carries its predecessor's raw key; the review shows the file once.
         renamed = {"subject": "file", "path": "lib/new.py", "flags": ["plan:lib/old.py", "plan:lib/new.py"]}
@@ -742,6 +747,24 @@ class PhaseModeTests(PrepSandboxTestCase):
         self.assertEqual([i["key"] for i in payload["items"]], ["F1"])
         self.assertEqual([n for n in notices if n.startswith(pr.PAUSE_REVIEW_NOT_FOUND)], [notices[-1]])
 
+    def test_a_highlight_only_phase_is_named_not_blamed_on_a_truncated_read(self):
+        # #257 (R2.10): the evaluator's backstop posts a `highlight:<P>` thread with no phase review stamped <P>; the
+        # notice says so rather than blaming a truncated read.
+        self.threads = [_thread("H", [self._root(1, ["highlight:2"], phase=2)])]
+        self.reviews = [self._review(3, "b", "2026-10-03T00:00:00Z")]
+        payload, notices, _ = self._build(phase=2)
+        self.assertEqual(payload["pause"], {"phase": 2, "reviews": []})
+        found = [n for n in notices if n.startswith(pr.PAUSE_REVIEW_NOT_FOUND)]
+        self.assertEqual(len(found), 1, notices)
+        self.assertIn("its highlight thread was posted outside a phase review", found[0])
+        self.assertNotIn("truncated", found[0])
+        # Positive control: with no highlight thread the old reason stands.
+        self.entries = []
+        self.threads = [_thread("P", [self._root(1, ["sensitive:src/a.txt"], phase=2)])]
+        _, notices, _ = self._build(phase=2)
+        found = [n for n in notices if n.startswith(pr.PAUSE_REVIEW_NOT_FOUND)]
+        self.assertIn("a truncated read", found[0])
+
     def test_an_unread_thread_read_or_no_pr_leaves_pause_and_outside_phase_null(self):
         with mock.patch.object(pr.review_threads, "read_threads",
                                return_value=(rt._empty_payload(self.head), ["%s: x" % rt.REVIEW_THREADS_UNAVAILABLE])):
@@ -777,7 +800,24 @@ class AttachTests(PrepSandboxTestCase):
         self.assertIsNone(payload)
         self.assertEqual((decision["code"], decision["context"]["reason"]), ("WORKSPACE_MISMATCH", reason))
 
-    def test_a_checkout_ahead_of_the_pr_head_is_stale(self):
+    def test_a_checkout_ahead_of_the_pr_head_passes_and_judges_at_the_pr_head(self):
+        # #257: the review shares the worktree with a resolver that keeps building. A local commit past the PR head
+        # rewrites the anchored line before the prep runs; the excerpt still shows the code at `headRefOid`.
+        a = (self.worktree / "src/a.txt").read_text(encoding="utf-8").replace("line 41 rewritten", "line 41 LOCAL")
+        local = self._commit(self.worktree, {"src/a.txt": a})
+        self.threads = [_thread("T", [self._root(1, ["sensitive:src/a.txt"], rng=(41, 41))])]
+        payload, _, decision = self._build()
+        self.assertIsNone(decision)
+        self.assertEqual(payload["workspace"]["sha"], local)
+        self.assertEqual((payload["review"]["head"], payload["pr"]["head"]), (self.head, self.head))
+        self.assertEqual([i["key"] for i in payload["items"]], ["F1"])
+        text = Path(payload["items"][0]["excerpt"]["path"]).read_text(encoding="utf-8")
+        self.assertIn("+line 41 rewritten", text)
+        self.assertNotIn("LOCAL", text)
+
+    def test_a_checkout_behind_or_diverged_from_the_pr_head_is_still_stale(self):
+        self._git(self.worktree, "reset", "-q", "--hard", self.first)
+        self._mismatch(self._build(), "stale_checkout")
         self._commit(self.worktree, {"local.txt": "x\n"})
         self._mismatch(self._build(), "stale_checkout")
 
@@ -863,6 +903,31 @@ class AttachTests(PrepSandboxTestCase):
         other = self.clone.path / ".worktrees" / "172-other"
         self._git(self.clone.path, "worktree", "add", "-q", str(other), "172-other")
         self._mismatch(self._build(cwd=other), "branch_mismatch")
+
+
+class UiDesignFactTests(PrepSandboxTestCase):
+    """#257: the `Convention` card's target doc — the `role: ui-design` catalogue entries at the checkout."""
+
+    def test_no_catalogue_is_an_empty_list_and_no_notice(self):
+        payload, notices, _ = self._build()
+        self.assertEqual(payload["ui_design"], [])
+        self.assertFalse([n for n in notices if "DOC_CATALOGUE" in n], notices)
+
+    def test_the_ui_design_entries_in_declaration_order(self):
+        (self.worktree / "docs").mkdir(exist_ok=True)
+        (self.worktree / "docs" / "README.md").write_text(
+            "# Docs\n\n<!-- doc-catalogue -->\n"
+            "- `docs/ui-design.md` — ui-design — binding — how screens look\n"
+            "- `docs/prd.md` — prd — binding — the product\n"
+            "- `docs/brand/` — ui-design — informative — the brand set\n"
+            "<!-- /doc-catalogue -->\n", encoding="utf-8")
+        payload, _, _ = self._build()
+        self.assertEqual([e["path"] for e in payload["ui_design"]], ["docs/ui-design.md", "docs/brand/"])
+        self.assertFalse(payload["ui_design"][0]["present"])
+        # --refresh reads no checkout.
+        self.entries = []
+        payload, _, _ = self._build(refresh=True, head=self.head)
+        self.assertEqual(payload["ui_design"], [])
 
 
 class PrLookupTests(PrepSandboxTestCase):
