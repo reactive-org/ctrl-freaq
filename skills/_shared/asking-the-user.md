@@ -140,8 +140,8 @@ compact core, so the decision can be made from the card alone.
 
 **A block that pastes code at an anchor** (the `Polish` digest, the `Security` card's findings block) shows, for
 each anchor, a one-line gist of what the code there does and a link to it. The code itself prints on "more"
-("More context"), and where the anchor gets no link — except on the review tool's `Thread` card, whose excerpt prints
-in full before it ("The review tool's `Thread` card — the one exception"). A before → after sketch, or a security finding's claim, may
+("More context"), and where the anchor gets no link — except on the review tool's `Thread` card, whose script-cut excerpt
+prints before it ("The review tool's `Thread` card — the one exception"). A before → after sketch, or a security finding's claim, may
 stand in for the gist. The link is a script's answer, never a URL the model builds: one `review_threads.py code-links`
 call over every anchor the block shows, each caller's reference naming its values. Write the anchors, one
 `<path>:<start>-<end>` per line, to `<scratch>/code-links-anchors.txt` with the file-write tool, never on the command
@@ -190,9 +190,9 @@ to it:
 1. **The compact core's "more" line** ("The card's question", item 5). Its question carries no `Answer "more"`
    line; it names the printed `diff` block instead (`The change is shown above.`), as item 3 asks of any block a
    card relies on, and carries no such line when no `diff` block printed.
-2. **The gist-and-link rule for a block that pastes code at an anchor** ("Supporting blocks"). The code at its
-   anchor prints at once, in full, rather than as a gist and a link with the code held back; its links still
-   print.
+2. **The gist-and-link rule for a block that pastes code at an anchor** ("Supporting blocks"). The item's
+   script-cut excerpt of the code at its anchor prints at once, before the card, rather than as a gist and a link
+   with the code held back; its links still print.
 3. **"More context".** Text typed in Other — "more", "why" and "I don't understand" included — is discussion:
    it is answered, then the same card is re-asked with the item printed again. It is never mapped to a decision.
 

@@ -179,8 +179,9 @@ class ContractTests(unittest.TestCase):
         pointer = "(\"The review tool's `Thread` card — the one exception\")"
         self.assertIn('`Answer "more" in Other for the evidence.` — on every card but the review tool\'s `Thread` card '
                       + pointer, self.text)
-        self.assertIn("— except on the review tool's `Thread` card, whose excerpt prints in full before it " + pointer,
+        self.assertIn("— except on the review tool's `Thread` card, whose script-cut excerpt prints before it " + pointer,
                       self.text)
+        self.assertNotIn("in full", section)
         self.assertIn("The review tool's `Thread` card is the one card this does not apply to " + pointer, self.text)
 
     def test_the_genuine_choice_test_and_the_reasoned_recommendation(self):
