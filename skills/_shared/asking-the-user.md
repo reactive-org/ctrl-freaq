@@ -110,7 +110,8 @@ text, one line per element and a blank line between them, in this order:
 3. any short plain-text line a card's own definition puts there (the `Polish` card's proposal tally, the revise confirm's
    classification), and the name of each supporting block the card relies on ("the Polish digest above");
 4. the clear/close-call line, on a card whose brief has one;
-5. `Answer "more" in Other for the evidence.`
+5. `Answer "more" in Other for the evidence.` — on every card but the review tool's `Thread` card ("The review
+   tool's `Thread` card — the one exception").
 
 ```text
 Decide: <what is being decided>
@@ -139,7 +140,8 @@ compact core, so the decision can be made from the card alone.
 
 **A block that pastes code at an anchor** (the `Polish` digest, the `Security` card's findings block) shows, for
 each anchor, a one-line gist of what the code there does and a link to it. The code itself prints on "more"
-("More context"), and where the anchor gets no link. A before → after sketch, or a security finding's claim, may
+("More context"), and where the anchor gets no link — except on the review tool's `Thread` card, whose excerpt prints
+in full before it ("The review tool's `Thread` card — the one exception"). A before → after sketch, or a security finding's claim, may
 stand in for the gist. The link is a script's answer, never a URL the model builds: one `review_threads.py code-links`
 call over every anchor the block shows, each caller's reference naming its values. Write the anchors, one
 `<path>:<start>-<end>` per line, to `<scratch>/code-links-anchors.txt` with the file-write tool, never on the command
@@ -176,7 +178,26 @@ render the evidence the brief summarised: the code behind every link a block sho
 plan bullet cited, the reviewer finding verbatim, and what each option does downstream (the next
 session it starts, the PR or issue it changes). The evidence prints in the same message as the re-asked card, before it, in every session, after the brief and the card's supporting blocks, which print again ("Supporting blocks"). Then re-ask **the same card** — same
 header, same options. Never answer it for them, narrow it, or swap in a different
-question: the brief was the summary, this is the detail behind it.
+question: the brief was the summary, this is the detail behind it. The review tool's `Thread` card is the one card
+this does not apply to ("The review tool's `Thread` card — the one exception").
+
+## The review tool's `Thread` card — the one exception
+
+The review tool's `Thread` card (`skills/review/playbooks/review-flow.md` §2) prints its evidence before the card
+on every ask: the item's script-cut code excerpt, and a design item's captures. So three rules above do not apply
+to it:
+
+1. **The compact core's "more" line** ("The card's question", item 5). Its question carries no `Answer "more"`
+   line; it names the printed `diff` block instead (`The change is shown above.`), as item 3 asks of any block a
+   card relies on, and carries no such line when no `diff` block printed.
+2. **The gist-and-link rule for a block that pastes code at an anchor** ("Supporting blocks"). The code at its
+   anchor prints at once, in full, rather than as a gist and a link with the code held back; its links still
+   print.
+3. **"More context".** Text typed in Other — "more", "why" and "I don't understand" included — is discussion:
+   it is answered, then the same card is re-asked with the item printed again. It is never mapped to a decision.
+
+Every other card keeps all three rules, the review session's own `Convention` card and any card its router's
+decision card rule renders included: their evidence does not print before them.
 
 ## Honest options — the genuine-choice test
 

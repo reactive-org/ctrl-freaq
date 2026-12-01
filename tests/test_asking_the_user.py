@@ -161,6 +161,28 @@ class ContractTests(unittest.TestCase):
                       "after the brief and the card's supporting blocks, which print again", more)
         self.assertIn("the code behind every link a block showed", more)
 
+    def test_the_review_thread_card_is_the_one_exception(self):
+        # #264: the review tool's Thread card prints its evidence before it, so it drops three rules; no other card does.
+        heading = "## The review tool's `Thread` card — the one exception"
+        self.assertIn(heading, self.text)
+        self.assertLess(self.text.index("## More context"), self.text.index(heading))
+        self.assertLess(self.text.index(heading), self.text.index("## Honest options"))
+        section = self.text[self.text.index(heading):self.text.index("## Honest options")]
+        self.assertIn("prints its evidence before the card on every ask", section)
+        for rule in ("**The compact core's \"more\" line**", "**The gist-and-link rule for a block that pastes code at "
+                     "an anchor**", "**\"More context\".**"):
+            self.assertIn(rule, section)
+        self.assertIn("`The change is shown above.`", section)
+        self.assertIn("It is never mapped to a decision.", section)
+        self.assertIn("Every other card keeps all three rules, the review session's own `Convention` card", section)
+        # Each relaxed rule points at the section.
+        pointer = "(\"The review tool's `Thread` card — the one exception\")"
+        self.assertIn('`Answer "more" in Other for the evidence.` — on every card but the review tool\'s `Thread` card '
+                      + pointer, self.text)
+        self.assertIn("— except on the review tool's `Thread` card, whose excerpt prints in full before it " + pointer,
+                      self.text)
+        self.assertIn("The review tool's `Thread` card is the one card this does not apply to " + pointer, self.text)
+
     def test_the_genuine_choice_test_and_the_reasoned_recommendation(self):
         self.assertIn('**Each option needs a "pick this when …"**', self.text)
         self.assertIn("**The recommendation is reasoned from this instance's evidence**, goes first as option 1",
