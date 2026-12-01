@@ -321,6 +321,9 @@ ground these are produced by implementation step S1. Lettered items are individu
   - (a) The verdict-and-merge authority.
   - (b) Runs the health gate (CI plus the consuming repo's configured checks), caching the
     result per head SHA in the `<!-- pr-evaluator-health-cache:v1 -->` comment (§7).
+    When CI is still running at the opening, the evaluation, security review and review threads
+    run alongside it and post their threads, and the threads gate and the verdict wait for CI's
+    result and an unmoved head.
   - (c) Verifies DoD ticks against their annotations, un-ticking with a sticky veto on mismatch.
   - (d) Judges scope match, doc grounding, and plan adherence.
   - (e) Issues APPROVE or COMMENT review actions and never approves its own PR.

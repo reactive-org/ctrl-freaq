@@ -8,7 +8,8 @@ file does not restate them. **Facts by script, meaning by model**: `blast_radius
 propose plan-adherence threads, pick the line for a security finding, and judge what a reply asks for.
 
 S4.6 runs on every evaluation that reaches it, whatever the health result, after S4.5 and before S5, so one
-revision run fixes everything. The pipeline never resolves or unresolves a thread (contract §11): the human
+revision run fixes everything. When CI is still pending at the opening prep, §1–§4 run while CI runs and §5 waits for
+the CI join ([`ci-overlap.md`](ci-overlap.md)), which resumes this step from §2 as **Re-check** does. The pipeline never resolves or unresolves a thread (contract §11): the human
 does, in GitHub.
 
 ## 1. The signals at the gated head
@@ -316,7 +317,8 @@ never re-read it to check it landed.
 Render `## PR summary` and `## Review items` per [`pr-summary.md`](pr-summary.md) from the facts in hand, the
 `review-post` payload included, then gate. The gate reads the opening facts plus that payload: a thread just
 posted is `unreviewed` by construction. **No prep refresh between `review-post` and the gate** except the
-card's **Re-check**.
+card's **Re-check** and the CI join's refresh, which sits between the overlap's `review-post` and the gate
+([`ci-overlap.md`](ci-overlap.md) §4).
 
 - **No APPROVE** while `facts.review_threads.available` is false, `flags` reported
   `diff_available: false`, `flags` wrote a spec — new threads, or a retire-only one — whose `review-post` did not return an `ok` envelope (§4), or any gating thread is `unreviewed`, `changes-requested`, `operator-thread`, or

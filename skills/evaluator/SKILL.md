@@ -51,7 +51,7 @@ flips a PR ready immediately before its forward handoff, so this guard is the lo
 that contract, not a missed handoff.
 
 The **gated head** is the `pr.headRefOid` of the opening full run — the one whose facts block asserted
-the workspace — or, after a base update, of the full run at the new head ([`references/base-update.md`](references/base-update.md) §3). Re-run prep with `--refresh --gated-head <gated head>` after a CI wait, before the
+the workspace — or, after a base update, of the full run at the new head ([`references/base-update.md`](references/base-update.md) §3). Re-run prep with `--refresh --gated-head <gated head>` at the CI join after a CI wait ([`references/ci-overlap.md`](references/ci-overlap.md) §4), before the
 merge-approval gate, before any merge (a deferred one included) and after a failed one, so the
 verdict and merge act on the PR's current state, not the opening snapshot — and never pass a
 refresh's own head, which would silently disable the merge pin. This detects **external operator
@@ -62,9 +62,9 @@ own write.
 
 Prep proposes `suggested_playbook`; confirm it against this table by `vector.type` (= `pr_type`).
 Read **exactly one** playbook. Every playbook opens by reading the shared spine
-`playbooks/evaluate-spine.md` (identify → health gate → 5-dimension evaluation → verdict →
-merge-strategy → merge-approval gate → merge); the routed playbook adds only the **post-verdict
-actions that differ by PR shape**.
+`playbooks/evaluate-spine.md` (identify → health gate → 5-dimension evaluation → verdict → merge-strategy → merge-approval
+gate → merge; a CI run pending at the opening overlaps the evaluation up to the threads' post, the gate and verdict waiting
+for its CI join); the routed playbook adds only the **post-verdict actions that differ by PR shape**.
 
 | `vector.type` | Playbook | What differs from the spine |
 |---|---|---|

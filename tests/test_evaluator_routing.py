@@ -967,10 +967,18 @@ class MergeGuardTests(unittest.TestCase):
         self.assertNotIn("re-gate route", skip)
 
     def test_a_head_moved_during_the_ci_wait_is_skipped_not_re_gated(self):
+        # #258: the CI wait overlaps the evaluation, so the head check moved with it, to the CI join.
         ci = _between(self.SPINE.read_text(encoding="utf-8"), "**S3.2 CI class.**", "**S3.3")
         self.assertNotIn("re-enter S3.1", ci)
-        self.assertIn("--gated-head", ci)
-        self.assertIn("head-moved", ci)
+        for token in ("--gated-head", "head-moved", "ci-overlap.md"):
+            self.assertIn(token, ci)
+        ref = (SKILL_DIR / "references" / "ci-overlap.md").read_text(encoding="utf-8")
+        join = " ".join(_between(ref, "## §4 The CI join", "## §5 Which writes wait").split())
+        self.assertNotIn("re-enter S3.1", join)
+        self.assertIn("`prep_evaluator.py --refresh --gated-head <gated head>`", join)
+        # head-moved is checked before base-moved, as S7-skip ranks them, and gives no verdict.
+        self.assertLess(join.index("**`head-moved`**"), join.index("**`base-moved`**"))
+        self.assertIn("Stop at S7-skip as `head-moved`, with no verdict, and discard the evaluation", join)
 
     def test_the_closed_set_grows_by_the_two_guard_reasons(self):
         text = self.HANDOFF_FORMAT.read_text(encoding="utf-8")
@@ -1058,8 +1066,11 @@ class BaseUpdateTests(unittest.TestCase):
         # A skip at the opening point posted no review and ran no health gate (#255 R3.3).
         row = next(line for line in self.RENDERINGS.read_text(encoding="utf-8").splitlines()
                    if "**Re-gate → `/ctrl-freaq:evaluator" in line and "`head-moved`" in line)
-        self.assertIn("(the opening prep's base update, S3.2, or S7-gate step 1) carries `review: not run`", row)
+        self.assertIn("(the opening prep's base update, S3.2's CI join, or S7-gate step 1) carries `review: not run`",
+                      row)
         self.assertIn("one found at the opening prep or S3.2 also `health: not run`", row)
+        # #258: the S3.2 check point is the CI join's refresh.
+        self.assertIn("**The S3.2 refresh** at the CI join after the watch returns", when)
 
     def test_the_bound_is_three_and_every_run_counts(self):
         when = self._section("## §1 When", "## §2 The update")
@@ -1083,7 +1094,9 @@ class BaseUpdateTests(unittest.TestCase):
         # The rejected-push row keys on the field only that outcome sets (#255 R3.12).
         self.assertIn("| `push_error` set (the push was rejected;", update)
         self.assertIn("Today's `DIRTY` route", update)
-        self.assertIn("At the opening and S3.2 points this ends the session before any evaluation runs", update)
+        # #258: at the S3.2 join the evaluation already overlapped the CI wait and may have written.
+        self.assertIn("At the opening point this ends the session before any evaluation runs; at the S3.2 join, "
+                      "after the evaluation that overlapped the CI wait, whose writes `Why:` names", update)
         # The AMBIGUOUS-card exit.
         self.assertIn("`AMBIGUOUS`", update)
         self.assertIn("**leave the base as it is**", update)
@@ -1216,6 +1229,210 @@ class BaseUpdateTests(unittest.TestCase):
         arch = " ".join((REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8").split())
         self.assertIn("After a base update the pass is also skipped on `facts.carry_forward.security_skip`", arch)
 
+
+
+class CiOverlapTests(unittest.TestCase):
+    """#258: when CI is still pending at the opening prep, the evaluator runs S4, S4.5 and S4.6 §1–§4 while a
+    main-loop background watch waits, then a named CI join takes CI's result before S4.6's gate and S5. The
+    procedure lives in references/ci-overlap.md; the spine, router and standard playbook state the order and
+    point at it."""
+
+    REF = SKILL_DIR / "references" / "ci-overlap.md"
+    SPINE = PLAYBOOKS_DIR / "evaluate-spine.md"
+    RENDERINGS = SKILL_DIR / "references" / "handoff-renderings.md"
+    THREADS = SKILL_DIR / "references" / "review-threads.md"
+
+    def setUp(self):
+        self.raw = self.REF.read_text(encoding="utf-8")
+        self.ref = " ".join(self.raw.split())
+        self.spine_raw = self.SPINE.read_text(encoding="utf-8")
+        self.spine = " ".join(self.spine_raw.split())
+
+    def _section(self, start, end):
+        return " ".join(_between(self.raw, start, end).split())
+
+    def _s32(self):
+        return self.spine[self.spine.index("**S3.2 CI class.**"):self.spine.index("**S3.3")]
+
+    def test_the_watch_is_a_main_loop_background_command_never_polled(self):
+        fences = self.raw.split("```")[1::2]
+        self.assertEqual(len(fences), 1, "the reference carries exactly one fence: the watch")
+        watch = " ".join(fences[0].split())
+        self.assertIn("gh pr checks <PR>", watch)
+        self.assertIn("--watch", watch)
+        self.assertIn('> "<facts.scratch>/ci-watch.log" 2>&1', watch)
+        section = self._section("## §2 The watch", "## §3 What runs while CI runs")
+        self.assertIn("**harness-tracked background command** (`run_in_background: true`)", section)
+        self.assertIn("evaluator's **main loop** owns — not a sub-agent", section)
+        self.assertIn("The session never polls the watch", section)
+        self.assertIn("the harness notifies the session when the command exits", section)
+        # The fence left the spine with the procedure.
+        self.assertNotIn("ci-watch.log", self.spine)
+
+    def test_the_overlap_runs_s4_s4_5_and_s4_6_1_to_4_and_stages_the_untick(self):
+        runs = self._section("## §3 What runs while CI runs", "**Failures and cards during the overlap.**")
+        order = [runs.index(token) for token in ("1. **S4**", "2. **S4.5**", "3. **S4.6 §1–§4**")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("stage the S4-untick's corrected body to `<facts.scratch>/issue-body-corrected.md` but do "
+                      "**not** apply it", runs)
+        self.assertIn("The overlap ends there, before S4.6 §5", runs)
+        self.assertIn("`base-update.md` §4's still-run list", runs)
+        when = self._section("## §1 When", "## §2 The watch")
+        self.assertIn("**opening prep** reads `facts.ci.class` `pending` and S3.1 missed", when)
+        self.assertIn("a health-cache hit (S3.1) skips to S4 and never reaches the overlap", when)
+        self.assertIn("the full prep at the new head (`base-update.md` §3)", when)
+
+    def test_the_join_runs_its_steps_in_order(self):
+        join = self._section("## §4 The CI join", "## §5 Which writes wait")
+        steps = ("1. **Refresh**", "2. **`head-moved`**", "3. **`base-moved`**", "4. **Still `pending`**",
+                 "5. **Re-classify**", "6. **The held S4-untick**", "7. **S4.6 from §2**", "8. **S5**")
+        order = [join.index(step) for step in steps]
+        self.assertEqual(order, sorted(order), "the CI join's steps are out of order")
+        self.assertIn("whichever is later: the overlap has finished S4.6 §4", join)
+        self.assertIn("and the watch has exited. Never earlier, even when the watch exits first", join)
+        self.assertIn("then S3.3–S3.5: the `Health check` card, the local gate, the `CI vs local` card", join)
+        self.assertIn("exactly as **Re-check** does (`review-threads.md` §5)", join)
+        self.assertIn("reusing `assess.json`, the triage and the design files", join)
+        # A --refresh carries no step values, block or fidelity: the join reuses the opening run's.
+        self.assertIn("stay the opening run's, since a `--refresh` carries none", join)
+
+    def test_whether_the_watch_returned_is_the_refreshed_ci_class(self):
+        join = self._section("## §4 The CI join", "## §5 Which writes wait")
+        self.assertIn("whether the watch returned is this refresh's `facts.ci.class`, never the watch's exit code "
+                      "or log", join)
+        self.assertIn("`pending` with no `CI_NOT_REGISTERED` notice", join)
+        self.assertIn("Start the watch again (§2), wait for it to exit, and start the join again at step 1", join)
+        self.assertIn("`pending` with `CI_NOT_REGISTERED`", join)
+        self.assertIn("`base-update.md` §3's `--expect-ci` re-read and its bound of three consecutive reads", join)
+
+    def test_the_writes_statement_names_all_five_and_keeps_the_order(self):
+        writes = self._section("## §5 Which writes wait", "## §6 Leaving before the verdict")
+        early = writes[writes.index("**Early, during the overlap"):writes.index("**Held until the join:**")]
+        order = [early.index(token) for token in (
+            "S4.5 `## Security review` record", "design-captures comment", "S4.6 `review-post`")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("so the operator can answer the threads while CI runs", early)
+        held = writes[writes.index("**Held until the join:**"):writes.index("**After the gate, as today:**")]
+        self.assertIn("the S4-untick `edit-body`", held)
+        self.assertIn("before the verdict review posts", held)
+        self.assertIn("the resolver reads as a sticky veto, so it is only ever written against a head the run goes "
+                      "on to gate", held)
+        after = writes[writes.index("**After the gate, as today:**"):]
+        self.assertIn("thread-dismissal record", after)
+        self.assertIn("S5.5's dispositions", after)
+        self.assertIn("every later PR-body write restaged from the body last written", after)
+        # The spine's S3.2 bullet states the same split, its why included.
+        s32 = self._s32()
+        for token in ("the S4.5 record", "the design-captures comment", "S4.6's `review-post`", "the S4-untick",
+                      "the thread-dismissal record", "so the operator can answer the threads while CI runs",
+                      "a sticky veto written only against a head the run goes on to gate"):
+            self.assertIn(token, s32)
+        # The plan's attribution never ships in skill prose.
+        self.assertNotIn("[user decision", self.raw)
+        self.assertNotIn("[user decision", self.spine)
+
+    def test_cards_are_serial_and_no_local_gate_runs_during_the_overlap(self):
+        cards = self._section("**Failures and cards during the overlap.**", "## §4 The CI join")
+        self.assertIn("Cards are asked one at a time", cards)
+        self.assertIn("No local gate runs during the overlap: S3.4 runs only at the join", cards)
+        self.assertIn("raises no `Threads` card yet", cards)
+        self.assertIn("A `needs_decision` envelope is carded at once", cards)
+        self.assertIn("The `Threads` card, the `Security` card's first case and every S4.6 §5 gate wait for the join",
+                      cards)
+        join = self._section("## §4 The CI join", "## §5 Which writes wait")
+        self.assertIn("with every card it raised answered", join)
+        self.assertIn("The local gate's commands complete before step 6", join)
+
+    def test_only_an_opening_pending_changes(self):
+        s31 = self.spine[self.spine.index("**S3.1 Cache hit.**"):self.spine.index("**S3.2 CI class.**")]
+        self.assertIn("Skip to S4.", s31)
+        s32 = self._s32()
+        for bullet in (
+            "- `green` → CI verified the branch at this SHA. `HEALTH_OK=true`; skip to S3.5 (write cache).",
+            "- `none` → no CI registered; the local gate decides. Continue to S3.3.",
+            "- `red` → record `fail_checks`; the local gate still runs and S3.5's discrepancy gate reconciles.",
+        ):
+            self.assertIn(bullet, s32)
+        when = self._section("## §1 When", "## §2 The watch")
+        self.assertIn("an opening `green`, `red` or `none` runs S3.2–S3.5 first, then S4–S4.6, exactly as before",
+                      when)
+
+    def test_the_health_rule_before_the_verdict(self):
+        leave = self._section("## §6 Leaving before the verdict", "`review:` stays")
+        self.assertIn("`not run` for every exit before the join's step 5", leave)
+        for case in ("a `head-moved` the join found", "one of `base-update.md` §2's four cases",
+                     "ends on `DIRTY`", "the three-consecutive-`CI_NOT_REGISTERED` exit"):
+            self.assertIn(case, leave)
+        self.assertIn("From step 5 on", leave)
+        self.assertIn("per the re-classified result and any local gate that ran", leave)
+        text = self.RENDERINGS.read_text(encoding="utf-8")
+        flat = " ".join(text.split())
+        self.assertIn("`health: not run` until the CI join re-classifies CI", flat)
+        row = next(line for line in text.splitlines()
+                   if "**Re-gate → `/ctrl-freaq:evaluator" in line and "`head-moved`" in line)
+        self.assertIn("a join skip comes after the overlap's early writes, which its `Why:` names", row)
+        ci_row = next(line for line in text.splitlines() if "three consecutive `CI_NOT_REGISTERED` reads" in line)
+        self.assertIn("names the overlap's early writes", ci_row)
+
+    def test_a_moved_head_discards_the_evaluation_and_names_the_early_writes(self):
+        leave = self._section("## §6 Leaving before the verdict", "**The `health:` marker**")
+        self.assertIn("no verdict, no S4-untick, no dismissal record, no S5.5 write", leave)
+        for token in ("`Reviewed:` short SHA", "the captures comment's URL", "the `F<n>` ids `review-post` posted",
+                      "the S4-untick was held and not written"):
+            self.assertIn(token, leave)
+
+    def test_every_statement_of_the_order_names_the_overlap(self):
+        header = self.spine[:self.spine.index("All facts named below")]
+        self.assertIn("overlapping the evaluation up to the threads' post", header)
+        s3 = self.spine[self.spine.index("## S3 — Health gate"):self.spine.index("**S3.1 Cache hit.**")]
+        self.assertIn("ci-overlap.md", s3)
+        router = " ".join(ROUTER.read_text(encoding="utf-8").split())
+        route = router[router.index("## 2. Route"):router.index("## 3. Invariants")]
+        self.assertIn("a CI run pending at the opening overlaps the evaluation up to the threads' post", route)
+        self.assertIn("at the CI join after a CI wait", router)
+        standard = " ".join((PLAYBOOKS_DIR / "standard.md").read_text(encoding="utf-8").split())
+        self.assertIn("a CI run pending at the opening overlaps the evaluation up to the threads' post", standard)
+        untick = self.spine[self.spine.index("**S4-untick.**"):self.spine.index("## S4.5")]
+        self.assertIn("at the CI join", untick)
+        self.assertIn("ci-overlap.md", untick)
+        skip = self.spine[self.spine.index("**S7-skip**"):self.spine.index("## Return to the routed playbook")]
+        self.assertIn("a skip from S3.2's CI join or S7-gate step 1 comes before any verdict review, so it carries "
+                      "`review: not run`", skip)
+        prd = " ".join((REPO_ROOT / "docs" / "prd.md").read_text(encoding="utf-8").split())
+        self.assertIn("When CI is still running at the opening, the evaluation, security review and review threads "
+                      "run alongside it", prd)
+
+    def test_the_no_refresh_window_names_the_join(self):
+        s46 = self.spine[self.spine.index("## S4.6 — Review threads"):self.spine.index("## S5 — Verdict")]
+        self.assertIn("No prep refresh between `review-post` and the gate except **Re-check** and the CI join", s46)
+        threads = " ".join(self.THREADS.read_text(encoding="utf-8").split())
+        self.assertIn("**No prep refresh between `review-post` and the gate** except the card's **Re-check**", threads)
+        self.assertIn("and the CI join's refresh", threads)
+        intro = threads[:threads.index("## 1. The signals at the gated head")]
+        self.assertIn("§1–§4 run while CI runs and §5 waits for the CI join", intro)
+        join = self._section("## §4 The CI join", "## §5 Which writes wait")
+        self.assertIn("The join's refresh is the one stated exception to S4.6's rule", join)
+        self.assertIn("Between the join's own `review-post` and the gate there is still no refresh but **Re-check**",
+                      join)
+
+    def test_a_base_moved_join_deletes_the_stale_inputs_before_sync_base(self):
+        join = self._section("## §4 The CI join", "## §5 Which writes wait")
+        step = join[join.index("3. **`base-moved`**"):join.index("4. **Still `pending`**")]
+        for name in ("out-of-plan-triage.md", "design-comparison.md", "design-explanations.json",
+                     "design-classification.md", "design-sites.txt", "issue-body-corrected.md"):
+            self.assertIn(name, step)
+        self.assertLess(step.index("first delete"), step.index("update the base per `base-update.md` §1–§3"))
+        self.assertIn("drops the held S4-untick with the old head", step)
+        self.assertIn("a `pending` there overlaps again", step)
+
+    def test_no_raw_gh_write_in_the_new_reference(self):
+        for line in _fenced_lines(self.raw):
+            self.assertIsNone(re.search(r"gh +(issue|pr) +(create|edit|comment|review|close|reopen)", line), line)
+
+    def test_the_spine_and_router_keep_their_line_counts(self):
+        # Router + spine sat exactly at the 485 cap before #258; the procedure went into the reference.
+        self.assertLessEqual(len(self.spine_raw.splitlines()), 364)
+        self.assertLessEqual(len(ROUTER.read_text(encoding="utf-8").splitlines()), 121)
 
 
 class SensitivePathsGateTests(unittest.TestCase):

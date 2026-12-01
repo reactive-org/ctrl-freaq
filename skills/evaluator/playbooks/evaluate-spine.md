@@ -1,10 +1,10 @@
 # Evaluate spine — shared across all evaluator routes
 
-The pre-merge flow every route runs: identify → health gate → evaluate the diff against the issue on
-five dimensions → verdict → merge strategy → merge-approval gate → merge. PR-type differences here
-are **facts** (`pr_type`, `base_ref`, escalation, `config.merge_policy`), never branches — the
-post-merge *actions* that differ live in the routed playbook (`standard.md` / `story.md` /
-`epic-integration.md`), which reads this spine first, then continues.
+The pre-merge flow every route runs: identify → health gate → evaluate the diff against the issue on five dimensions →
+verdict → merge strategy → merge-approval gate → merge, a CI run pending at the opening overlapping the evaluation up to
+the threads' post, the threads gate and the verdict waiting for its CI join. PR-type differences here are **facts**
+(`pr_type`, `base_ref`, escalation, `config.merge_policy`), never branches — the post-merge *actions* that differ live
+in the routed playbook (`standard.md` / `story.md` / `epic-integration.md`), which reads this spine first, then continues.
 
 All facts named below come from the prep facts block (SKILL.md §1). All GitHub writes go through
 `${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py` with a staged body path (SKILL.md §3). The run scratch
@@ -42,7 +42,7 @@ run scope evaluation against it) / **Intentionally standalone** (skip the scope-
 
 ## S3 — Health gate (cached per head SHA)
 
-First, on a standard or story PR whose opening prep reads `merge_guard.skip_reason` `base-moved`, bring the base in per [`base-update.md`](../references/base-update.md) §1–§3 (it re-runs the full prep and returns here at the new head). Confirm the branch is green before evaluating issue-fit. Produce `HEALTH_OK` (`true`/`false`/`null`)
+First, on a standard or story PR whose opening prep reads `merge_guard.skip_reason` `base-moved`, bring the base in per [`base-update.md`](../references/base-update.md) §1–§3 (it re-runs the full prep and returns here at the new head). Confirm the branch is green before the verdict — before evaluating issue-fit, unless CI is still pending at the opening, when the evaluation overlaps the wait ([`ci-overlap.md`](../references/ci-overlap.md)). Produce `HEALTH_OK` (`true`/`false`/`null`)
 and a short `HEALTH_BODY` fragment for the verdict.
 
 **S3.1 Cache hit.** `facts.health_cache.hit` is true iff a `<!-- pr-evaluator-health-cache:v1 -->`
@@ -57,17 +57,16 @@ failing check names when red):
 - `green` → CI verified the branch at this SHA. `HEALTH_OK=true`; skip to S3.5 (write cache).
 - `none` → no CI registered; the local gate decides. Continue to S3.3.
 - `red` → record `fail_checks`; the local gate still runs and S3.5's discrepancy gate reconciles.
-- `pending` → CI is configured and unfinished. **Wait for it**, then re-classify. Watch from this
-  main loop (not a sub-agent — a long watch must not hold a cheap executor open); redirect the redraw
-  to a scratch log so polling doesn't flood context:
-  ```bash
-  gh pr checks <PR> --repo <owner/repo> --watch --interval 30 > "<facts.scratch>/ci-watch.log" 2>&1
-  ```
-  `--watch` returns when every check is terminal. The wait is **unbounded**: if the harness interrupts
-  it, re-invoke until it returns. Then re-run prep `--refresh --gated-head <gated head>` and re-read
-  `facts.ci.class`. If `merge_guard.head_moved` is true the PR head advanced during the wait, to a
-  commit this worktree does not hold: never cache or judge it — stop at S7-skip as `head-moved`, before
-  any verdict (no review posts; the handoff carries `review: not run` and `health: not run`). If it reads `base-moved` instead, a standard or story PR updates the base per [`base-update.md`](../references/base-update.md) §1–§3 (a refresh at a head a base update pushed carries `--expect-ci` when the pre-update `facts.ci.class` was not `none`, its §3).
+- `pending` → CI is configured and unfinished. On the **opening** prep, overlap the wait with the evaluation per
+  [`ci-overlap.md`](../references/ci-overlap.md): start the CI watch as a background command from this main loop (not a
+  sub-agent), run S4, S4.5 and S4.6 §1–§4 while it runs, then the **CI join** re-runs prep `--refresh --gated-head
+  <gated head>` and re-reads `facts.ci.class` before S4.6's gate and S5 (its §4). **Writes:** the S4.5 record, the
+  design-captures comment and S4.6's `review-post` go early, in that order, so the operator can answer the threads
+  while CI runs; the S4-untick waits for the join, a sticky veto written only against a head the run goes on to gate;
+  the thread-dismissal record and S5.5's writes stay after the gate (its §5). If `merge_guard.head_moved` is true the
+  head moved during the wait: stop at S7-skip as `head-moved`, no verdict, the evaluation discarded (its §6). If it
+  reads `base-moved` instead, a standard or story PR updates the base per [`base-update.md`](../references/base-update.md) §1–§3
+  (a refresh at a head a base update pushed carries `--expect-ci` when the pre-update `facts.ci.class` was not `none`, its §3).
 
 **S3.3 Local gate config.** `facts.config` carries the gate blocks read from the asserted PR-head
 worktree (`facts.config.source`):
@@ -187,9 +186,9 @@ a missing caveat/`Fixes`. `facts.pr_type` and `facts.pr.baseRefName`/`headRefNam
 sticky-veto form from [`../../_shared/dod-annotations.md`](../../_shared/dod-annotations.md):
 `- [ ] <text> (resolver claimed phase <N>, commit <short-sha>; evaluator rejected: <one-line reason>)`
 (`<short-sha>` is 7-char, per that contract).
-Sanitize any `(`/`)` in the reason to `[`/`]`. Stage the corrected body to
-`<facts.scratch>/issue-body-corrected.md` and apply it **before** the PR review posts (a reader
-following the review's `## DoD verification` to the issue must see the un-tick already in place):
+Sanitize any `(`/`)` in the reason to `[`/`]`. Stage the corrected body to `<facts.scratch>/issue-body-corrected.md` and
+apply it **before** the verdict review posts — on an opening `pending`, at the CI join ([`ci-overlap.md`](../references/ci-overlap.md) §5) —
+(a reader following the review's `## DoD verification` to the issue must see the un-tick already in place):
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py edit-body <owner/repo> <issue> \
   "<facts.scratch>/issue-body-corrected.md"
@@ -205,7 +204,7 @@ Run the pass per the evaluator section of [`../../_shared/security-review.md`](.
 
 ## S4.6 — Review threads
 
-On every evaluation that reaches here, whatever the health result, run [`../references/review-threads.md`](../references/review-threads.md): the blast-radius judgment (carried, with the triage and the plan-threads list, under `facts.carry_forward.holds` — [`base-update.md`](../references/base-update.md) §4) and `blast_radius.py assess` at the gated head, `review_threads.py narrow` and the out-of-plan triage ([`../references/out-of-plan-triage-prompt.md`](../references/out-of-plan-triage-prompt.md)) over the files it leaves, the design check when `facts.design.check` is `run` (#206) with its departure classification over the trusted `facts.design_departures` (#241), `review_threads.py flags` (the judgment per `facts.rigor.steps.judgment`, the triage per `facts.rigor.steps.out_of_plan_triage` and the thread kinds per `facts.rigor.steps.thread_sources`, the last through `--rigor` on `assess` and `flags` — the reference's §1–§2; each `full` value is what this sentence names), the thread text you write, `gh_persist.py review-post` whenever `flags` wrote a spec (`spec_path`: new threads, or a retire-only review whose stamp records its retirements), the `## PR summary` + `## Review items` blocks ([`../references/pr-summary.md`](../references/pr-summary.md)), then the gate — a soft-reject by `F<n>` / `O<n>`, or the `Threads` card (**Re-check** / **End session**) — and, once every gating thread is `accepted`, the thread dismissals. No prep refresh between `review-post` and the gate except **Re-check**. Never resolve or unresolve a thread.
+On every evaluation that reaches here, whatever the health result, run [`../references/review-threads.md`](../references/review-threads.md): the blast-radius judgment (carried, with the triage and the plan-threads list, under `facts.carry_forward.holds` — [`base-update.md`](../references/base-update.md) §4) and `blast_radius.py assess` at the gated head, `review_threads.py narrow` and the out-of-plan triage ([`../references/out-of-plan-triage-prompt.md`](../references/out-of-plan-triage-prompt.md)) over the files it leaves, the design check when `facts.design.check` is `run` (#206) with its departure classification over the trusted `facts.design_departures` (#241), `review_threads.py flags` (the judgment per `facts.rigor.steps.judgment`, the triage per `facts.rigor.steps.out_of_plan_triage` and the thread kinds per `facts.rigor.steps.thread_sources`, the last through `--rigor` on `assess` and `flags` — the reference's §1–§2; each `full` value is what this sentence names), the thread text you write, `gh_persist.py review-post` whenever `flags` wrote a spec (`spec_path`: new threads, or a retire-only review whose stamp records its retirements), the `## PR summary` + `## Review items` blocks ([`../references/pr-summary.md`](../references/pr-summary.md)), then the gate — a soft-reject by `F<n>` / `O<n>`, or the `Threads` card (**Re-check** / **End session**) — and, once every gating thread is `accepted`, the thread dismissals. No prep refresh between `review-post` and the gate except **Re-check** and the CI join ([`ci-overlap.md`](../references/ci-overlap.md) §4). Never resolve or unresolve a thread.
 
 ## S5 — Verdict
 
@@ -346,8 +345,9 @@ Append `--delete-branch` only when `facts.merge_config.delete_branch_on_merge` i
 **not** proceed to the routed playbook's post-merge actions or cleanup. (The worktree is retained on
 every exit under v3 — success included; what a failed merge preserves is the *retry*, not the tree.)
 
-**S7-skip** (no merge — after an APPROVE verdict, or at S3.2 before any verdict; a skip from S3.2 or S7-gate
-step 1 comes before any review post: `review: not run`). The reason is the first that holds, in this order — a guard reason
+**S7-skip** (no merge — after an APPROVE verdict, or at S3.2's CI join before any verdict; a skip from S3.2's CI join or S7-gate
+step 1 comes before any verdict review, so it carries `review: not run`; a join skip follows the overlap's threads review, which
+`review:` does not record). The reason is the first that holds, in this order — a guard reason
 always outranks the rest: `merge_guard.skip_reason` (`head-moved`, then `base-moved`), `DIRTY`
 (conflicts), `BLOCKED` (branch protection), operator-`deferred`. `BLOCKED` / `deferred`: print the
 recommended `gh pr merge` — pinned with `--match-head-commit <gated head>` — for the user to run after
