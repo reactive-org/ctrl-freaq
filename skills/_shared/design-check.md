@@ -18,7 +18,7 @@ PR) — where GitHub records no closing reference — the issue the branch names
 
 | `facts.design.check` | Meaning | The check |
 |---|---|---|
-| `none` | the plan cites no design target | does not run, and posts no design thread; a design thread an earlier comparison posted still gates by its state, and an `accept` clears it, as at every check value ("What the threads do") |
+| `none` | the plan cites no design target | does not run, and posts no design thread; a design thread an earlier comparison posted still gates by its state, and an `accept` clears it while its anchored hunk is unchanged, as at every check value ("What the threads do") |
 | `run` | the plan cites the record that stands (`citation: current`) | runs — when the checkout declares the `<!-- ui-prototype -->` block **and** its `**Fidelity:**` line reads a level (`facts.design.fidelity.level` set); otherwise it holds (routes below) |
 | `hold` | the plan cites a record that is `missing`, `unapproved` or `revised` since, or its `## Phases` or `Build check:` line cannot be read | does not run; the caller names the reason and the route |
 

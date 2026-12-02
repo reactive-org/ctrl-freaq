@@ -2625,10 +2625,11 @@ def build_flags(files, threads, signals, mapper, next_f):
         ref = _thread_ref(thread)
         if path not in files:
             if thread.get("origin") == "pipeline" and is_design(thread):
-                # A design head stops gating by `design-matched`, `design-explained` (#241) or being `accepted` (#270,
-                # `CLOSINGS["design"]`), never because its file left the diff: it keeps gating until a comparison at
-                # its target reports a match, a person accepts it, or a fresh design thread for its state supersedes
-                # it. It carries no `security:` key.
+                # A design head never stops gating because its file left the diff: it keeps gating until a comparison
+                # at its target retires it `design-matched` or `design-explained` (#241), or a fresh design thread for
+                # its state supersedes it. An accept does not clear it here (#270 clears an `accepted` one only while
+                # its anchored hunk is unchanged, and a file gone from the diff has moved its hunk, so it reads
+                # `superseded`). It carries no `security:` key.
                 continue
             # Nothing to anchor: the head stops gating (no successor can replace it), and a security
             # finding on it goes to the `Security` card's first case instead.

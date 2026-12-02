@@ -682,7 +682,8 @@ A failed sensitive-path read has nothing to anchor, so it gets no flag. It still
   joins `unanchored_security`, and every such head is `retired` (it stops gating: no successor can replace
   it) — except a design head, which is never retired `path-left-diff`: it keeps gating until a comparison at its
   target retires it `design-matched` or `design-explained` (#241), or a fresh design thread for its state at its target names it in
-  `supersedes` (§7), or it clears as §4 says. A head on a renamed file is followed to its new name. Successors are exempt
+  `supersedes` (§7). An accept does not clear it: an `accepted` design thread clears only while its anchored hunk is
+  unchanged (§4, #270), and a file gone from the diff has moved its hunk, so it reads `superseded`. A head on a renamed file is followed to its new name. Successors are exempt
   from the cap: they exist to unblock the gate. A batch or group head never takes this generic successor: its
   successor carries its target set, never its raw keys (Batch membership, Sensitive groups); nor does a design group
   the design block re-cuts at this run's target, nor a design summary, which is never superseded (#241) — a superseded

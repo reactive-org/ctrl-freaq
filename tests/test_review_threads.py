@@ -3853,7 +3853,8 @@ class DesignFlagsTests(unittest.TestCase):
         self.assertTrue(out["matched"][0]["rides_successor"])
 
     def test_a_design_head_whose_file_left_the_diff_is_never_retired_without_a_match(self):
-        # #201 R1.7: a design thread clears only by `design-matched` or an adopted target, never `path-left-diff`.
+        # #201 R1.7, #270: a design head whose file left the diff retires only `design-matched` or `design-explained`,
+        # never `path-left-diff` (an accept cannot clear it: its moved hunk reads `superseded`).
         head = _dthread(1, "loaded", "ui/gone.tsx", state="superseded")
         for label, signals in (("no inputs", _signals()), ("unread", _dsig(None, states=["loaded"])),
                                ("other target", _dsig({"loaded": "match"}, target=FP2)),
