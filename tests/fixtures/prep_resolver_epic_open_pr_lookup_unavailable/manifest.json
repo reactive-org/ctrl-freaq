@@ -78,7 +78,7 @@
             "--state",
             "open",
             "--json",
-            "number,title,author,isDraft,headRefName,baseRefName,url,updatedAt"
+            "number,title,author,isDraft,headRefName,baseRefName,url,updatedAt,isCrossRepository"
         ],
         "exit_code": 1
     }

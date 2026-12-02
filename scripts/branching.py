@@ -896,7 +896,7 @@ def find_merged_pr_for_head(repo, branch, cwd=None):
 # duplicate integration PR.
 OPEN_PR_LOOKUP_UNAVAILABLE = "OPEN_PR_LOOKUP_UNAVAILABLE"
 
-_OPEN_PR_HEAD_FIELDS = "number,title,author,isDraft,headRefName,baseRefName,url,updatedAt"
+_OPEN_PR_HEAD_FIELDS = "number,title,author,isDraft,headRefName,baseRefName,url,updatedAt,isCrossRepository"
 
 
 def find_open_pr_for_head(repo, branch, cwd=None):
@@ -912,7 +912,8 @@ def find_open_pr_for_head(repo, branch, cwd=None):
     open and a false negative would file a duplicate.
 
     No `head_oid` counterpart to :func:`find_merged_pr_for_head`: the caller needs identity and
-    draft state, never a worktree-HEAD comparison.
+    draft state, never a worktree-HEAD comparison. Only a PR whose head lives in this repository
+    counts (`isCrossRepository` false): `--head` matches a fork's branch of the same name too.
     """
     result = process.run(
         [
@@ -930,6 +931,10 @@ def find_open_pr_for_head(repo, branch, cwd=None):
         prs = json.loads(result.stdout)
     except ValueError:
         return None, OPEN_PR_LOOKUP_UNAVAILABLE
+    # `--head` matches the branch NAME, whoever owns the head repository: a fork's branch of the same
+    # name is an outsider's PR, never this branch's (#265, SEC-1). A PR with no `isCrossRepository`
+    # reads as a fork too, so the lookup fails closed.
+    prs = [pr for pr in prs if pr.get("isCrossRepository") is False]
     if not prs:
         return None, None
     newest = sorted(prs, key=lambda pr: pr.get("updatedAt") or "")[-1]

@@ -257,7 +257,7 @@ class PrepSandboxTestCase(unittest.TestCase):
         self.reviews = []
         self.pr_list = [{"number": 5, "title": "t", "author": {"login": "me"}, "isDraft": True,
                          "headRefName": BRANCH, "baseRefName": "main", "url": PR_URL,
-                         "updatedAt": "2026-10-28T00:00:00Z"}]
+                         "updatedAt": "2026-10-28T00:00:00Z", "isCrossRepository": False}]
         self.pr_list_exit = 0
         self.gather = (0, {"status": "ok", "title": "Review threads", "notices": []})
         self.pr_head = self.head
@@ -286,7 +286,7 @@ class PrepSandboxTestCase(unittest.TestCase):
 
     def _build(self, refresh=False, head=None, cwd=None, phase=None):
         self._answer(["pr", "list", "--repo", "o/r", "--head", self.branch, "--state", "open", "--json",
-                      "number,title,author,isDraft,headRefName,baseRefName,url,updatedAt"],
+                      "number,title,author,isDraft,headRefName,baseRefName,url,updatedAt,isCrossRepository"],
                      self.pr_list, exit_code=self.pr_list_exit)
         self._answer(rt.query_argv("o/r", 5)[1:], _page(self.threads, reviews=self.reviews))
         (self.fixtures / "manifest.json").write_text(json.dumps(self.entries), encoding="utf-8")

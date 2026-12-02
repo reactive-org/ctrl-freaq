@@ -196,5 +196,33 @@ class IsEpicIntegrationPrTests(unittest.TestCase):
         self.assertFalse(branching.is_epic_integration_pr("epic", self.ACTIVE, {"headRefName": None}, 100))
 
 
+class FindOpenPrForHeadTests(unittest.TestCase):
+    """#265 SEC-1: `--head` matches a branch NAME in any repository, so a fork's same-named branch
+    is never this branch's open PR; a PR with no `isCrossRepository` fails closed."""
+
+    def _run(self, prs):
+        completed = mock.Mock(returncode=0, stdout=json.dumps(prs), stderr="")
+        with mock.patch.object(branching.process, "run", return_value=completed) as run:
+            found, notice = branching.find_open_pr_for_head("o/r", "epic/150-inbox")
+        self.assertIn("isCrossRepository", run.call_args[0][0][-1])
+        self.assertIsNone(notice)
+        return found
+
+    def _pr(self, number, updated, cross):
+        pr = {"number": number, "title": "t", "author": {"login": "x"}, "isDraft": True,
+              "headRefName": "epic/150-inbox", "baseRefName": "main", "url": "u", "updatedAt": updated}
+        if cross is not None:
+            pr["isCrossRepository"] = cross
+        return pr
+
+    def test_a_newer_fork_pr_never_wins(self):
+        found = self._run([self._pr(1, "2026-01-01T00:00:00Z", False), self._pr(2, "2026-02-01T00:00:00Z", True)])
+        self.assertEqual(found["number"], 1)
+
+    def test_only_fork_or_unknown_prs_is_no_open_pr(self):
+        self.assertIsNone(self._run([self._pr(2, "2026-02-01T00:00:00Z", True)]))
+        self.assertIsNone(self._run([self._pr(3, "2026-02-01T00:00:00Z", None)]))
+
+
 if __name__ == "__main__":
     unittest.main()

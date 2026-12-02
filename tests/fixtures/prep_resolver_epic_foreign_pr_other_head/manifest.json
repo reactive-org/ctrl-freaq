@@ -63,7 +63,7 @@
             "--state",
             "open",
             "--json",
-            "number,title,author,isDraft,headRefName,baseRefName,url,updatedAt"
+            "number,title,author,isDraft,headRefName,baseRefName,url,updatedAt,isCrossRepository"
         ],
         "stdout_file": "open_head_prs_empty.json"
     }
