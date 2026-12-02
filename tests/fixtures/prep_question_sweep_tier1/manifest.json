@@ -5,12 +5,12 @@
    "stdout_file": "issue_view_202.json", "exit_code": 0},
   {"argv": ["api", "--paginate", "repos/octo/widgets/issues/202/comments"],
    "stdout_file": "comments_202.json", "exit_code": 0},
-  {"argv": ["pr", "list", "--repo", "octo/widgets", "--state", "open", "--search", "202 in:body", "--json", "number,title,author,isDraft,headRefName,url,updatedAt,body,closingIssuesReferences"],
+  {"argv": ["pr", "list", "--repo", "octo/widgets", "--state", "open", "--search", "202 in:body", "--json", "number,title,author,isDraft,headRefName,url,updatedAt,isCrossRepository,body,closingIssuesReferences"],
    "stdout_file": "open_prs_empty.json", "exit_code": 0},
   {"argv": ["issue", "view", "203", "--repo", "octo/widgets", "--json", "number,title,body,state,labels,author,createdAt,updatedAt,assignees,milestone,url,blockedBy,blocking,parent,subIssues,subIssuesSummary"],
    "stdout_file": "issue_view_203.json", "exit_code": 0},
   {"argv": ["api", "--paginate", "repos/octo/widgets/issues/203/comments"],
    "stdout_file": "comments_203.json", "exit_code": 0},
-  {"argv": ["pr", "list", "--repo", "octo/widgets", "--state", "open", "--search", "203 in:body", "--json", "number,title,author,isDraft,headRefName,url,updatedAt,body,closingIssuesReferences"],
+  {"argv": ["pr", "list", "--repo", "octo/widgets", "--state", "open", "--search", "203 in:body", "--json", "number,title,author,isDraft,headRefName,url,updatedAt,isCrossRepository,body,closingIssuesReferences"],
    "stdout_file": "open_prs_empty.json", "exit_code": 0}
 ]

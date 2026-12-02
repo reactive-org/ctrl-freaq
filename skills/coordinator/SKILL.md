@@ -53,7 +53,7 @@ The closed `stage` set, and what each asks for:
 | `stage` | Next |
 |---|---|
 | `refused` | a card saying why (`refusal.reason`: `question` → `/ctrl-freaq:question-resolver`; `slice` → offer to coordinate the parent; `oq-blocked` → name the blocking question) — the loop never starts; an epic entry's `refusal` is that card for that story alone, once a run, while its siblings carry on |
-| `gated` | the `gate` card verbatim (someone else's PR claims the issue; an entry's prior-PR `gate` too — a `{reason, decision}` one surfaces through its "could not be read" `attention` line, a `Your step` card (§3) naming the story and the decision's code, once a run; its siblings carry on) |
+| `gated` | the `gate` card verbatim (someone else's PR claims the issue — never an epic's own integration PR, which the open and the integration read continue on, #265; an entry's prior-PR `gate` too — a `{reason, decision}` one surfaces through its "could not be read" `attention` line, a `Your step` card (§3) naming the story and the decision's code, once a run; its siblings carry on) |
 | `needs-slicing` | start the slicer (an epic with no stories) |
 | `needs-plan` | start the planner — a story's in the epic worktree, after the sync when `next.sync_first` |
 | `needs-workspace` | the open, folded into the next stage's go-ahead → `--open <next.issue>` |

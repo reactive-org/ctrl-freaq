@@ -31,7 +31,7 @@ OPEN_SCRIPT = SCRIPTS_DIR / "prep_workspace_open.py"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 import prep_coordinator as pc  # noqa: E402
-from tests.support import envelope_asserts, gitsandbox, rigor_fixtures, shimenv  # noqa: E402
+from tests.support import envelope_asserts, gitsandbox, rigor_fixtures, shimenv, stamping  # noqa: E402
 
 ROOT = "/repo"
 EPIC_WT = {"branch": "epic/150-inbox", "path": "/repo/.worktrees/epic/150-inbox"}
@@ -1128,6 +1128,54 @@ def _one_envelope(stdout_text):
     return json.loads(lines[0])
 
 
+class EpicIntegrationBuildUnitTests(unittest.TestCase):
+    """#265, `build_unit` alone: an epic's foreign PR on its own `epic/<N>-<slug>` head fills `pr` as a
+    continue row does and sets no `gate`, whichever gated row it classified as; on a `<N>-<slug>`
+    head it still gates (the shared predicate's narrowing)."""
+
+    def _unit(self, row, head):
+        fact = {"number": 9, "isDraft": True, "headRefName": head, "isCrossRepository": False,
+                "url": "u", "author": "bob"}
+        with tempfile.TemporaryDirectory() as scratch:
+            class G:
+                root = ROOT
+                notices = []
+                scratch_dir = scratch
+            g = G()
+            g.current_user = lambda: ("alice", None)
+            g.pr_facts = lambda _n: ({"body": "Fixes #7\n"}, None)
+            patches = [
+                mock.patch.object(pc.branching, "partition_prs_for_issue", return_value=([fact], [])),
+                mock.patch.object(pc.branching, "classify_prior_pr_row", return_value=(row, fact)),
+                mock.patch.object(pc, "load_thread", return_value=[]),
+                mock.patch.object(pc, "_worktree_for", return_value=None),
+            ]
+            for patch in patches:
+                patch.start()
+                self.addCleanup(patch.stop)
+            envelope = {"number": 7, "state": "OPEN", "labels": [{"name": "epic"}], "title": "Epic: x",
+                        "marker_comment_present": True, "marker_comment_body": PhaseViewTests.PLAN,
+                        "issue_body": PhaseViewTests.BODY}
+            unit, decision = pc.build_unit(g, envelope, [])
+        self.assertIsNone(decision)
+        return unit
+
+    def test_a_foreign_pr_on_the_epics_integration_head_is_a_continue_row(self):
+        for row in (pc.branching.PRIOR_PR_ROW_OPEN_OTHER_ACTIVE, pc.branching.PRIOR_PR_ROW_OPEN_OTHER_STALE):
+            with self.subTest(row=row):
+                unit = self._unit(row, "epic/7-x")
+                self.assertIsNone(unit["gate"])
+                self.assertEqual(unit["prior_pr_row"], row)
+                self.assertEqual(unit["pr"]["number"], 9)
+                self.assertEqual(unit["pr"]["head"], "epic/7-x")
+                self.assertTrue(unit["pr"]["draft"])
+
+    def test_a_foreign_pr_on_the_epics_own_number_head_still_gates(self):
+        unit = self._unit(pc.branching.PRIOR_PR_ROW_OPEN_OTHER_ACTIVE, "7-x")
+        self.assertIsNotNone(unit["gate"])
+        self.assertIsNone(unit["pr"])
+
+
 class CoordinatorSandboxTestCase(unittest.TestCase):
     def setUp(self):
         self.origin = gitsandbox.mk_origin()
@@ -2054,6 +2102,50 @@ class ActionTests(CoordinatorSandboxTestCase):
         self.assertEqual(envelope["decision"]["code"], "WORKSPACE_MISMATCH")
         self.assertEqual(envelope["decision"]["context"]["reason"], "cwd_inside_target")
         self.assertTrue(wt.is_dir())
+
+
+class EpicForeignIntegrationPrTests(CoordinatorSandboxTestCase):
+    """#265: an epic's own integration PR by another author (on `epic/<N>-<slug>`) never gates the
+    coordinator — not the `--open` receipt (which composes workspace-open's core) and not the
+    all-stories-closed integration read (`build_unit`). `branching.is_epic_integration_pr`."""
+
+    def test_every_story_closed_and_a_foreign_integration_pr_is_not_gated(self):
+        self._add_worktree("epic/150-inbox", push=True)
+        envelope = self._envelope(150, "prep_coordinator_epic_foreign_integration_closed")
+        self.assertEqual(envelope["status"], "ok")
+        integration = envelope["epic"]["integration"]
+        self.assertIsNone(integration["gate"])
+        self.assertEqual(integration["number"], 170)
+        self.assertTrue(integration["draft"])
+        self.assertEqual(envelope["stage"], pc.STAGE_EPIC_INTEGRATION)
+        self.assertNotEqual(envelope["stage"], pc.STAGE_GATED)
+        self.assertNotIn(pc.NOTICE_BOARD_HISTORY_UNAVAILABLE, envelope["notices"])
+
+    def _stamped_active_fixture(self):
+        """An ACTIVE foreign PR must be stamped at run time: a fixed recent `updatedAt` rots across
+        the 14-day boundary (tests/test_prep_resolver.py `_stamped_active_fixture`)."""
+        return stamping.stamp_active(shimenv.fixture_case_dir("prep_coordinator_epic_foreign_integration_pr"),
+                                     Path(self.scratch) / "fixtures-active")
+
+    def test_open_on_an_active_foreign_integration_pr_opens_and_moves_on(self):
+        _git(["fetch", "origin"], self.root)
+        _git(["branch", "epic/150-inbox", "origin/main"], self.root)
+        _git(["push", "origin", "epic/150-inbox"], self.root)
+        fixtures = self._stamped_active_fixture()
+        before = self._envelope(150, str(fixtures))
+        self.assertEqual(before["stage"], pc.STAGE_NEEDS_WORKSPACE)
+        envelope = self._envelope(150, str(fixtures), extra=["--open", "150"])
+        self.assertEqual(envelope["action"]["op"], "open")
+        receipt = envelope["action"]["receipt"]
+        self.assertEqual(receipt["vector"]["mode"], "continue")
+        self.assertEqual(receipt["vector"]["prior_pr_row"], "open-pr-other-active")
+        self.assertNotIn("gate", receipt["vector"])
+        self.assertTrue(any("#170" in line and "someone-else" in line for line in receipt["attention"]),
+                        receipt["attention"])
+        wt = Path(receipt["workspace"]["path"])
+        self.assertTrue(wt.is_dir())
+        self.assertEqual(_git(["rev-parse", "--abbrev-ref", "HEAD"], wt), "epic/150-inbox")
+        self.assertEqual(envelope["stage"], pc.STAGE_STORIES)
 
 
 class EpicSyncTests(CoordinatorSandboxTestCase):

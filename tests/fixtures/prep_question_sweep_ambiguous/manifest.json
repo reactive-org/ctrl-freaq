@@ -5,6 +5,6 @@
    "stdout_file": "issue_view_204.json", "exit_code": 0},
   {"argv": ["api", "--paginate", "repos/octo/widgets/issues/204/comments"],
    "stdout_file": "comments_204.json", "exit_code": 0},
-  {"argv": ["pr", "list", "--repo", "octo/widgets", "--state", "open", "--search", "204 in:body", "--json", "number,title,author,isDraft,headRefName,url,updatedAt,body,closingIssuesReferences"],
+  {"argv": ["pr", "list", "--repo", "octo/widgets", "--state", "open", "--search", "204 in:body", "--json", "number,title,author,isDraft,headRefName,url,updatedAt,isCrossRepository,body,closingIssuesReferences"],
    "stdout_file": "open_prs_empty.json", "exit_code": 0}
 ]

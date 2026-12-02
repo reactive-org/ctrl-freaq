@@ -1,0 +1,69 @@
+[
+ {
+  "argv": [
+   "issue",
+   "view",
+   "150",
+   "--repo",
+   "octo/widgets",
+   "--json",
+   "number,title,body,state,labels,author,createdAt,updatedAt,assignees,milestone,url,blockedBy,blocking,parent,subIssues,subIssuesSummary"
+  ],
+  "stdout_file": "epic_view.json",
+  "exit_code": 0
+ },
+ {
+  "argv": [
+   "api",
+   "--paginate",
+   "repos/octo/widgets/issues/150/comments"
+  ],
+  "stdout_file": "epic_comments.json",
+  "exit_code": 0
+ },
+ {
+  "argv": [
+   "pr",
+   "list",
+   "--repo",
+   "octo/widgets",
+   "--state",
+   "open",
+   "--search",
+   "150 in:body",
+   "--json",
+   "number,title,author,isDraft,headRefName,url,updatedAt,isCrossRepository,body,closingIssuesReferences"
+  ],
+  "stdout_file": "open_prs.json",
+  "exit_code": 0
+ },
+ {
+  "argv": [
+   "api",
+   "user"
+  ],
+  "stdout_file": "current_user.json",
+  "exit_code": 0
+ },
+ {
+  "argv": [
+   "pr",
+   "view",
+   "170",
+   "--repo",
+   "octo/widgets",
+   "--json",
+   "number,title,body,state,isDraft,author,baseRefName,headRefName,commits,additions,deletions,changedFiles,closingIssuesReferences,comments,reviews,latestReviews,reviewDecision,mergeStateStatus,mergeable,statusCheckRollup,headRefOid,url,labels"
+  ],
+  "stdout_file": "pr_view.json"
+ },
+ {
+  "argv": [
+   "api",
+   "graphql",
+   "-f",
+   "query=query { repository(owner: \"octo\", name: \"widgets\") { i151: issue(number: 151) { createdAt closedAt comments(first: 100) { totalCount nodes { createdAt body authorAssociation } } } stories: pullRequests(baseRefName: \"epic/150-inbox\", first: 100, states: [OPEN, MERGED]) { totalCount nodes { number headRefName isDraft createdAt mergedAt closingIssuesReferences(first: 10) { nodes { number } } commits(first: 100) { totalCount nodes { commit { committedDate } } } timelineItems(first: 100, itemTypes: [READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT]) { totalCount nodes { __typename ... on ReadyForReviewEvent { createdAt } ... on ConvertToDraftEvent { createdAt } } } } } integration: pullRequests(headRefName: \"epic/150-inbox\", baseRefName: \"main\", first: 5, states: [OPEN, MERGED]) { nodes { number headRefName isDraft createdAt mergedAt closingIssuesReferences(first: 10) { nodes { number } } commits(first: 100) { totalCount nodes { commit { committedDate } } } timelineItems(first: 100, itemTypes: [READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT]) { totalCount nodes { __typename ... on ReadyForReviewEvent { createdAt } ... on ConvertToDraftEvent { createdAt } } } } } } }"
+  ],
+  "stdout_file": "board_history.json"
+ }
+]

@@ -32,7 +32,7 @@
    "--search",
    "310 in:body",
    "--json",
-   "number,title,author,isDraft,headRefName,url,updatedAt,body,closingIssuesReferences"
+   "number,title,author,isDraft,headRefName,url,updatedAt,isCrossRepository,body,closingIssuesReferences"
   ],
   "stdout_file": "open_prs_empty.json",
   "exit_code": 0

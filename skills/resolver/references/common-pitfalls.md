@@ -10,7 +10,9 @@ its §review-loop, its S6 DoD projection) that carry the same numbering v1 used,
   PR already exists — never fall through to opening a duplicate. Opening a duplicate PR wastes everyone's
   time and is rude.
 - **Don't take over someone else's PR silently.** If a PR by another author exists for this issue (a gated
-  row), the router renders the gate before doing anything that would compete with or supersede it.
+  row), the router renders the gate before doing anything that would compete with or supersede it. An
+  epic's own integration PR on its `epic/<N>-<slug>` branch is not a gated row: prep continues on it and
+  `attention` names its author (#265).
 - **Don't implement code without grounding in project docs.** Read the docs the repo declares
   (`facts.grounding_docs`, under `facts.grounding_path`) before designing the change and cite the relevant
   sections in the PR. Skipping this leads to implementations that violate non-negotiable project rules

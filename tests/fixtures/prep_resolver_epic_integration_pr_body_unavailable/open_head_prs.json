@@ -1,1 +1,1 @@
-[{"number": 300, "title": "Epic #100: Sandbox Fixture", "author": {"login": "reviewer-bot"}, "isDraft": true, "headRefName": "epic/100-sandbox-fixture", "baseRefName": "main", "url": "https://github.com/octo/widgets/pull/300", "updatedAt": "2026-08-01T00:00:00Z"}]
+[{"number": 300, "title": "Epic #100: Sandbox Fixture", "author": {"login": "reviewer-bot"}, "isDraft": true, "headRefName": "epic/100-sandbox-fixture", "baseRefName": "main", "url": "https://github.com/octo/widgets/pull/300", "updatedAt": "2026-08-01T00:00:00Z", "isCrossRepository": false}]

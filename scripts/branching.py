@@ -174,7 +174,8 @@ GATE_CARDS = {
 # open-other PRs at all, not a value derived from any other doc in this repo. Surfaced as
 # `prior_pr.stale_cutoff_days` (see classify_prior_pr_row) so the operator/router can see the
 # exact driver rather than trust an opaque classification. Active vs stale changes ONLY which gate
-# card is shown (GATE_CARDS) — both rows are `mode: "gated"`.
+# card is shown (GATE_CARDS) — both rows are `mode: "gated"`, except an epic's own integration PR
+# (`is_epic_integration_pr`), which continues in either row.
 STALE_ACTIVITY_DAYS = 14
 
 
@@ -326,7 +327,11 @@ def classify_prior_pr_row(open_prs, current_user, closed_prs, issue_state, issue
         # Prefer a PR by the current user (matches v1's per-row priority: "yours" outranks
         # "other's" when the caller happens to own more than one referencing PR).
         yours = [pr for pr in open_prs if (pr.get("author") or {}).get("login") == current_user]
-        chosen = yours[0] if yours else open_prs[0]
+        # With none of yours, a competing claim outranks the epic's own integration PR (#265): that
+        # PR alone continues (`is_epic_integration_pr`), so choosing it first would let it mask a
+        # teammate's competing PR on the same issue, whatever order `gh` listed them in.
+        competing = [pr for pr in open_prs if not _on_own_epic_branch(pr, issue_number)]
+        chosen = yours[0] if yours else (competing or open_prs)[0]
         if yours:
             row = PRIOR_PR_ROW_DRAFT if chosen.get("isDraft") else PRIOR_PR_ROW_OPEN_YOURS
         else:
@@ -339,6 +344,7 @@ def classify_prior_pr_row(open_prs, current_user, closed_prs, issue_state, issue
             "author": (chosen.get("author") or {}).get("login"),
             "isDraft": chosen.get("isDraft"),
             "headRefName": chosen.get("headRefName"),
+            "isCrossRepository": chosen.get("isCrossRepository"),
             "updatedAt": chosen.get("updatedAt"),
             "url": chosen.get("url"),
             "stale_cutoff_days": STALE_ACTIVITY_DAYS,
@@ -374,7 +380,8 @@ def classify_open_other_activity(pr):
     :data:`STALE_ACTIVITY_DAYS` (a chosen default, not a derived one — see that constant's
     comment). Missing `updatedAt` defaults to "active" (never silently downgrade a PR to stale
     on absent data). Both outcomes are `mode: "gated"` (see `GATED_ROWS`) — this only decides
-    WHICH `AskUserQuestion` card the router shows (`GATE_CARDS`), never whether the row gates."""
+    WHICH `AskUserQuestion` card the router shows (`GATE_CARDS`), never whether the row gates; the
+    one exception, an epic's own integration PR, is :func:`is_epic_integration_pr`'s."""
     updated_at = pr.get("updatedAt")
     if not updated_at:
         return PRIOR_PR_ROW_OPEN_OTHER_ACTIVE
@@ -388,6 +395,50 @@ def classify_open_other_activity(pr):
     if age.days >= STALE_ACTIVITY_DAYS:
         return PRIOR_PR_ROW_OPEN_OTHER_STALE
     return PRIOR_PR_ROW_OPEN_OTHER_ACTIVE
+
+
+def is_epic_integration_pr(issue_type, row, prior_pr_fact, issue_number):
+    """True iff a gated prior-PR row is an epic's OWN integration PR — the one exception to "a
+    foreign open/draft PR gates" (#265), shared by `prep_resolver.py`, `prep_workspace_open.py`
+    and `prep_coordinator.py` so no prep keeps its own copy.
+
+    An epic integration PR carries `Fixes #<epic>`, so the `#<N> in:body` open-PR search finds it,
+    and when a TEAMMATE opened it :func:`classify_prior_pr_row` reads it as someone else's claim
+    (`open-pr-other-active` / `-stale`). But the `epic/<N>-<slug>` branch is shared infrastructure —
+    created by workspace-open, advanced by every story merge — not one author's claimed work: the
+    takeover gate exists to stop two people racing on a feature branch and misfires on a container
+    branch. While stories land the PR never goes stale, so the active card's **Wait** never clears,
+    and the stale card's **Start fresh** would mint a second integration branch and PR. So both
+    gated rows continue; callers keep the classified row name (the envelope still says the PR is
+    someone else's). workspace-open and the resolver name its author in `attention`; the coordinator
+    composes workspace-open's receipt for `--open` and adds no line of its own.
+
+    Only the `epic/<N>-<slug>` arm of :func:`branch_belongs_to_issue` matches. A `<N>-<slug>` head on
+    an epic is not the shared integration branch — it predates the issue's promotion to an epic, or
+    is someone's competing claim — so a teammate's PR there still gates: a narrowing of the
+    resolver, which matched both arms before #265. :func:`classify_prior_pr_row` chooses a competing
+    foreign PR ahead of the integration PR, so the exception never masks one. Every non-epic gated
+    case (a standalone issue's or story's own branch, another branch that claims the issue) is
+    untouched.
+
+    The head must also live in this repository (`isCrossRepository` false, SEC-1 on #265): a branch
+    name is the PR author's choice, so a fork PR whose head is named `epic/<N>-<slug>` is an
+    outsider's claim and still gates. The integration branch is pushed to `origin` by
+    workspace-open, so a fork head is never it. A fact without the field (an older fetch) reads as
+    not in the repository, so it gates. Pure: no `gh`, no git."""
+    if issue_type != "epic" or row not in GATED_ROWS or not prior_pr_fact:
+        return False
+    return _on_own_epic_branch(prior_pr_fact, issue_number)
+
+
+def _on_own_epic_branch(pr, issue_number):
+    """True iff ``pr`` (an open-PR item or its prior-PR fact) is on issue ``issue_number``'s
+    `epic/<N>-<slug>` integration branch: the `epic/` arm of :func:`branch_belongs_to_issue` alone,
+    on a head in this repository (`isCrossRepository` exactly ``False``; absent counts as a fork)."""
+    if pr.get("isCrossRepository") is not False:
+        return False
+    match = EPIC_BRANCH_NAME_RE.match(pr.get("headRefName") or "")
+    return bool(match) and match.group(1) == str(issue_number)
 
 
 # ---------------------------------------------------------------------------
@@ -845,7 +896,7 @@ def find_merged_pr_for_head(repo, branch, cwd=None):
 # duplicate integration PR.
 OPEN_PR_LOOKUP_UNAVAILABLE = "OPEN_PR_LOOKUP_UNAVAILABLE"
 
-_OPEN_PR_HEAD_FIELDS = "number,title,author,isDraft,headRefName,baseRefName,url,updatedAt"
+_OPEN_PR_HEAD_FIELDS = "number,title,author,isDraft,headRefName,baseRefName,url,updatedAt,isCrossRepository"
 
 
 def find_open_pr_for_head(repo, branch, cwd=None):
@@ -861,7 +912,8 @@ def find_open_pr_for_head(repo, branch, cwd=None):
     open and a false negative would file a duplicate.
 
     No `head_oid` counterpart to :func:`find_merged_pr_for_head`: the caller needs identity and
-    draft state, never a worktree-HEAD comparison.
+    draft state, never a worktree-HEAD comparison. Only a PR whose head lives in this repository
+    counts (`isCrossRepository` false): `--head` matches a fork's branch of the same name too.
     """
     result = process.run(
         [
@@ -879,6 +931,10 @@ def find_open_pr_for_head(repo, branch, cwd=None):
         prs = json.loads(result.stdout)
     except ValueError:
         return None, OPEN_PR_LOOKUP_UNAVAILABLE
+    # `--head` matches the branch NAME, whoever owns the head repository: a fork's branch of the same
+    # name is an outsider's PR, never this branch's (#265, SEC-1). A PR with no `isCrossRepository`
+    # reads as a fork too, so the lookup fails closed.
+    prs = [pr for pr in prs if pr.get("isCrossRepository") is False]
     if not prs:
         return None, None
     newest = sorted(prs, key=lambda pr: pr.get("updatedAt") or "")[-1]

@@ -813,10 +813,13 @@ def build_unit(g, envelope, branches, base_tip=None):
         "pr": None,
         "gate": None,
     }
-    if row in branching.GATED_ROWS:
+    # An epic's own integration PR by another author continues rather than gating
+    # (`branching.is_epic_integration_pr`, #265); `prior_pr_row` keeps the classified name.
+    epic_integration = branching.is_epic_integration_pr(_issue_type(envelope), row, fact, number)
+    if row in branching.GATED_ROWS and not epic_integration:
         card = branching.GATE_CARDS[row]
         unit["gate"] = {"reason": row, "header": card["header"], "options": card["options"], "prior_pr": fact}
-    elif row in branching.CONTINUE_ROWS and fact:
+    elif (row in branching.CONTINUE_ROWS or epic_integration) and fact:
         unit["pr"] = {"number": fact["number"], "draft": bool(fact.get("isDraft")), "merged": False,
                       "head": fact.get("headRefName"), "url": fact.get("url")}
         if unit["pr"]["draft"] and plan_text:

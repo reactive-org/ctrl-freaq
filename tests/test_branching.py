@@ -110,5 +110,119 @@ class ResolveParentEpicBranchTests(unittest.TestCase):
         self.assertEqual(calls[0][:2], ["gh", "issue"])
 
 
+class IsEpicIntegrationPrTests(unittest.TestCase):
+    """#265: the one shared exception to "a foreign open/draft PR gates" — only an epic, only a
+    gated row, only its own `epic/<N>-<slug>` head."""
+
+    ACTIVE = branching.PRIOR_PR_ROW_OPEN_OTHER_ACTIVE
+    STALE = branching.PRIOR_PR_ROW_OPEN_OTHER_STALE
+
+    def _call(self, head, issue_type="epic", row=None, number=100, cross=False):
+        return branching.is_epic_integration_pr(
+            issue_type, row or self.ACTIVE, {"headRefName": head, "isCrossRepository": cross}, number
+        )
+
+    def test_an_epics_own_integration_head_matches_in_both_gated_rows(self):
+        self.assertTrue(self._call("epic/100-x", row=self.ACTIVE))
+        self.assertTrue(self._call("epic/100-x", row=self.STALE))
+
+    def test_the_issue_number_may_be_a_string(self):
+        self.assertTrue(self._call("epic/100-x", number="100"))
+
+    def test_an_epics_own_number_head_without_the_epic_prefix_still_gates(self):
+        # The narrowing: `branch_belongs_to_issue` accepts this head, the predicate does not.
+        self.assertTrue(branching.branch_belongs_to_issue("100-x", 100))
+        self.assertFalse(self._call("100-x"))
+
+    def test_another_epics_branch_or_an_unrelated_head_does_not_match(self):
+        self.assertFalse(self._call("epic/101-x"))
+        self.assertFalse(self._call("epic/1000-x"))
+        self.assertFalse(self._call("999-unrelated"))
+
+    def test_a_fork_head_named_like_the_integration_branch_does_not_match(self):
+        # SEC-1 on #265: a branch name is the PR author's choice; only a head in this repository is
+        # the integration branch. A fact with no `isCrossRepository` reads as a fork too.
+        self.assertFalse(self._call("epic/100-x", cross=True))
+        self.assertFalse(branching.is_epic_integration_pr(
+            "epic", self.ACTIVE, {"headRefName": "epic/100-x"}, 100))
+        self.assertFalse(branching.is_epic_integration_pr(
+            "epic", self.ACTIVE, {"headRefName": "epic/100-x", "isCrossRepository": None}, 100))
+
+    def test_only_an_epic_matches(self):
+        self.assertFalse(self._call("epic/100-x", issue_type="standard"))
+        self.assertFalse(self._call("epic/100-x", issue_type="story"))
+
+    def test_a_continue_row_is_not_an_exception_to_a_gate(self):
+        self.assertFalse(self._call("epic/100-x", row=branching.PRIOR_PR_ROW_OPEN_YOURS))
+        self.assertFalse(self._call("epic/100-x", row=branching.PRIOR_PR_ROW_NONE))
+
+    def test_a_competing_foreign_pr_is_chosen_ahead_of_the_integration_pr_in_either_order(self):
+        # R1.6: the exception must never mask a teammate's competing claim on the same epic.
+        integration = {"number": 1, "author": {"login": "bob"}, "headRefName": "epic/100-x",
+                       "isCrossRepository": False,
+                       "body": "Fixes #100", "closingIssuesReferences": [{"number": 100}]}
+        competing = {"number": 2, "author": {"login": "carol"}, "headRefName": "100-x",
+                     "isCrossRepository": False,
+                     "body": "Fixes #100", "closingIssuesReferences": [{"number": 100}]}
+        for prs in ([integration, competing], [competing, integration]):
+            with self.subTest(first=prs[0]["number"]):
+                row, fact = branching.classify_prior_pr_row(prs, "alice", None, "OPEN", 100)
+                self.assertEqual(fact["number"], 2)
+                self.assertFalse(branching.is_epic_integration_pr("epic", row, fact, 100))
+
+    def test_a_lone_integration_pr_is_still_chosen(self):
+        integration = {"number": 1, "author": {"login": "bob"}, "headRefName": "epic/100-x",
+                       "isCrossRepository": False,
+                       "body": "Fixes #100", "closingIssuesReferences": [{"number": 100}]}
+        row, fact = branching.classify_prior_pr_row([integration], "alice", None, "OPEN", 100)
+        self.assertTrue(branching.is_epic_integration_pr("epic", row, fact, 100))
+
+    def test_a_fork_pr_on_an_epic_head_is_a_competing_claim(self):
+        # SEC-1: a fork PR named like the integration branch is chosen ahead of the real one and gates.
+        real = {"number": 1, "author": {"login": "bob"}, "headRefName": "epic/100-x",
+                "isCrossRepository": False, "body": "Fixes #100",
+                "closingIssuesReferences": [{"number": 100}]}
+        fork = dict(real, number=3, author={"login": "mallory"}, isCrossRepository=True)
+        for prs in ([real, fork], [fork, real], [fork]):
+            with self.subTest(order=[pr["number"] for pr in prs]):
+                row, fact = branching.classify_prior_pr_row(prs, "alice", None, "OPEN", 100)
+                self.assertEqual(fact["number"], 3)
+                self.assertTrue(fact["isCrossRepository"])
+                self.assertFalse(branching.is_epic_integration_pr("epic", row, fact, 100))
+
+    def test_a_missing_fact_or_head_does_not_match(self):
+        self.assertFalse(branching.is_epic_integration_pr("epic", self.ACTIVE, None, 100))
+        self.assertFalse(branching.is_epic_integration_pr("epic", self.ACTIVE, {}, 100))
+        self.assertFalse(branching.is_epic_integration_pr("epic", self.ACTIVE, {"headRefName": None}, 100))
+
+
+class FindOpenPrForHeadTests(unittest.TestCase):
+    """#265 SEC-1: `--head` matches a branch NAME in any repository, so a fork's same-named branch
+    is never this branch's open PR; a PR with no `isCrossRepository` fails closed."""
+
+    def _run(self, prs):
+        completed = mock.Mock(returncode=0, stdout=json.dumps(prs), stderr="")
+        with mock.patch.object(branching.process, "run", return_value=completed) as run:
+            found, notice = branching.find_open_pr_for_head("o/r", "epic/150-inbox")
+        self.assertIn("isCrossRepository", run.call_args[0][0][-1])
+        self.assertIsNone(notice)
+        return found
+
+    def _pr(self, number, updated, cross):
+        pr = {"number": number, "title": "t", "author": {"login": "x"}, "isDraft": True,
+              "headRefName": "epic/150-inbox", "baseRefName": "main", "url": "u", "updatedAt": updated}
+        if cross is not None:
+            pr["isCrossRepository"] = cross
+        return pr
+
+    def test_a_newer_fork_pr_never_wins(self):
+        found = self._run([self._pr(1, "2026-01-01T00:00:00Z", False), self._pr(2, "2026-02-01T00:00:00Z", True)])
+        self.assertEqual(found["number"], 1)
+
+    def test_only_fork_or_unknown_prs_is_no_open_pr(self):
+        self.assertIsNone(self._run([self._pr(2, "2026-02-01T00:00:00Z", True)]))
+        self.assertIsNone(self._run([self._pr(3, "2026-02-01T00:00:00Z", None)]))
+
+
 if __name__ == "__main__":
     unittest.main()

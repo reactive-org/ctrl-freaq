@@ -442,7 +442,11 @@ per [architecture.md §7](docs/architecture.md)'s mapping table).
   a confirmation card that would fire on every session entry. Don't reinstate the pin as a bug fix;
   see architecture.md §6 rule 1 and the §12 invariant.
 - `branching.py` (import-only) — branch naming (`-vN` collision suffixing), issue-type detection,
-  the 7-row prior-PR classification, epic-branch discovery, parent-epic search (native `parent`, else
+  the 7-row prior-PR classification with its one exception, `is_epic_integration_pr` (an epic's own
+  integration PR by another author on its `epic/<N>-<slug>` head in this repository — a fork's branch
+  of that name is a claim like any other, read from the open-PR search's `isCrossRepository` —
+  continues rather than gating; the rule `prep_resolver.py`, `prep_workspace_open.py` and `prep_coordinator.py` all call, #265),
+  epic-branch discovery, parent-epic search (native `parent`, else
   the one epic whose `## Stories` checklist lists the story — a body mention is not membership), GitHub linked
   branches (`gh issue develop`, with the `ISSUE_LINK_UNSUPPORTED` degradation), and two precision
   helpers the loose `#<N> in:body` searches can't provide: `find_merged_pr_for_head` (an exact
