@@ -127,17 +127,15 @@ ADVISORY_KINDS = ("test", "fixture")
 CLOSINGS = {
     "security": "To dismiss this finding, reply `dismiss: <reason>`, then resolve the thread. To ask for a fix, "
                 "reply saying what to change and leave it unresolved.",
-    # #206: a design thread clears only with a fix the comparison reads as a match, once every difference it lists is
-    # explained by a declared departure (#241, `design-explained`: the difference moves to the summary), or once
-    # `accepted` after a planner revise adopts a revised design record or withdraws the target (`design_clearance`);
-    # resolving it, or accepting it against the record it was compared with, never does. A revise offers the withdrawal only once the record no
-    # longer stands (unapproved or deleted, `skills/planner/references/design-detour.md` §2); deleting it is the one
-    # step an operator can always take, since a designer revise of an approved record may re-approve it in one write.
-    "design": "To clear this difference, fix the build to match the design record; or, if the build is right, reply "
-              "asking for a departure: the build session declares it with its reason and the next check moves it to the "
-              "summary; or change the target: have the designer revise the record and a planner revise adopt it, or, to "
-              "drop the design, delete the design record and answer Plan without the record on the planner revise's "
-              "card; then accept the thread. Resolving it alone does not clear it.",
+    # #206: a design thread clears with a fix the comparison reads as a match (`design-matched`), once every difference
+    # it lists is explained by a declared departure (#241, `design-explained`: the difference moves to the summary), or
+    # once `accepted` — a trusted resolution, or this account's standing `accept` decision reply (#169) — while its
+    # anchored hunk is unchanged, like any other thread (#270: the operator approves the build as it is; the design
+    # record stays as approved). Roots posted before #270 keep their older line: GitHub text no reader parses
+    # (`closing_kind` keys on flags), so a stale instruction there changes no gate.
+    "design": "To clear this difference, accept the thread (or resolve it) if the build is right as it is, or fix the "
+              "build to match the design record. To ask for a fix, reply saying what to change and leave it "
+              "unresolved.",
     # #241: the summary of every difference a declared departure or an agreed deviation explains. One approval clears
     # every difference it lists; any change to an explanation re-asks, through a successor.
     "design-summary": "Resolve the thread, or accept it, to approve every departure listed here. Reply naming a "
@@ -1554,8 +1552,9 @@ def _mark_retired(threads, stored, conversation, viewer):
     pipeline thread's ``F``, else ``None``. Only a marked review counts, so only this viewer's or a resolution-grade
     author's stamp (SEC-3, the rule a marked root follows) — except on a **design** thread (a `design:` key, or a design
     summary's `design-departure:` keys, #241), whose
-    retirement only this viewer's stamp records: a resolution never clears a design thread (§4), and the script
-    alone decides when a difference stops needing a summary's approval (§4, #241), so a resolution-grade author's
+    retirement only this viewer's stamp records: a design retirement records a comparison's verdict
+    (`design-matched`, `design-explained`, `summary-emptied`), which only the script's own run establishes (#270 —
+    an `accepted` design thread clears by its state, §4, never by a retirement), so a resolution-grade author's
     hand-written stamp must not retire either. A trusted human comment, or a decision reply, on
     the thread after that review drops the retirement — a person's later request is never dropped; a comment with
     no ``createdAt`` counts as newer, and a review with no ``createdAt`` retires nothing."""
@@ -1629,42 +1628,28 @@ def confirm_dismissals(security, threads_fact):
     return out
 
 
-def design_clearance(threads_fact, design):
+def design_clearance(threads_fact):
     """``threads_fact`` (`read_threads`' payload) with ``design`` set on every listed thread (#206): ``{"target",
-    "adopted", "summary"}`` on a thread carrying a `design:` key or a design summary's `design-departure:` keys (#241),
-    ``None`` on every other. ``summary`` is whether it is a design summary (its ``summary`` hash read): an `accepted`
-    summary clears every difference it lists with no ``adopted`` condition — its subject is the explanations, which
-    the operator approved — while every other design thread keeps the rule below.
+    "summary"}`` on a thread carrying a `design:` key or a design summary's `design-departure:` keys (#241), ``None``
+    on every other. ``target`` is the record fingerprint the thread was compared against (its trusted root stamp's,
+    ``None`` when it carries none); ``summary`` is whether it is a design summary (its ``summary`` hash read).
 
-    ``target`` is the record fingerprint the thread was compared against (its trusted root stamp's, ``None`` when it
-    carries none). ``adopted`` says whether the plan no longer binds the thread to that record, on a thread that carries
-    a ``target``: a planner revise **adopted** a revised record (``design["citation"]`` `current`, the record that
-    stands having a fingerprint other than ``target``), or **withdrew** the plan's design target (citation `none`: the
-    operator chose to plan without the record on the planner's card, `skills/planner/references/design-detour.md` §6 —
-    an operator decision recorded on PR #221, extending the plan's definition). A design thread reading `accepted` (a
-    resolution or an `accept` decision reply) gates unless ``adopted``: an `accept` against the record the thread was
-    compared with never clears it, and the gate reads this fact, never the reply's text. The decision set is unchanged.
-    A ``design`` of ``None`` — no plan read — adopts nothing; callers pass a fact only when they read a plan. Accepted
-    residual: a malformed `Design target:` line reads citation `none` too, and so adopts; the plan reviewer blocks one,
-    and the plan is a trusted marker. Pure; returns a new dict, and a fact that is not ``available`` is returned with
+    An `accepted` design thread or design group (a trusted resolution, or this account's standing `accept` decision
+    reply, with its anchored hunk unchanged — `derive_state`) gates nothing, the same as every other thread (#270,
+    operator decision 2026-12-03): the operator approved the build as it is, and the design record stays as approved.
+    A thread accepted before #270 counts the same; nothing is re-read or re-stamped. A fix the comparison reads as a
+    match still retires it `design-matched`, a declared departure `design-explained`, and the design summary keeps its
+    rule — its hunk check never runs, and an `accepted` one clears every difference it lists. ``adopted`` (a revised
+    record adopted, or the plan's target withdrawn) is retired with the rule it served: no gate reads the record's
+    adoption, so it is not reported. Pure; returns a new dict, and a fact that is not ``available`` is returned with
     its (empty) thread list annotated the same way."""
     out = dict(threads_fact or {})
-    design = design if isinstance(design, dict) else {}
-    record = design.get("record") if isinstance(design.get("record"), dict) else {}
-    fingerprint = record.get("fingerprint")
-    current = design.get("citation") == "current" and isinstance(fingerprint, str) and bool(fingerprint)
-    withdrawn = design.get("citation") == "none"
     threads = []
     for thread in out.get("threads") or []:
         thread = dict(thread)
         if is_design_flags(thread.get("flags")):
-            target = thread.get("target")
-            targeted = isinstance(target, str) and bool(target)
-            thread["design"] = {"target": target,
-                                "adopted": bool(targeted and ((current and target != fingerprint) or withdrawn)),
-                                # #241: a summary's `accepted` clears every difference it lists, whatever `adopted`
-                                # reads; the gate keys on this, never on the thread's keys.
-                                "summary": bool(thread.get("summary"))}
+            # #241: the gate keys on `summary`, never on the thread's keys.
+            thread["design"] = {"target": thread.get("target"), "summary": bool(thread.get("summary"))}
         else:
             thread["design"] = None
         threads.append(thread)
@@ -2640,10 +2625,10 @@ def build_flags(files, threads, signals, mapper, next_f):
         ref = _thread_ref(thread)
         if path not in files:
             if thread.get("origin") == "pipeline" and is_design(thread):
-                # A design head clears only by `design-matched`, `design-explained` (#241) or an adopted or withdrawn
-                # target (`CLOSINGS["design"]`),
-                # never because its file left the diff: it keeps gating until a comparison at its target reports a
-                # match or a fresh design thread for its state supersedes it. It carries no `security:` key.
+                # A design head stops gating by `design-matched`, `design-explained` (#241) or being `accepted` (#270,
+                # `CLOSINGS["design"]`), never because its file left the diff: it keeps gating until a comparison at
+                # its target reports a match, a person accepts it, or a fresh design thread for its state supersedes
+                # it. It carries no `security:` key.
                 continue
             # Nothing to anchor: the head stops gating (no successor can replace it), and a security
             # finding on it goes to the `Security` card's first case instead.

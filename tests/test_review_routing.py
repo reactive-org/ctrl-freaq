@@ -437,17 +437,18 @@ class DesignThreadCardTests(unittest.TestCase):
 
     def test_the_design_card_reads_the_clearance_fact(self):
         self.assertIn("A **design** item (a `design:` key, #206)", self.flow)
-        self.assertIn("(`threads[].design`, never the reply text)", self.flow)
-        self.assertIn("`adopted: true` → **Accept** clears it now", self.flow)
+        # #270: Accept clears a design item, with no `adopted` branch.
+        self.assertIn("**Accept** approves the build as it is and clears the thread (#270)", self.flow)
+        self.assertNotIn("adopted", self.flow)
         self.assertIn("The options are a non-security item's, unchanged.", self.flow)
 
     def test_a_design_summary_item_is_read_before_the_design_rule(self):
-        # #241: one Accept approves every listed departure, whatever `adopted` reads; a summary shows no excerpt.
+        # #241: one Accept approves every listed departure; a summary shows no excerpt.
         summary = "A **design summary** item (`design.summary` true, #241; every key `design-departure:`) is read first"
         self.assertIn(summary, self.flow)
         self.assertLess(self.flow.index(summary), self.flow.index("A **design** item (a `design:` key, #206)"))
         self.assertIn("**Accept** approves every departure listed at once and clears every difference it covers, "
-                      "whatever the record's revision", self.flow)
+                      "while **Changes required**", self.flow)
         self.assertIn("A design summary item (#241) has no excerpt", self.flow)
         self.assertIn("A **design group** (`group: design`, #241) is one design item for every state it names", self.flow)
         self.assertIn("`explanations` the `D<n>` / `U<n>` / `X<n>` ids it approves, with no excerpt",

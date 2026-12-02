@@ -18,7 +18,7 @@ PR) — where GitHub records no closing reference — the issue the branch names
 
 | `facts.design.check` | Meaning | The check |
 |---|---|---|
-| `none` | the plan cites no design target | does not run, and posts no design thread; a design thread an earlier comparison posted still gates by its state, and with no target cited an `accept` clears it ("What the threads do") |
+| `none` | the plan cites no design target | does not run, and posts no design thread; a design thread an earlier comparison posted still gates by its state, and an `accept` clears it, as at every check value ("What the threads do") |
 | `run` | the plan cites the record that stands (`citation: current`) | runs — when the checkout declares the `<!-- ui-prototype -->` block **and** its `**Fidelity:**` line reads a level (`facts.design.fidelity.level` set); otherwise it holds (routes below) |
 | `hold` | the plan cites a record that is `missing`, `unapproved` or `revised` since, or its `## Phases` or `Build check:` line cannot be read | does not run; the caller names the reason and the route |
 
@@ -275,23 +275,22 @@ The thread script owns this ([`review-threads.md`](review-threads.md) §2, §4, 
   nothing; a `changes-requested` summary keeps gating and no new one posts until the resolver replies; no explained
   difference retires it `summary-emptied`.
 - An unexplained difference clears by one of three routes:
+  - an **accept**: the operator approves the build as it is — this account's `accept` decision reply, or a trusted
+    resolution — and the thread reads `accepted` and gates nothing while its anchored hunk is unchanged, like any
+    other thread (#270, the operator's decision on 2026-12-03; the design record stays as approved and is not
+    rewritten);
   - a **fix**: a later comparison at the same target reports the state `match`;
-  - a **departure**: if the build is right, a reply asks for one, the resolver declares it under `## Design
-    departures` with its reason, and the next check classifies the difference explained and moves it to the summary;
-  - a **changed target**: once the designer revises the record and a planner revise adopts it, an `accept` decision
-    (or a resolution) clears the thread (`threads[].design.adopted`) — and so it does once a planner revise withdraws
-    the plan's target (the operator answered **Plan without the record**, which the revise card offers only once the
-    record no longer stands: unapproved or deleted, `../planner/references/design-detour.md` §2).
+  - a **departure**: the resolver declares one under `## Design departures` with its reason, and the next check
+    classifies the difference explained and moves it to the summary.
 
   On a fix or a departure, an `unreviewed`, `accepted` or `superseded` thread whose every state is clear retires,
   `design-matched` when every state matches, else `design-explained`; a member that is clear leaves an `unreviewed` or `superseded` design group through its
-  re-cut (an `accepted` or `changes-requested` group is left as it is, its members matched).
-  An `accept` against the record it was compared with never clears one. A `changes-requested` thread keeps gating
-  until the resolver replies.
+  re-cut (an `accepted` or `changes-requested` group is left as it is, its members matched). An `accepted` design
+  group gates nothing, for all its states. A `changes-requested` thread keeps gating until the resolver replies.
 - The **summary** clears with one approval: `accepted` (an `accept` decision reply, or a trusted resolution) clears
-  every difference it lists, with no `adopted` condition (`threads[].design.summary`). Its hunk check never runs, so
-  a moved anchor never supersedes the approval. A reply naming a difference asks for it to be fixed instead. The
-  decision-reply set is unchanged.
+  every difference it lists (`threads[].design.summary`). Its hunk check never runs, so a moved anchor never
+  supersedes the approval. A reply naming a difference asks for it to be fixed instead. The decision-reply set is
+  unchanged.
 - `unanchored_design` lists every differing state whose unexplained differences have no anchor in the diff (an
   explained difference needs none of its own: the summary anchors elsewhere): the difference is real but has no site
   to thread, so the evaluator soft-rejects to the resolver, naming each state. `uncovered_design` lists every

@@ -12,6 +12,7 @@ Also pinned: the contract's state table names exactly `review_threads.THREAD_STA
 
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -107,7 +108,7 @@ class StateTableTests(unittest.TestCase):
 
 
 class DesignSummaryContractTests(unittest.TestCase):
-    """#241: the contract's design summary — its stamp field, its clearance with no `adopted` condition, a hunk
+    """#241: the contract's design summary — its stamp field, its clearance, a hunk
     exemption that is its alone, its closings order and its retirements — names what `review_threads.py` does."""
 
     def setUp(self):
@@ -123,11 +124,13 @@ class DesignSummaryContractTests(unittest.TestCase):
                       self.flat)
         self.assertEqual(review_threads.GROUPS, ("sensitive", "design"))
 
-    def test_an_accepted_summary_clears_whatever_adopted_reads(self):
+    def test_an_accepted_summary_and_design_thread_clear(self):
+        # #241 the summary's rule, unchanged; #270 an `accepted` design thread or group clears like any other.
         states = self._section("## 4. States", "## 5. Trust")
-        self.assertIn("a design summary clears whatever `adopted` reads (#241)", states)
-        self.assertIn("an `accepted` summary clears every difference it lists whatever `adopted` reads", states)
-        self.assertIn("the gate reads `design.adopted` and `design.summary`, never a reply's text", states)
+        self.assertIn("no — a design thread, group or summary included", states)
+        self.assertIn("an `accepted` summary clears every difference it lists (`threads[].design.summary`)", states)
+        self.assertIn("the gate reads the thread's state and `design.summary`, never a reply's text", states)
+        self.assertIn("That holds for a thread accepted before #270 too", states)
 
     def test_the_hunk_exemption_is_the_summarys_alone(self):
         hunk = self._section("## 6. Hunk unchanged", "## 7. Flags")
@@ -162,8 +165,57 @@ class DesignSummaryContractTests(unittest.TestCase):
                       "3.1. **Stage the explanations** (#241)", "3.2. **Classify** (#241)",
                       "4. **Name the sites.**", "6. **Upload the captures** (#237)",
                       "`DESIGN_CLASSIFICATION_UNREAD`", "`DESIGN_DEPARTURES_UNTRUSTED`",
-                      "with no `adopted` condition (`threads[].design.summary`)"):
+                      "clears every difference it lists (`threads[].design.summary`)"):
             self.assertIn(token, self.check, token)
+
+
+class RetiredDesignRuleTests(unittest.TestCase):
+    """#270: an `accepted` design thread clears like any other, so no live text may still say an accept (or a
+    resolution) never clears one. `docs/specs/` and `docs/implementation.md` are the historical record, exempt."""
+
+    RETIRED = (
+        "`accepted` alone does not clear it",
+        "never clears it",
+        "never clears one",
+        "leaves it gating",
+        "Resolving it alone does not clear it",
+        "resolving alone does not clear it",
+        "no `accept` clears a design thread",
+        "threads[].design.adopted",
+    )
+
+    def _live_files(self):
+        roots = [REPO_ROOT / "skills", REPO_ROOT / "scripts", REPO_ROOT / "docs"]
+        exempt = (REPO_ROOT / "docs" / "specs", REPO_ROOT / "docs" / "implementation.md")
+        yield REPO_ROOT / "CLAUDE.md"
+        for root in roots:
+            for path in sorted(root.rglob("*")):
+                if not path.is_file() or path.suffix in _SKIP_SUFFIXES or _SKIP_DIRS & set(path.parts):
+                    continue
+                if any(path == e or e in path.parents for e in exempt):
+                    continue
+                yield path
+
+    def test_no_live_text_states_the_retired_rule(self):
+        hits = []
+        for path in self._live_files():
+            try:
+                text = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            flat = " ".join(text.split())
+            hits.extend("%s: %s" % (path.relative_to(REPO_ROOT), phrase) for phrase in self.RETIRED if phrase in flat)
+        self.assertEqual(hits, [])
+
+    def test_the_scan_sees_a_planted_phrase(self):
+        # Positive control: the scan would fail on a live file that still states the old rule.
+        with tempfile.TemporaryDirectory() as tmp:
+            planted = Path(tmp) / "x.md"
+            planted.write_text("An `accept` against the record\nleaves it gating.\n", encoding="utf-8")
+            flat = " ".join(planted.read_text(encoding="utf-8").split())
+            self.assertTrue(any(phrase in flat for phrase in self.RETIRED))
+        self.assertIn(REPO_ROOT / "CLAUDE.md", list(self._live_files()))
+        self.assertFalse(any("specs" in p.parts for p in self._live_files()))
 
 
 if __name__ == "__main__":

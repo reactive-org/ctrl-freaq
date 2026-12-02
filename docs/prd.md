@@ -382,13 +382,13 @@ ground these are produced by implementation step S1. Lettered items are individu
     step never drops an approval. Each unexplained
     difference is a `design` review thread (states on one site sharing one design group thread) showing
     both captures side by side, the build's uploaded as at the resolver's phase review (§5.4(f), #237). An unexplained
-    difference clears with a fix (a later comparison at the same target reports the state matching, which
-    retires it), with a departure the resolver declares when the operator answers that the build is right (the
-    next check classifies it explained, retiring its thread and moving it to the summary), or
-    with an `accept` decision — or a resolution — once the designer has revised the record and a planner revise has
-    adopted the revision — or has withdrawn the plan's design target at the operator's choice — while an `accept`
-    against the record the thread was compared with leaves it gating. A designer revise plus a planner revise
-    stays the route for changing the design itself; it is no longer needed to clear an explained departure. The
+    difference clears with an `accept` decision — or a resolution — when the operator says the build is right as it
+    is: an accepted design thread or design group stops holding the evaluator like any other accepted thread, while
+    its anchored code is unchanged, and the design record stays as approved (#270, the operator's decision on
+    2026-12-03). It also clears with a fix (a later comparison at the same target reports the state matching, which
+    retires it), or with a departure the resolver declares itself (the next check classifies it explained, retiring
+    its thread and moving it to the summary). A designer revise plus a planner revise stays the route for changing
+    the design itself; it is needed to clear neither an accepted difference nor an explained departure. The
     decision-reply set is unchanged. Departures count only on a trusted PR body (the PR body's other records'
     terms): on another author's untrusted PR no departure and no decided deviation explains a difference, so
     only the plan's agreed UI deviations still do and every other difference gates on its own thread. It never approves while the plan cites a record that is not the one that
@@ -674,7 +674,8 @@ replies in review threads and follow-up issues through the drafter.
   repo-path capture copied from the checkout, a path local to another machine never read; one it cannot stage is
   a notice, never a stop — and writes a local side-by-side comparison page with **Flip** and **Overlay** controls
   (a stdlib script; the session never writes the page). The walk opens the page in the host's browser pane where
-  the session has one, else prints its path and both captures' links; the item's card is unchanged. A non-security
+  the session has one, else prints its path and both captures' links; the item's card is unchanged, and its
+  Accept approves the build as it is and clears the design thread (#270). A non-security
   item's answers are Accept, Changes required, File as follow-up and Skip for now; a security item's are Changes required, Dismiss, File as follow-up and Skip for now, with no
   Accept. Each answer posts at once as a decision reply in the thread, pinned to the PR head the
   operator was shown; File as follow-up files one issue through the drafter and records the thread

@@ -16,7 +16,7 @@ The target is the issue; the PR is the open PR whose head is the checkout's bran
     items      [{key, seq, of, id, f, o, origin, url, path, subject, rank, flags, phase, claim,
                  reply_reason, advisory, group, security, root_text_path, link, excerpt, members,
                  what_to_decide, impact, design, summary, explanations, captures}]  — `design`
-               {target, adopted, summary} on a design thread or a design summary (#206, #241); `summary` a design
+               {target, summary} on a design thread or a design summary (#206, #241); `summary` a design
                summary's hash and `explanations` the explanation ids it approves (#241, else null and []); `captures` on a design item whose counted root carries a captures line (#237): the two
                captures, staged, and their comparison page (`item_captures` gives the shape), else null
     left_out   {replaced, retired, changes-requested, superseded, accepted, operator_awaiting_resolver}
@@ -24,7 +24,7 @@ The target is the issue; the PR is the open PR whose head is the checkout's bran
     pause      {phase, reviews: [{url, created_at, head, body_path}]} | null — null without `--phase`, or when
                the threads were not read (no open PR, or `review.available` false)
     outside_phase  the count of listed threads not in phase `<P>` | null (the same three cases)
-    design     `design_record.design_fact` for the issue (#206), which a design thread's card reads, and whose
+    design     `design_record.design_fact` for the issue (#206), whose
                `check_phase` says which `--phase` walk is the build-check phase's (#257, convention capture)
     ui_design  [{path, authority, summary, present, kind, members}] — the `role: ui-design` doc-catalogue entries at
                the asserted checkout, in declaration order: a `Convention` card's target doc (#257,
@@ -127,7 +127,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import branching  # noqa: E402
 import compare_page  # noqa: E402  (a design item's comparison page, #237)
-import design_record  # noqa: E402  (a design thread's card: whether an `accept` clears it, #206)
+import design_record  # noqa: E402  (the issue's design record and block, and a design item's captures, #206, #237)
 import doc_catalogue  # noqa: E402  (the `Convention` card's target doc, #257)
 import gh_gather  # noqa: E402
 import gh_pr_gather  # noqa: E402
@@ -698,8 +698,8 @@ def build_items(threads, stored, root, head, pr_range, pr_url, scratch, repo=Non
             "advisory": bool(thread.get("advisory")),
             "group": thread.get("group"),
             "security": any(review_threads.flag_key_parts(k)[0] == "security" for k in flags),
-            # #206: `{target, adopted, summary}` on a design thread or summary (#241) (`review_threads.design_clearance`), `None` on any other —
-            # whether an `accept` clears it now, which the card says.
+            # #206: `{target, summary}` on a design thread or summary (#241) (`review_threads.design_clearance`), `None`
+            # on any other.
             "design": thread.get("design"),
             # #241: a design summary's hash and the explanation ids it approves (`D<n>` / `U<n>` / `X<n>`); `None` and
             # `[]` on any other item.
@@ -832,13 +832,12 @@ def build_review(issue, repo, scratch_dir, cwd=None, refresh=False, head=None, e
     notices.extend(plan_notices)
     if decision is not None:
         return None, notices, decision
-    # The design check's facts (#206), from the same thread and the whole plan: a design thread's card says, from
-    # `threads[].design`, whether an `accept` clears it now. Two trusted records degrade to a notice and no record, as
-    # in the evaluator's prep: this tool cannot pick one, and a missing record only means no `accept` clears a thread.
+    # The design check's facts (#206), from the same thread and the whole plan. Two trusted records degrade to a notice
+    # and no record, as in the evaluator's prep: this tool cannot pick one, and a missing record only means the review
+    # reads no design record.
     record, decision = design_record.read_and_stage(load_thread(envelope), scratch, issue, notices)
     if decision is not None:
-        notices.append("%s — the review reads no design record, so no `accept` clears a design thread"
-                       % decision["summary"])
+        notices.append("%s — the review reads no design record" % decision["summary"])
         record, _notes, _decision = design_record.read_record([], issue)
         record = dict(record, body_path=None)
     plan_body = Path(plan["body_path"]).read_text(encoding="utf-8") if plan.get("body_path") else None
@@ -909,8 +908,8 @@ def build_review(issue, repo, scratch_dir, cwd=None, refresh=False, head=None, e
     git_root = ws["path"]
     threads_fact, thread_notices = review_threads.read_threads(repo, pr_facts["number"], git_root, head,
                                                                str(scratch), cwd=cwd, env=env)
-    # A fact only when a plan was read: with none, citation reads `none`, which must not adopt (#206).
-    threads_fact = review_threads.design_clearance(threads_fact, payload["design"] if plan_body is not None else None)
+    # `threads[].design` from the threads alone (#206, #270).
+    threads_fact = review_threads.design_clearance(threads_fact)
     notices.extend(thread_notices)
     payload["review"] = {key: threads_fact.get(key) for key in
                          ("head", "available", "truncated", "viewer", "counts", "untrusted", "next_f",

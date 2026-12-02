@@ -7,6 +7,7 @@ state nor moves a thread's reference commit, and a resolution
 counts only for the viewer or a write+ permission (`read`, `none` and a failed lookup read unresolved).
 """
 
+import inspect
 import io
 import json
 import os
@@ -367,7 +368,6 @@ class SummaryStampTests(unittest.TestCase):
         self.assertEqual(rt.closing_kind(["design-departure:D1"]), "design-summary")
         self.assertEqual(rt.closing_kind(["design:a:x", "design:b:x"], group="design"), "design")
         self.assertEqual(rt.closing_kind(["sensitive:x"], group="sensitive"), "group")
-        self.assertIn("reply asking for a departure", rt.CLOSINGS["design"])
 
 
 class DeriveStateTests(unittest.TestCase):
@@ -4381,38 +4381,55 @@ class DesignStampTests(unittest.TestCase):
 
 
 class DesignClearanceTests(unittest.TestCase):
-    """#206: an `accepted` design thread clears only once a planner revise adopted a revised record."""
+    """#206, #270: `threads[].design` is `{target, summary}` from the threads alone — an `accepted` design thread clears
+    by its state like any other, so no record adoption is read or reported."""
 
     def _fact(self, *threads):
         return {"available": True, "threads": [dict(t) for t in threads]}
 
-    def _design(self, citation, fingerprint):
-        return {"citation": citation, "record": {"fingerprint": fingerprint}}
+    def test_a_design_thread_group_and_summary_carry_only_target_and_summary(self):
+        cases = (
+            ({"flags": ["design:e:a.tsx"], "target": FP, "state": "accepted"}, {"target": FP, "summary": False}),
+            ({"flags": ["design:e:a.tsx", "design:f:a.tsx"], "group": "design", "target": FP, "state": "accepted"},
+             {"target": FP, "summary": False}),
+            ({"flags": ["design-departure:D1"], "target": FP, "summary": "0123456789ab", "state": "accepted"},
+             {"target": FP, "summary": True}),
+            ({"flags": ["design:e:a.tsx"], "target": None, "state": "unreviewed"}, {"target": None, "summary": False}),
+        )
+        for thread, expected in cases:
+            with self.subTest(flags=thread["flags"]):
+                design = rt.design_clearance(self._fact(thread))["threads"][0]["design"]
+                # Exactly these keys: `adopted` is retired (#270), and its absence is the contract.
+                self.assertEqual(design, expected)
+                self.assertNotIn("adopted", design)
 
-    def test_adopted_only_on_a_current_citation_of_another_fingerprint(self):
-        thread = {"flags": ["design:e:a.tsx"], "target": FP, "state": "accepted"}
-        cases = ((self._design("current", FP2), True), (self._design("current", FP), False),
-                 (self._design("revised", FP2), False), (self._design("hold", FP2), False), (None, False),
-                 # The operator's decision on PR #221: a plan that withdrew its target (citation `none`) adopts.
-                 (self._design("none", None), True), (self._design("none", FP2), True))
-        for design, adopted in cases:
-            with self.subTest(design=design):
-                out = rt.design_clearance(self._fact(thread), design)
-                self.assertEqual(out["threads"][0]["design"], {"target": FP, "adopted": adopted, "summary": False})
+    def test_the_clearance_takes_the_threads_alone(self):
+        # #270: no design fact is read, so no plan citation (current, revised, none) can change the result.
+        params = list(inspect.signature(rt.design_clearance).parameters)
+        self.assertEqual(params, ["threads_fact"])
 
-    def test_a_withdrawn_target_adopts_only_a_targeted_thread(self):
-        thread = {"flags": ["design:e:a.tsx"], "target": None, "state": "accepted"}
-        out = rt.design_clearance(self._fact(thread), self._design("none", None))
-        self.assertEqual(out["threads"][0]["design"], {"target": None, "adopted": False, "summary": False})
+    def test_the_state_is_never_changed(self):
+        # The hunk check still governs an accepted design thread: the clearance never touches `state` (#270 risk).
+        for state in ("accepted", "superseded", "changes-requested", "unreviewed"):
+            with self.subTest(state=state):
+                thread = {"flags": ["design:e:a.tsx"], "target": FP, "state": state}
+                self.assertEqual(rt.design_clearance(self._fact(thread))["threads"][0]["state"], state)
+
+    def test_the_design_closing_says_accepting_clears_it(self):
+        closing = rt.CLOSINGS["design"]
+        self.assertIn("accept the thread", closing)
+        self.assertIn("if the build is right as it is", closing)
+        self.assertNotIn("does not clear", closing)
+        self.assertNotIn("departure", closing)
 
     def test_other_threads_carry_none_and_the_input_is_not_mutated(self):
         fact = self._fact({"flags": ["plan:a.py"]})
-        out = rt.design_clearance(fact, self._design("current", FP2))
+        out = rt.design_clearance(fact)
         self.assertIsNone(out["threads"][0]["design"])
         self.assertNotIn("design", fact["threads"][0])
 
     def test_an_absent_fact_stays_absent(self):
-        self.assertEqual(rt.design_clearance({"present": False}, None), {"present": False})
+        self.assertEqual(rt.design_clearance({"present": False}), {"present": False})
 
 class DesignCliTests(unittest.TestCase):
     """#206: `flags` / `pause` refuse a partial set of design inputs, and `pause` needs `--assess` but with

@@ -1924,10 +1924,12 @@ class DesignCheckTests(unittest.TestCase):
         self.assertIn("design-comparison-prompt.md", self.threads)
         self.assertIn("`facts.design` is `null` on an epic-integration PR", self.threads)
 
-    def test_the_design_gate_reads_adopted_from_the_fact(self):
+    def test_the_design_gate_lets_an_accepted_design_thread_clear(self):
+        # #270: an `accepted` design thread or group gates nothing, like any other thread.
+        self.assertNotIn("`threads[].design.adopted`", self.threads)
         for phrase in ("**The design gate** (#206) — **no APPROVE** while `facts.design.check` is `hold`",
-                       "still gates unless `threads[].design.adopted` holds",
-                       "Read `adopted` from the fact, never from reply text.",
+                       "so an `accepted` one — resolved in GitHub, or by the operator's `accept` decision reply — gates "
+                       "nothing (#270)",
                        "`DESIGN_VERDICT_UNREAD` or `DESIGN_TARGET_MISMATCH`",
                        "`uncovered_design` or `unanchored_design`",
                        "The decision-reply set is unchanged"):
@@ -1955,7 +1957,8 @@ class DesignCheckTests(unittest.TestCase):
         s5 = spine[spine.index("## S5 — Verdict"):]
         approve = s5[:s5.index("**COMMENT (soft-reject)**")]
         self.assertIn("the design gate holds nothing", approve)
-        self.assertIn("no `accepted` design thread without `threads[].design.adopted`", approve)
+        self.assertIn("an `accepted` design thread or design group gates nothing, #270", approve)
+        self.assertNotIn("adopted", approve)
         comment = s5[s5.index("**COMMENT (soft-reject)**"):s5.index("Compose the review body")]
         self.assertIn("a design-check hold", comment)
         # #241: the no-fidelity-level hold is named in both, not left to review-threads.md alone.
@@ -1993,21 +1996,24 @@ class DesignCheckTests(unittest.TestCase):
         self.assertIn("**The build does not reach a state** (the product)", shared)
         contract = " ".join((SKILL_DIR.parent / "_shared" / "review-threads.md").read_text(encoding="utf-8").split())
         self.assertIn("Its `full` value holds all eight kinds", contract)
-        self.assertIn("or has **withdrawn** the plan's design target", contract)
+        # #270: an `accepted` design thread clears like any other; record adoption decides no gate.
+        self.assertIn("decides no gate any more", contract)
 
     def test_a_recheck_reruns_a_failed_comparison(self):
         self.assertIn("first re-runs §1 step 7, since the operator may have fixed what failed: from the refreshed prep's "
                       "`facts.design`", self.threads)
         self.assertIn("with the opening run's block (a refreshed prep reads none)", self.threads)
 
-    def test_the_summary_lists_a_gating_accepted_design_thread(self):
+    def test_the_summary_never_lists_an_accepted_design_thread_as_gating(self):
+        # #270: an `accepted` design thread clears, so the order line names none as gating.
         summary = " ".join((SKILL_DIR / "references" / "pr-summary.md").read_text(encoding="utf-8").split())
-        self.assertIn("an `accepted` design thread that still gates (no `threads[].design.adopted`", summary)
+        self.assertNotIn("an `accepted` design thread that still gates", summary)
+        self.assertNotIn("adopted", summary)
 
 
 class DesignDepartureTests(unittest.TestCase):
-    """#241: explained differences post on one summary the operator approves once; an `accepted` summary clears
-    whatever `adopted` reads, at every place the evaluator decides or reports the gate."""
+    """#241: explained differences post on one summary the operator approves once; an `accepted` summary clears, at
+    every place the evaluator decides or reports the gate."""
 
     def setUp(self):
         refs = SKILL_DIR / "references"
@@ -2032,28 +2038,27 @@ class DesignDepartureTests(unittest.TestCase):
                       "`explain` or by design-check step 3.2)",
                       self.threads)
 
-    def test_the_gate_lets_an_accepted_summary_clear_whatever_adopted_reads(self):
+    def test_the_gate_lets_an_accepted_summary_clear(self):
         gate = self.threads[self.threads.index("- **The design gate** (#206)"):self.threads.index("- **Soft-reject**")]
-        self.assertIn("still gates unless `threads[].design.adopted` holds", gate)
-        self.assertIn("**A design summary** (`threads[].design.summary` true, #241) is the one exception: an "
-                      "`accepted` summary gates nothing, whatever `adopted` reads", gate)
-        self.assertIn("A design group (`group: design`, #241) follows the same rule for all its states at once.", gate)
-        self.assertIn("never an accepted summary", gate)
+        self.assertIn("**A design summary** (`threads[].design.summary` true, #241) keeps its rule: an `accepted` "
+                      "summary gates nothing", gate)
+        self.assertIn("and a design group (`group: design`, #241) the same for all its states at once", gate)
+        self.assertNotIn("adopted", gate)
 
     def test_the_spine_approve_condition_exempts_an_accepted_summary(self):
         spine = " ".join((PLAYBOOKS_DIR / "evaluate-spine.md").read_text(encoding="utf-8").split())
         s5 = spine[spine.index("## S5 — Verdict"):]
         approve = s5[:s5.index("**COMMENT (soft-reject)**")]
-        self.assertIn("no `accepted` design thread without `threads[].design.adopted`, a design group's included — bar "
-                      "an `accepted` design summary (`threads[].design.summary` true, #241), which clears whatever "
-                      "`adopted` reads", approve)
+        self.assertIn("an `accepted` design summary (`threads[].design.summary` true, #241) keeps its rule and clears "
+                      "too", approve)
         self.assertIn("`facts.design_departures`", spine)
 
     def test_the_pr_summary_never_lists_an_accepted_summary_as_gating(self):
         summary = " ".join((SKILL_DIR / "references" / "pr-summary.md").read_text(encoding="utf-8").split())
         order = summary[summary.index("**Order:**"):summary.index("Other `accepted` and `fixed` items")]
-        self.assertIn("never an `accepted` design summary — `threads[].design.summary` true, which gates nothing "
-                      "whatever `adopted` reads, #241", order)
+        # #270: no `accepted` design thread, group or summary is listed as gating.
+        self.assertNotIn("`accepted` design", order)
+        self.assertNotIn("adopted", order)
 
     def test_the_summary_body_carries_its_explanations(self):
         self.assertIn("- **A design summary** (`summary` set, #241): one line per explanation in `design.explanations`",

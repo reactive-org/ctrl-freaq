@@ -776,9 +776,10 @@ per [architecture.md §7](docs/architecture.md)'s mapping table).
   `` - `<path>` — <reason> `` line per file `blast_radius.py` reported out of plan) as `facts.out_of_plan`.
   The `design` flag kind (#206, `design:<state-id>:<path>`, stamped ` · target <fingerprint>`) turns each state
   with a difference no explanation covers into a thread, posted at every rigor level, and `design_clearance` sets
-  `threads[].design`: a design thread clears only with a fix the comparison reads as a match (retired
-  `design-matched`), with a departure the next check classifies explained (retired `design-explained`, #241) or,
-  once `accepted`, when a planner revise adopted a revised record or withdrew the plan's target
+  `threads[].design` (`{target, summary}`, from the threads alone): a design thread clears once `accepted`, like any
+  other thread, while its anchored hunk is unchanged (#270, the operator's decision on 2026-12-03: the design record
+  stays as approved), with a fix the comparison reads as a match (retired `design-matched`), or with a departure the
+  next check classifies explained (retired `design-explained`, #241)
   ([`skills/_shared/design-check.md`](skills/_shared/design-check.md) "What the threads do"). Since #241
   `explain` (always `ok`, no `gh` call) stages the comparison's differences beside the explanations — `D<n>` the PR
   body's `## Design departures` and `X<n>` its `## Decided deviations`, both only with `--trusted true` (else the
@@ -794,7 +795,7 @@ per [architecture.md §7](docs/architecture.md)'s mapping table).
   used, stamped ` · target` and ` · summary <12 hex>` (`summary_hash`: the target and the explanations with the
   (state, aspect) pairs they cover, never the comparison's wording), anchored on the first covered state's site,
   else any differing state's, else the first diff file (a `## Plan override` on PR #242). Its hunk check never runs;
-  an `accepted` one clears every listed difference whatever `adopted` reads (`threads[].design.summary`); and it
+  an `accepted` one clears every listed difference (`threads[].design.summary`); and it
   moves — a successor for a changed hash, replacing even an `accepted` one, or retirement `summary-emptied` —
   only on a **settled** run (every recorded state covered, and either no difference at all or every difference
   classified with nothing untrusted dropped),
@@ -1100,7 +1101,7 @@ now the same rule everything else follows rather than an exception.
   and 3.2 the departure classification), and post the unexplained ones as `design` review threads (design groups
   for states on one site) and the explained ones as one design summary; when it runs (`facts.design.check`, the
   block and `facts.design.fidelity.level`), the verdict grammar, the `## Design departures` section, what the
-  threads do and how each clears, and what holds when a step fails. Its step 6 (#237) uploads the build's captures, and a
+  threads do and how each clears (an `accepted` design thread or group clears like any other, #270), and what holds when a step fails. Its step 6 (#237) uploads the build's captures, and a
   repo-path record capture, through one `<!-- design-captures:v1 -->` PR comment before `review-post`, so
   each design root shows both captures side by side.
 
