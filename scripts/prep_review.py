@@ -649,11 +649,11 @@ def write_design_page(design_items, scratch, head, pr_number, explanations=None)
     ``explanations`` is a zero-argument callable returning `review_threads.build_explanations`' rows, called only
     when a design summary is on the page. A page, image or reply that cannot be written (``OSError``), or a template
     that cannot be read or filled (``ValueError``), is ``(None, [REVIEW_COMPARE_PAGE_UNWRITTEN notice])``."""
-    rows = {}
-    if explanations is not None and any(review_threads.summary_keys(i.get("flags") or []) for i in design_items):
-        rows = {row["id"]: row for row in explanations() or [] if row.get("id")}
-    findings = [design_finding(item, rows) for item in design_items]
     try:
+        rows = {}
+        if explanations is not None and any(review_threads.summary_keys(i.get("flags") or []) for i in design_items):
+            rows = {row["id"]: row for row in explanations() or [] if row.get("id")}
+        findings = [design_finding(item, rows) for item in design_items]
         path, ids = compare_page.write_page(scratch / COMPARE_DIR, pr_number, findings)
         approve = scratch / APPROVE_REPLY_NAME
         # Atomic: a symlink planted at the name is replaced, never written through.
