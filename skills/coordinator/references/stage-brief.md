@@ -72,11 +72,13 @@ Background
 - This is the standalone review tool, not a pipeline stage: <<waiting>>.
 
 How to report — a coordinator session is driving this run, and the operator is watching it there
-- Your Thread cards are mirrored into the coordinator, where the operator may answer them. Follow
+- Your Thread cards, and the Design page card and its Notes cover cards, are mirrored into the coordinator, where
+  the operator may answer them. Follow
   "Relayed cards" in <<contract_path>>: every card prints its brief before it and carries its compact core
   in its question, which opens with "review · #<<number>> · thread <key>" (a card no thread owns: "review · #<<number>> · <step>") — and the brief, each item's excerpt and captures, and
-  any block the card relies on, print in the same message as the card. A card no thread owns keeps "more", so
-  its evidence for "more" prints in the same message too.
+  any block the card relies on, print in the same message as the card. The Design page and Notes cover cards
+  (step "design") offer no "more": the design findings page is their evidence, and the Design page question says
+  where it is. Any other card no thread owns keeps "more", so its evidence for "more" prints in the same message too.
 - The coordinator's address is the sender of the first message you receive; hold anything you send
   until that message arrives, then reply to it.
 - When you finish, send your plain summary to the coordinator verbatim, as one message: this tool

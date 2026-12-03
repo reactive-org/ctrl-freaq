@@ -15,10 +15,17 @@ The target is the issue; the PR is the open PR whose head is the checkout's bran
     review     {head, available, truncated, viewer, counts, untrusted, next_f, threads_path} | null (no PR)
     items      [{key, seq, of, id, f, o, origin, url, path, subject, rank, flags, phase, claim,
                  reply_reason, advisory, group, security, root_text_path, link, excerpt, members,
-                 what_to_decide, impact, design, summary, explanations, captures}]  — `design`
+                 what_to_decide, impact, design, summary, explanations, captures, on_page}]  — `design`
                {target, summary} on a design thread or a design summary (#206, #241); `summary` a design
-               summary's hash and `explanations` the explanation ids it approves (#241, else null and []); `captures` on a design item whose counted root carries a captures line (#237): the two
-               captures, staged, and their comparison page (`item_captures` gives the shape), else null
+               summary's hash and `explanations` the explanation ids it approves (#241, else null and []); `captures` on
+               a design item whose counted root carries a captures line (#237): `{state, caption, record, build}`, the
+               two captures staged (`item_captures` gives the shape), else null; `on_page` true exactly when the item's
+               `id` is in `design_page.ids` (#270)
+    design_page  {path, ids, approve_reply_path} | null — the one design findings page (#270): `path`
+               `<scratch>/compare/index.html`, `ids` the thread ids it shows in `items` order (every design item: each
+               design difference, design group and design summary), `approve_reply_path`
+               `<scratch>/reply-design-approved.md`, holding exactly `Build approved in a chat review at <head[:7]>.`;
+               null on --refresh, with no design item, and when the page could not be written
     left_out   {replaced, retired, changes-requested, superseded, accepted, operator_awaiting_resolver}
     phase      the `--phase` value, or null
     pause      {phase, reviews: [{url, created_at, head, body_path}]} | null — null without `--phase`, or when
@@ -46,7 +53,7 @@ holds for the code the operator was shown and no later code (§6, §10). Excerpt
 reads of commits, so the resolver's unpushed work changes nothing they show. Two reads take the working tree: the
 `<!-- ui-prototype -->` block (`design_record.read_block`, as every marker block is read) and a design item's record
 capture named by a repo path (`design_record.copy_capture`). Both are design-stage inputs the build does not edit, so
-an unpushed edit to one would reach the design fact or the comparison page, never a thread's code. A later push that
+an unpushed edit to one would reach the design fact or the design findings page, never a thread's code. A later push that
 moves an accepted hunk supersedes the decision through the reader's hunk-unchanged-since-reply rule. `--refresh --head <sha>` (the
 playbook's closing re-read) keeps the branch check, skips the at-or-ahead-of-head check, and judges at `--head`, which
 must be a commit in the checkout: a missing one would read every pipeline thread as moved (`superseded`) and
@@ -95,10 +102,22 @@ window gets a header recomputed for the lines kept. A multi-file thread (`member
 group, a subject with its riders, #181) gives each member up to `MEMBER_LINES` within the item's budget, and
 lists the rest `elided`.
 
-**Captures** (#237, `item_captures`): a design item's two captures are staged under `<scratch>/captures/<seq>-<key>/`
-and its comparison page written under `<scratch>/compare/<seq>-<key>/`, on the opening run only (`--refresh` fetches
-and stages nothing). A capture it cannot stage is a `REVIEW_CAPTURE_UNSTAGED` notice and a page it cannot write a
-`REVIEW_COMPARE_PAGE_UNWRITTEN` notice; neither stops the run.
+**Captures** (#237, `item_captures`): a design item's two captures are staged under `<scratch>/captures/<seq>-<key>/`,
+on the opening run only (`--refresh` fetches and stages nothing). A capture it cannot stage is a
+`REVIEW_CAPTURE_UNSTAGED` notice; it never stops the run.
+
+**The design findings page** (#270, `design_page`): on the opening run, every design item
+(`review_threads.is_design_flags`) becomes one section of one page, `compare_page.write_page` rendering it from the
+repo's templates into `<scratch>/compare/`: a design difference or group with its captures (a group's first member's),
+its difference and its Decide / Impact lines, a design summary with one row per explanation id its keys name, each with
+its thread and change links. A summary's rows come from `review_threads.build_explanations` over the PR body at the
+PR head, the staged plan and the record's state ids, its departures and decided deviations counted only when the PR
+author is `review.viewer` or the author's association is trusted (`pipelib.trust`; one REST read, `_pr_author_association`,
+made only when a summary is on the page and the author is not the viewer, a failed read untrusted). A capture the page
+cannot show (not an image) leaves its finding on the page with a line saying why. Only a page it cannot write (an
+`OSError` on the page, its images or the approval reply, or a template it cannot read or fill) is the one
+`REVIEW_COMPARE_PAGE_UNWRITTEN` notice, `design_page` null and every `on_page` false: the walk then takes each design
+item on its own `Thread` card.
 
 It writes nothing to GitHub and changes no file, branch or commit in the repo. For a design item it reads the root's
 rendered body (one `gh api` call) and fetches its allowlisted captures. Its one repo write is
@@ -126,7 +145,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import branching  # noqa: E402
-import compare_page  # noqa: E402  (a design item's comparison page, #237)
+import compare_page  # noqa: E402  (the design findings page, #237, #270)
 import design_record  # noqa: E402  (the issue's design record and block, and a design item's captures, #206, #237)
 import doc_catalogue  # noqa: E402  (the `Convention` card's target doc, #257)
 import gh_gather  # noqa: E402
@@ -135,7 +154,7 @@ import plan_parts  # noqa: E402
 import review_threads  # noqa: E402
 import sensitive_paths  # noqa: E402
 import workspace  # noqa: E402
-from pipelib import process, trust  # noqa: E402
+from pipelib import atomic, process, trust  # noqa: E402
 from pipelib.decisions import MARKER_AMBIGUOUS, needs_decision  # noqa: E402
 from pipelib.envelope import emit_needs_decision, emit_ok  # noqa: E402
 from pipelib.thread import load_thread  # noqa: E402
@@ -159,11 +178,15 @@ REVIEW_EXCERPTS_UNAVAILABLE = "REVIEW_EXCERPTS_UNAVAILABLE"
 MARKER_UNTRUSTED = trust.MARKER_UNTRUSTED
 PAUSE_REVIEW_NOT_FOUND = "PAUSE_REVIEW_NOT_FOUND"
 # #237: a design item's capture prep could not stage (a `local` path, an off-allowlist URL, a failed fetch or copy),
-# and a comparison page it could not write. Notices, never a stop: the walk prints the links or paths it has.
+# and (#270) the design findings page it could not write. Notices, never a stop: the walk prints the links or paths it
+# has, and takes each design item on its own `Thread` card when the page is missing.
 REVIEW_CAPTURE_UNSTAGED = "REVIEW_CAPTURE_UNSTAGED"
 REVIEW_COMPARE_PAGE_UNWRITTEN = "REVIEW_COMPARE_PAGE_UNWRITTEN"
 CAPTURES_DIR = "captures"
 COMPARE_DIR = "compare"
+# #270: the `Design page` card's **Build approved** reply, staged beside the page (`design_page.approve_reply_path`).
+APPROVE_REPLY_NAME = "reply-design-approved.md"
+APPROVE_REPLY_TEXT = "Build approved in a chat review at %s."
 # The one option a duplicated plan comment offers: the review tool writes nothing to clear it.
 _DUPLICATE_OPTION = "delete the stale duplicate plan comment(s) in GitHub, then re-run the review"
 
@@ -494,7 +517,7 @@ def item_captures(thread, comment, repo, root, head, pr_url, key, stem, scratch,
     posted before #237, a successor posted with no comparison or one at an older target carries none, and reads
     ``None`` with no notice. Never the table, and never text anyone else wrote.
 
-    Otherwise ``{state, caption, record, build, compare_page}``, each side ``{kind, ref, link, staged_path, error}``.
+    Otherwise ``{state, caption, record, build}``, each side ``{kind, ref, link, staged_path, error}``.
     With ``stage`` (the opening run; the closing re-read passes ``False`` and fetches nothing) each side is staged
     under ``<scratch>/captures/<stem>/``:
 
@@ -509,9 +532,8 @@ def item_captures(thread, comment, repo, root, head, pr_url, key, stem, scratch,
     - ``none`` — nothing to stage.
 
     Each capture it cannot stage (every ``local``, a failed fetch or copy, a capture directory it cannot prepare) is one `REVIEW_CAPTURE_UNSTAGED` notice, and
-    its ``error`` says why (a ``none`` side's too, with no notice). With both sides staged, `compare_page.write_page`
-    writes the item's page under ``<scratch>/compare/<stem>/`` (``compare_page``; a failure is
-    `REVIEW_COMPARE_PAGE_UNWRITTEN`, ``compare_page`` ``None``)."""
+    its ``error`` says why (a ``none`` side's too, with no notice). It writes no page: the one design findings page
+    is :func:`build_items`' (#270)."""
     flags = thread.get("flags") or []
     state = next((review_threads.design_key_state(k) for k in flags if review_threads.design_key_state(k)), None)
     if (state is None or thread.get("origin") != "pipeline" or not comment or not comment.get("marked")
@@ -521,7 +543,7 @@ def item_captures(thread, comment, repo, root, head, pr_url, key, stem, scratch,
     parsed = review_threads.parse_captures_line(body)
     if parsed is None:
         return None, []
-    captures = {"state": state, "caption": review_threads.parse_captures_caption(body), "compare_page": None}
+    captures = {"state": state, "caption": review_threads.parse_captures_caption(body)}
     for side in review_threads.CAPTURE_SIDES:
         kind, ref = parsed[side]["kind"], parsed[side]["ref"]
         captures[side] = {"kind": kind, "ref": ref, "link": _capture_link(kind, ref, pr_url, head),
@@ -576,16 +598,6 @@ def item_captures(thread, comment, repo, root, head, pr_url, key, stem, scratch,
             notices.append("%s: %s (`%s`) %s capture: %s; the walk %s"
                            % (REVIEW_CAPTURE_UNSTAGED, key, state, side, entry["error"],
                               "prints its link" if entry["link"] else "names it by its path"))
-    if captures["record"]["staged_path"] and captures["build"]["staged_path"]:
-        page_dir = scratch / COMPARE_DIR / stem
-        try:
-            _clear_dir(page_dir)
-            captures["compare_page"] = compare_page.write_page(
-                page_dir, state, captures["caption"], captures["record"]["staged_path"],
-                captures["build"]["staged_path"], captures["record"]["link"], captures["build"]["link"])
-        except (OSError, ValueError) as exc:
-            notices.append("%s: %s (`%s`): %s; the walk prints both links"
-                           % (REVIEW_COMPARE_PAGE_UNWRITTEN, key, state, exc))
     return captures, notices
 
 
@@ -603,16 +615,69 @@ def change_link(pr_url, path, rng=None, files=None):
     return review_threads.diff_link(pr_url, path)
 
 
+def design_states(flags):
+    """The state ids a design item's `design:` keys name (`review_threads.design_key_state`), in key order, each
+    once. Pure."""
+    states = []
+    for key in flags or []:
+        state = review_threads.design_key_state(key)
+        if state and state not in states:
+            states.append(state)
+    return states
+
+
+def design_finding(item, explanations=None):
+    """One section of the design findings page (#270), from the item's facts only: its ``id``, ``seq``, ``key``, the
+    states its `design:` keys name, its ``captures``, template lines and links, and — for a design summary (every key
+    `design-departure:`) — one row per explanation id its keys name, from ``explanations`` (``{id: row}``,
+    `review_threads.build_explanations`' rows), ``{id}`` alone for an id with no current entry. ``explanations`` is
+    ``None`` on a difference or group. Pure; ``item`` is not mutated."""
+    ids = review_threads.summary_keys(item.get("flags") or [])
+    rows = None
+    if ids:
+        rows = [dict((explanations or {}).get(i) or {"id": i}) for i in ids]
+    return {"id": item.get("id"), "seq": item["seq"], "key": item["key"],
+            "states": design_states(item.get("flags")), "captures": item.get("captures"),
+            "what_to_decide": item.get("what_to_decide"), "impact": item.get("impact"), "url": item.get("url"),
+            "link": item.get("link"), "explanations": rows}
+
+
+def write_design_page(design_items, scratch, head, pr_number, explanations=None):
+    """``(design_page, notices)`` (#270): one page for ``design_items`` (in `items` order) at
+    ``<scratch>/compare/index.html`` (`compare_page.write_page`) and the `Design page` card's approval reply at
+    ``<scratch>/reply-design-approved.md``, holding exactly ``Build approved in a chat review at <head[:7]>.``.
+    ``explanations`` is a zero-argument callable returning `review_threads.build_explanations`' rows, called only
+    when a design summary is on the page. A page, image or reply that cannot be written (``OSError``), or a template
+    that cannot be read or filled (``ValueError``), is ``(None, [REVIEW_COMPARE_PAGE_UNWRITTEN notice])``."""
+    rows = {}
+    if explanations is not None and any(review_threads.summary_keys(i.get("flags") or []) for i in design_items):
+        rows = {row["id"]: row for row in explanations() or [] if row.get("id")}
+    findings = [design_finding(item, rows) for item in design_items]
+    try:
+        path, ids = compare_page.write_page(scratch / COMPARE_DIR, pr_number, findings)
+        approve = scratch / APPROVE_REPLY_NAME
+        # Atomic: a symlink planted at the name is replaced, never written through.
+        atomic.write_text(approve, APPROVE_REPLY_TEXT % head[:7], prefix=".reply-design-approved-")
+    except (OSError, ValueError) as exc:
+        return None, ["%s: the design findings page could not be written (%s); the walk takes each design item on "
+                      "its own `Thread` card" % (REVIEW_COMPARE_PAGE_UNWRITTEN, exc)]
+    return {"path": path, "ids": ids, "approve_reply_path": str(approve)}, []
+
+
 def build_items(threads, stored, root, head, pr_range, pr_url, scratch, repo=None, stage_captures=True, runner=None,
-                opener=None):
-    """``(items, left_out, notices)`` from `read_threads`' threads and the entries of its ``threads_path`` (same
-    order). Writes each item's root text and excerpts under ``scratch``, and a design item's captures and comparison
-    page (#237, :func:`item_captures`: staged only with ``stage_captures``, ``runner`` / ``opener`` injectable)."""
+                opener=None, pr_number=None, explanations=None):
+    """``(items, left_out, notices, design_page)`` from `read_threads`' threads and the entries of its
+    ``threads_path`` (same order). Writes each item's root text and excerpts under ``scratch``, and a design item's
+    captures (#237, :func:`item_captures`: staged only with ``stage_captures``, ``runner`` / ``opener``
+    injectable). With ``stage_captures`` and a design item, writes the one design findings page
+    (:func:`write_design_page`, ``pr_number`` its title's, ``explanations`` its summary rows' callable) and sets each
+    item's ``on_page``; ``design_page`` is ``None``, and every ``on_page`` false, otherwise."""
     left_out = {key: 0 for key in LEFT_OUT_KEYS}
     notices = []
     if stage_captures:
-        # A best-effort sweep of an earlier run's captures and pages; each item's own directory is cleared again
-        # before it is written (`item_captures`), so a failed sweep never serves a stale file for a listed item.
+        # A best-effort sweep of an earlier run's captures and page; each item's capture directory is cleared again
+        # before it is written (`item_captures`), and `compare_page.write_page` removes an earlier page and images
+        # itself, so a failed sweep never serves a stale file.
         for name in (CAPTURES_DIR, COMPARE_DIR):
             try:
                 _clear_dir(scratch / name)
@@ -705,16 +770,63 @@ def build_items(threads, stored, root, head, pr_range, pr_url, scratch, repo=Non
             # `[]` on any other item.
             "summary": thread.get("summary"),
             "explanations": review_threads.summary_keys(flags) if thread.get("summary") else [],
-            # #237: a design root's two captures, staged, and their comparison page (`item_captures`); `None` on any
-            # other item, and on a design root with no captures line.
+            # #237: a design root's two captures, staged (`item_captures`); `None` on any other item, and on a design
+            # root with no captures line.
             "captures": captures,
+            # #270: whether the design findings page shows this item (set below, once the page is written).
+            "on_page": False,
             "root_text_path": str(root_text_path),
             # The change in the Files view (#245, `change_link`); `url` above is the thread's root comment.
             "link": change_link(pr_url, anchor_path, rng, files) if path else None,
             "excerpt": excerpt,
             "members": members,
         }, **template_lines(thread, comments[0] if comments else None)))
-    return items, left_out, notices
+    design_page = None
+    design_items = [item for item in items if review_threads.is_design_flags(item["flags"])]
+    if stage_captures and design_items:
+        design_page, page_notices = write_design_page(design_items, scratch, head, pr_number, explanations)
+        notices.extend(page_notices)
+        if design_page is not None:
+            on_page, shown = set(design_page["ids"]), {id(item) for item in design_items}
+            for item in items:
+                item["on_page"] = id(item) in shown and item["id"] in on_page
+    return items, left_out, notices, design_page
+
+
+def _pr_author_association(repo, pr, cwd, env=None):
+    """The PR author's ``author_association`` (REST — ``gh pr view --json`` has no PR-level field), or ``None`` on a
+    failed, empty or ``null`` read, which the caller reads as untrusted (fail closed). Modelled on
+    ``prep_evaluator._fetch_pr_author_association``."""
+    result = process.run(["gh", "api", "repos/%s/pulls/%s" % (repo, pr), "--jq", ".author_association"], cwd=cwd,
+                         env=env)
+    if result.returncode != 0:
+        return None
+    value = (result.stdout or "").strip()
+    return value if value and value != "null" else None
+
+
+def summary_explanations(pr_facts, plan_body, record, viewer, repo, cwd=None, env=None):
+    """A zero-argument callable returning a design summary's explanation rows (#270):
+    `review_threads.build_explanations` over the PR body at the PR head (``pr_facts``' ``body``, or the file at its
+    ``body_path`` when spilled; an unreadable one reads as empty), the staged plan and the record's state ids, with the
+    evaluator's ``trusted`` rule — the PR author is ``viewer``, else the author's association is trusted
+    (`pipelib.trust.is_trusted`, :func:`_pr_author_association`, read only on this path; a failed read is untrusted).
+    Its notice is not forwarded: the page shows an untrusted body's departures as ids to read on the thread."""
+    def read():
+        body = pr_facts.get("body")
+        if body is None and pr_facts.get("body_path"):
+            try:
+                body = Path(pr_facts["body_path"]).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                body = ""
+        author = (pr_facts.get("author") or {}).get("login")
+        trusted = bool(author and viewer and author == viewer)
+        if not trusted:
+            trusted = trust.is_trusted(_pr_author_association(repo, pr_facts["number"], cwd, env))
+        recorded = [st.get("id") for st in (record or {}).get("states") or [] if isinstance(st, dict) and st.get("id")]
+        rows, _notices, _dropped = review_threads.build_explanations(body or "", plan_body or "", recorded, trusted)
+        return rows
+    return read
 
 
 # ---------------------------------------------------------------------------
@@ -870,6 +982,7 @@ def build_review(issue, repo, scratch_dir, cwd=None, refresh=False, head=None, e
         "plan": plan,
         "review": None,
         "items": [],
+        "design_page": None,
         "left_out": {key: 0 for key in LEFT_OUT_KEYS},
         "phase": phase,
         # `block` is read at the asserted worktree, and is `null` on --refresh (which reads no checkout).
@@ -930,9 +1043,11 @@ def build_review(issue, repo, scratch_dir, cwd=None, refresh=False, head=None, e
     if error is not None:
         notices.append("%s: the PR's diff could not be read (%s); every excerpt reads `unread`"
                        % (REVIEW_EXCERPTS_UNAVAILABLE, error))
-    payload["items"], payload["left_out"], item_notices = build_items(
+    payload["items"], payload["left_out"], item_notices, payload["design_page"] = build_items(
         threads, stored, git_root, head, (merge_base, error), pr_facts["url"], scratch, repo=repo,
-        stage_captures=not refresh, runner=runner, opener=opener)
+        stage_captures=not refresh, runner=runner, opener=opener, pr_number=pr_facts["number"],
+        explanations=summary_explanations(pr_facts, plan_body, record, threads_fact.get("viewer"), repo, cwd=cwd,
+                                          env=env))
     notices.extend(item_notices)
     return payload, notices, None
 

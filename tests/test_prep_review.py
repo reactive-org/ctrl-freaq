@@ -262,6 +262,9 @@ class PrepSandboxTestCase(unittest.TestCase):
         self.gather = (0, {"status": "ok", "title": "Review threads", "notices": []})
         self.pr_head = self.head
         self.branch = BRANCH
+        # #270: the PR author (the viewer `_page` reports is `me`) and body a design summary's rows read.
+        self.pr_author = "me"
+        self.pr_body = ""
 
     def _git(self, cwd, *args):
         return gitsandbox._run_git(list(args), cwd=cwd)
@@ -282,7 +285,16 @@ class PrepSandboxTestCase(unittest.TestCase):
 
     def _pr_facts(self, number, repo, scratch_dir=None, cwd=None, **_kw):
         return ({"number": number, "url": PR_URL, "headRefName": self.branch, "baseRefName": "main",
-                 "headRefOid": self.pr_head, "state": "OPEN"}, [], None)
+                 "headRefOid": self.pr_head, "state": "OPEN", "author": {"login": self.pr_author},
+                 "body": self.pr_body}, [], None)
+
+    def _plan_thread(self, *comments):
+        """A gather envelope whose inline thread holds ``(association, body)`` comments."""
+        thread = [{"id": "N%d" % i, "databaseId": i, "author": {"login": "u%d" % i}, "authorAssociation": assoc,
+                   "body": body, "createdAt": "2026-10-28T00:00:00Z", "url": "%s#c%d" % (PR_URL, i)}
+                  for i, (assoc, body) in enumerate(comments, 1)]
+        self.gather = (0, {"status": "ok", "title": "t", "notices": [], "thread_mode": "inline",
+                           "thread": json.dumps(thread)})
 
     def _build(self, refresh=False, head=None, cwd=None, phase=None):
         self._answer(["pr", "list", "--repo", "o/r", "--head", self.branch, "--state", "open", "--json",
@@ -952,14 +964,6 @@ class PrLookupTests(PrepSandboxTestCase):
         self.assertEqual(forwarded, decision)
         attach.assert_not_called()
 
-    def _plan_thread(self, *comments):
-        """A gather envelope whose inline thread holds ``(association, body)`` comments."""
-        thread = [{"id": "N%d" % i, "databaseId": i, "author": {"login": "u%d" % i}, "authorAssociation": assoc,
-                   "body": body, "createdAt": "2026-10-28T00:00:00Z", "url": "%s#c%d" % (PR_URL, i)}
-                  for i, (assoc, body) in enumerate(comments, 1)]
-        self.gather = (0, {"status": "ok", "title": "t", "notices": [], "thread_mode": "inline",
-                           "thread": json.dumps(thread)})
-
     def test_the_plan_is_staged_when_present(self):
         self._plan_thread(("OWNER", "<!-- implementation-plan:v1 -->\nplan\n"))
         payload, notices, _ = self._build()
@@ -1075,8 +1079,8 @@ class _Response:
         pass
 
 
-class CaptureTests(PrepSandboxTestCase):
-    """#237 phase 2: a design item's two captures, read from its root's captures line, staged, and their page."""
+class _CaptureCase(PrepSandboxTestCase):
+    """The fakes and helpers the capture and design-page tests share."""
 
     BASE_FILES = dict(PrepSandboxTestCase.BASE_FILES, **{"design/empty.png": "PNG-RECORD"})
     ATTACH = "https://github.com/user-attachments/assets/0f1e2d3c-build"
@@ -1117,6 +1121,22 @@ class CaptureTests(PrepSandboxTestCase):
     def _item(self, payload):
         return next(i for i in payload["items"] if i["key"] == "F7")
 
+    def _page_text(self, payload):
+        self.assertIsNotNone(payload["design_page"])
+        page = Path(payload["design_page"]["path"])
+        self.assertEqual(page, self.scratch / "compare" / "index.html")
+        return page.read_text(encoding="utf-8")
+
+    def _section(self, text, stem):
+        match = re.search(r'<section class="finding" data-finding="%s">(.*?)</section>' % re.escape(stem), text, re.S)
+        self.assertIsNotNone(match, stem)
+        return match.group(1)
+
+
+class CaptureTests(_CaptureCase):
+    """#237 phase 2: a design item's two captures, read from its root's captures line, staged; #270: shown on the one
+    design findings page."""
+
     def test_a_path_record_and_an_uploaded_build_stage_and_get_a_page(self):
         body, root = self._design_root({"kind": "path", "ref": "design/empty.png"},
                                        {"kind": "url", "ref": self.ATTACH})
@@ -1140,11 +1160,12 @@ class CaptureTests(PrepSandboxTestCase):
         self.assertEqual(Path(build["staged_path"]).read_bytes(), b"PNG-BUILD")
         for side in (record, build):
             self.assertEqual(Path(side["staged_path"]).parent, self.scratch / "captures" / "1-F7")
-        page = Path(captures["compare_page"])
-        self.assertEqual(page, self.scratch / "compare" / "1-F7" / "index.html")
-        html_text = page.read_text(encoding="utf-8")
-        self.assertIn('src="record.png"', html_text)
-        self.assertIn('src="build.png"', html_text)
+        self.assertNotIn("compare_page", captures)
+        self.assertTrue(self._item(payload)["on_page"])
+        html_text = self._page_text(payload)
+        self.assertIn('src="1-F7-record.png"', html_text)
+        self.assertIn('src="1-F7-build.png"', html_text)
+        self.assertEqual((self.scratch / "compare" / "1-F7-build.png").read_bytes(), b"PNG-BUILD")
         self.assertIn("the empty state shows no illustration", html_text)
 
     def test_a_local_build_is_never_read_and_is_a_notice(self):
@@ -1159,7 +1180,11 @@ class CaptureTests(PrepSandboxTestCase):
         captures = self._item(payload)["captures"]
         self.assertIsNone(captures["build"]["staged_path"])
         self.assertIsNone(captures["build"]["link"])
-        self.assertIsNone(captures["compare_page"])
+        self.assertNotIn("compare_page", captures)
+        # The record alone is on the page; the build is named with its reason.
+        section = self._section(self._page_text(payload), "1-F7")
+        self.assertIn('src="1-F7-record.png"', section)
+        self.assertIn("Build not shown: a local path", section)
         self.assertTrue(all(str(local) not in str(c.args[0]) for c in copied.call_args_list))
         self.assertEqual(self.runner_calls, [])  # no url side: no rendered read
         self.assertEqual(self.opened, [])
@@ -1261,11 +1286,17 @@ class CaptureTests(PrepSandboxTestCase):
         self.rendered = (body, "")
         self.threads = [_thread("D", [root], path="src/a.txt", subject="FILE", line=None, start=None)]
         payload, notices, _ = self._build(refresh=True, head=self.head)
-        captures = self._item(payload)["captures"]
-        self.assertEqual((captures["record"]["staged_path"], captures["build"]["staged_path"],
-                          captures["compare_page"]), (None, None, None))
+        item = self._item(payload)
+        captures = item["captures"]
+        self.assertEqual((captures["record"]["staged_path"], captures["build"]["staged_path"]), (None, None))
+        self.assertNotIn("compare_page", captures)
         self.assertEqual(captures["build"]["link"], self.ATTACH)
         self.assertEqual((self.runner_calls, self.opened, notices), ([], [], []))
+        # #270: no page on the closing re-read.
+        self.assertIsNone(payload["design_page"])
+        self.assertFalse(item["on_page"])
+        self.assertFalse((self.scratch / "compare").exists())
+        self.assertFalse((self.scratch / pr.APPROVE_REPLY_NAME).exists())
 
     def test_the_staged_suffix_comes_from_the_url_fetched(self):
         # No usable content type: the signed src's `.png` names the file, not the suffixless attachment URL.
@@ -1277,7 +1308,8 @@ class CaptureTests(PrepSandboxTestCase):
         payload, notices, _ = self._build()
         captures = self._item(payload)["captures"]
         self.assertEqual(Path(captures["build"]["staged_path"]).name, "build.png")
-        self.assertIsNotNone(captures["compare_page"])
+        self.assertNotIn("compare_page", captures)
+        self.assertIn('src="1-F7-build.png"', self._page_text(payload))
         self.assertEqual(notices, [])
 
     def test_a_capture_directory_that_cannot_be_prepared_is_a_notice_not_a_stop(self):
@@ -1289,8 +1321,8 @@ class CaptureTests(PrepSandboxTestCase):
             payload, notices, decision = self._build()
         self.assertIsNone(decision)
         captures = self._item(payload)["captures"]
-        self.assertEqual((captures["record"]["staged_path"], captures["build"]["staged_path"],
-                          captures["compare_page"]), (None, None, None))
+        self.assertEqual((captures["record"]["staged_path"], captures["build"]["staged_path"]), (None, None))
+        self.assertNotIn("compare_page", captures)
         self.assertIn("could not be prepared", captures["build"]["error"])
         self.assertEqual([n.split(":")[0] for n in notices], [pr.REVIEW_CAPTURE_UNSTAGED] * 2)
         self.assertEqual(self.opened, [])
@@ -1313,20 +1345,25 @@ class CaptureTests(PrepSandboxTestCase):
         self.assertIn("never read", second["build"]["error"])
         self.assertEqual([n.split(":")[0] for n in notices], [pr.REVIEW_CAPTURE_UNSTAGED] * 2)
 
-    def test_a_staged_capture_the_page_cannot_show_is_a_page_notice(self):
+    def test_a_staged_capture_the_page_cannot_show_stays_on_the_page_with_a_reason(self):
         self.content_type = "application/pdf"
         body, root = self._design_root({"kind": "path", "ref": "design/empty.png"},
                                        {"kind": "url", "ref": self.ATTACH})
         self.rendered = (body, "")
         self.threads = [_thread("D", [root], path="src/a.txt", subject="FILE", line=None, start=None)]
         payload, notices, _ = self._build()
-        captures = self._item(payload)["captures"]
-        self.assertTrue(captures["build"]["staged_path"].endswith("build.pdf"))
-        self.assertIsNone(captures["compare_page"])
-        self.assertEqual([n.split(":")[0] for n in notices], [pr.REVIEW_COMPARE_PAGE_UNWRITTEN])
-        self.assertFalse((self.scratch / "compare" / "1-F7" / "index.html").exists())
+        item = self._item(payload)
+        self.assertTrue(item["captures"]["build"]["staged_path"].endswith("build.pdf"))
+        self.assertEqual(notices, [])
+        self.assertTrue(item["on_page"])
+        section = self._section(self._page_text(payload), "1-F7")
+        self.assertIn('src="1-F7-record.png"', section)
+        self.assertNotIn("1-F7-build", section)
+        self.assertIn("Build not shown: the staged capture is a `.pdf` file", section)
+        self.assertEqual(sorted(p.name for p in (self.scratch / "compare").iterdir()),
+                         ["1-F7-record.png", "index.html"])
 
-    def test_two_design_items_get_their_own_directories(self):
+    def test_two_design_items_share_the_one_page(self):
         body7, root7 = self._design_root({"kind": "path", "ref": "design/empty.png"},
                                          {"kind": "url", "ref": self.ATTACH})
         body8, root8 = self._design_root({"kind": "path", "ref": "design/empty.png"},
@@ -1336,21 +1373,149 @@ class CaptureTests(PrepSandboxTestCase):
         self.threads = [_thread("D7", [root7], path="src/a.txt", subject="FILE", line=None, start=None),
                         _thread("D8", [root8], path="src/a.txt", subject="FILE", line=None, start=None)]
         payload, notices, _ = self._build()
-        pages = [i["captures"]["compare_page"] for i in payload["items"]]
-        self.assertEqual(len(set(pages)), 2)
-        self.assertEqual(sorted(Path(p).parent.name for p in pages), ["1-F7", "2-F8"])
+        self.assertEqual(payload["design_page"]["ids"], ["D7", "D8"])
+        self.assertEqual([i["on_page"] for i in payload["items"]], [True, True])
+        text = self._page_text(payload)
+        for stem in ("1-F7", "2-F8"):
+            self.assertIn('src="%s-record.png"' % stem, self._section(text, stem))
+        self.assertEqual(text.count("<section "), 2)
 
     def test_a_re_run_clears_an_earlier_runs_pages(self):
         stale = self.scratch / "compare" / "9-F9"
         stale.mkdir(parents=True)
         (stale / "index.html").write_text("stale", encoding="utf-8")
+        stale_image = self.scratch / "compare" / "9-F9-record.png"
+        stale_image.write_bytes(b"old")
         body, root = self._design_root({"kind": "path", "ref": "design/empty.png"},
                                        {"kind": "url", "ref": self.ATTACH})
         self.rendered = (body, "")
         self.threads = [_thread("D", [root], path="src/a.txt", subject="FILE", line=None, start=None)]
-        self._build()
+        payload, _notices, _ = self._build()
         self.assertFalse(stale.exists())
+        self.assertFalse(stale_image.exists())
         self.assertEqual(self.opened, [self.ATTACH])
+        self.assertNotIn("stale", self._page_text(payload))
+
+
+class DesignPageTests(_CaptureCase):
+    """#270: the one design findings page, its `design_page` fact and each item's `on_page`."""
+
+    RECORD = ("<!-- ux-design:v1 -->\nPrototype: p\n\n## States\n- `empty` — e — capture: c.png\n"
+              "- `error` — r — capture: e.png\n\nApproval: approved 2026-11-10\n")
+    PLAN = ("<!-- implementation-plan:v1 -->\n## UI decisions\n\n"
+            "- The empty state has no art in `empty` — DEVIATION (agreed 2026-11-20): the shared art is late\n")
+    BODY = "Fixes #171\n\n## Design departures\n- D1 · `empty` · copy — shorter copy — reason: it fits\n"
+
+    def _summary_root(self, f=8, ids=("D1", "U1")):
+        return _comment(rt.stamp_root(f, self.head, "src/a.txt", "line", 1, 2,
+                                      ["design-departure:%s" % i for i in ids], "**What to decide:** the departures",
+                                      target="abcdef123456", summary="aaaaaaaaaaaa", pr_url=PR_URL),
+                        url="https://github.com/o/r/pull/5#discussion_r790")
+
+    def _three_threads(self):
+        body, root = self._design_root({"kind": "path", "ref": "design/empty.png"}, {"kind": "url", "ref": self.ATTACH})
+        self.rendered = (body, "")
+        plan_root = self._root(9, ["plan:src/a.txt"], url="https://github.com/o/r/pull/5#discussion_r791")
+        self.threads = [_thread("D", [root], path="src/a.txt", subject="FILE", line=None, start=None),
+                        _thread("S", [self._summary_root()], path="src/a.txt", line=2, start=1),
+                        _thread("P", [plan_root], path="src/a.txt", line=42, start=40)]
+
+    def test_the_page_covers_every_design_item_a_summary_included_and_no_other(self):
+        self._three_threads()
+        payload, notices, decision = self._build()
+        self.assertIsNone(decision)
+        by_id = {i["id"]: i for i in payload["items"]}
+        self.assertEqual(payload["design_page"]["ids"], [i["id"] for i in payload["items"] if i["id"] in ("D", "S")])
+        self.assertEqual((by_id["D"]["on_page"], by_id["S"]["on_page"], by_id["P"]["on_page"]), (True, True, False))
+        self.assertTrue(all("compare_page" not in (i["captures"] or {}) for i in payload["items"]))
+        text = self._page_text(payload)
+        self.assertIn("Design findings — PR #5", text)
+        self.assertEqual(text.count("<section "), 2)
+        self.assertIn("— Design summary</h2>", text)
+
+    def test_an_item_whose_captures_did_not_stage_is_on_the_page_with_text_and_links(self):
+        root = _comment(rt.stamp_root(7, self.head, "src/a.txt", "file", None, None, ["design:empty:src/a.txt"],
+                                      "**What to decide:** whether it is right", target="abcdef123456",
+                                      pr_url=PR_URL), url=self.ROOT_URL)
+        self.threads = [_thread("D", [root], path="src/a.txt", subject="FILE", line=None, start=None)]
+        payload, notices, _ = self._build()
+        item = self._item(payload)
+        self.assertIsNone(item["captures"])
+        self.assertTrue(item["on_page"])
+        section = self._section(self._page_text(payload), "1-F7")
+        self.assertIn("<h2>F7 — Design state empty</h2>", section)
+        self.assertIn("The thread carries no captures", section)
+        self.assertIn("<strong>Decide:</strong> whether it is right", section)
+        self.assertIn('href="%s"' % self.ROOT_URL, section)
+        self.assertIn('href="%s' % item["link"], section)
+        self.assertNotIn("<img", section)
+
+    def test_a_page_that_cannot_be_written_is_one_notice_and_no_page(self):
+        self._three_threads()
+        with mock.patch.object(pr.compare_page, "TEMPLATE_DIR", self.scratch / "no-templates"):
+            payload, notices, decision = self._build()
+        self.assertIsNone(decision)
+        self.assertIsNone(payload["design_page"])
+        self.assertFalse(any(i["on_page"] for i in payload["items"]))
+        self.assertEqual([n.split(":")[0] for n in notices], [pr.REVIEW_COMPARE_PAGE_UNWRITTEN])
+        self.assertFalse((self.scratch / pr.APPROVE_REPLY_NAME).exists())
+
+    def test_no_design_item_is_no_page(self):
+        self.threads = [_thread("P", [self._root(9, ["plan:src/a.txt"])], path="src/a.txt", line=42, start=40)]
+        payload, notices, _ = self._build()
+        self.assertIsNone(payload["design_page"])
+        self.assertFalse(payload["items"][0]["on_page"])
+        self.assertFalse((self.scratch / "compare").exists())
+
+    def test_the_approval_reply_holds_exactly_the_line_with_the_heads_seven_characters(self):
+        self._three_threads()
+        payload, _notices, _ = self._build()
+        path = Path(payload["design_page"]["approve_reply_path"])
+        self.assertEqual(path, self.scratch / "reply-design-approved.md")
+        self.assertEqual(path.read_text(encoding="utf-8"),
+                         "Build approved in a chat review at %s." % self.head[:7])
+
+    def _summary_section(self, payload):
+        stem = next("%d-%s" % (i["seq"], i["key"]) for i in payload["items"] if i["id"] == "S")
+        return self._section(self._page_text(payload), stem)
+
+    def _summary_only(self):
+        self._plan_thread(("OWNER", self.PLAN), ("OWNER", self.RECORD))
+        self.pr_body = self.BODY
+        self.threads = [_thread("S", [self._summary_root()], path="src/a.txt", line=2, start=1)]
+
+    def test_a_viewer_authored_pr_lists_its_departures_without_reading_the_association(self):
+        self._summary_only()
+        with mock.patch.object(pr, "_pr_author_association", wraps=pr._pr_author_association) as read:
+            payload, _notices, _ = self._build()
+        read.assert_not_called()
+        section = self._summary_section(payload)
+        self.assertIn("<tr><td>D1</td><td>PR body: design departure</td><td><code>empty</code></td>"
+                      "<td>shorter copy</td><td>it fits</td></tr>", section)
+        self.assertIn("<tr><td>U1</td><td>plan: agreed UI deviation</td>", section)
+
+    def test_a_trusted_association_lists_the_departures(self):
+        self._summary_only()
+        self.pr_author = "someone"
+        self._answer(["api", "repos/o/r/pulls/5", "--jq", ".author_association"], text="MEMBER\n")
+        payload, _notices, _ = self._build()
+        self.assertIn("<td>shorter copy</td><td>it fits</td>", self._summary_section(payload))
+
+    def test_an_untrusted_or_unread_association_shows_only_the_plans_ids(self):
+        for answer in ("NONE\n", None):
+            with self.subTest(association=answer):
+                self.entries = []
+                self._summary_only()
+                self.pr_author = "someone"
+                if answer is not None:
+                    self._answer(["api", "repos/o/r/pulls/5", "--jq", ".author_association"], text=answer)
+                # With no answer the shim misses: a failed read, untrusted.
+                payload, notices, _ = self._build()
+                section = self._summary_section(payload)
+                self.assertIn('<tr><td>D1</td><td colspan="4">Read it on the thread.</td></tr>', section)
+                self.assertNotIn("shorter copy", section)
+                self.assertIn("<tr><td>U1</td><td>plan: agreed UI deviation</td>", section)
+                self.assertFalse(any(n.startswith(rt.DESIGN_DEPARTURES_UNTRUSTED) for n in notices), notices)
 
 
 class CliTests(unittest.TestCase):

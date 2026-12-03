@@ -50,6 +50,13 @@ class ContractTests(unittest.TestCase):
         # The coordinator's routine close is carved out of "removing a worktree" (#113), not deleted from it.
         self.assertIn("the coordinator's routine close of a worktree whose PR merged (or whose issue closed)",
                       self.text)
+        # #270: the review tool's design step adds two consent cards beside its Thread card.
+        self.assertIn("the review tool's `Design page` card (`header: \"Design page\"`, the same playbook's §2b, #270)",
+                      self.text)
+        self.assertIn("and its `Notes cover` cards (`header: \"Notes cover\"`), which pick the findings a Changes "
+                      "required's notes cover", self.text)
+        self.assertIn("A card that recommends nothing — the review tool's `Thread`, `Design page` and `Notes cover` "
+                      "cards", self.text)
 
     def test_an_operator_task_card_always_renders(self):
         self.assertIn("**An operator-task card always renders.**", self.text)
@@ -162,27 +169,40 @@ class ContractTests(unittest.TestCase):
         self.assertIn("the code behind every link a block showed", more)
 
     def test_the_review_thread_card_is_the_one_exception(self):
-        # #264: the review tool's Thread card prints its evidence before it, so it drops three rules; no other card does.
-        heading = "## The review tool's `Thread` card — the one exception"
+        # #264: the review tool's Thread card prints its evidence before it, so it drops three rules. #270: its
+        # Design page and Notes cover cards have the page as their evidence, so they drop rules 1 and 3; rule 2 does
+        # not arise. No other card does.
+        heading = "## The review tool's walk cards — the one exception"
         self.assertIn(heading, self.text)
+        self.assertNotIn("The review tool's `Thread` card — the one exception", self.text)
         self.assertLess(self.text.index("## More context"), self.text.index(heading))
         self.assertLess(self.text.index(heading), self.text.index("## Honest options"))
         section = self.text[self.text.index(heading):self.text.index("## Honest options")]
-        self.assertIn("prints its evidence before the card on every ask", section)
-        for rule in ("**The compact core's \"more\" line**", "**The gist-and-link rule for a block that pastes code at "
-                     "an anchor**", "**\"More context\".**"):
+        self.assertIn("The review tool's `Thread` card (`skills/review/playbooks/review-flow.md` §2) prints its evidence "
+                      "before the card on every ask", section)
+        self.assertIn("So three rules above do not apply to it:", section)
+        for rule in ("**The compact core's \"more\" line**",
+                     "**The gist-and-link rule for a block that pastes code at an anchor**", "**\"More context\".**"):
             self.assertIn(rule, section)
         self.assertIn("`The change is shown above.`", section)
         self.assertIn("It is never mapped to a decision.", section)
+        # The Design page and Notes cover cards: rules 1 and 3, never rule 2.
+        self.assertIn("The review tool's `Design page` card and its `Notes cover` cards (the same playbook's §2b, #270) "
+                      "have the design findings page as their evidence", section)
+        self.assertIn("So rules 1 and 3 do not apply to them: no `Answer \"more\"` line (the `Design page` question "
+                      "names the page instead", section)
+        self.assertIn("text typed in Other is discussion, after which the same card is re-asked", section)
+        self.assertIn("Rule 2 does not arise: they paste no code.", section)
         self.assertIn("Every other card keeps all three rules, the review session's own `Convention` card", section)
-        # Each relaxed rule points at the section.
-        pointer = "(\"The review tool's `Thread` card — the one exception\")"
-        self.assertIn('`Answer "more" in Other for the evidence.` — on every card but the review tool\'s `Thread` card '
+        # Each relaxed rule points at the section; the gist-and-link one stays the Thread card's alone.
+        pointer = "(\"The review tool's walk cards — the one exception\")"
+        self.assertIn('`Answer "more" in Other for the evidence.` — on every card but the review tool\'s walk cards '
                       + pointer, self.text)
         self.assertIn("— except on the review tool's `Thread` card, whose script-cut excerpt prints before it " + pointer,
                       self.text)
         self.assertNotIn("in full", section)
-        self.assertIn("The review tool's `Thread` card is the one card this does not apply to " + pointer, self.text)
+        self.assertIn("The review tool's walk cards are the one set of cards this does not apply to " + pointer,
+                      self.text)
 
     def test_the_genuine_choice_test_and_the_reasoned_recommendation(self):
         self.assertIn('**Each option needs a "pick this when …"**', self.text)

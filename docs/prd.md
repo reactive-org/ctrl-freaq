@@ -672,10 +672,15 @@ replies in review threads and follow-up issues through the drafter.
   from the thread root's script-written captures line (a root the reader counted, never text anyone else wrote),
   stages each — an uploaded image fetched only from the attachment hosts the design check already allows, a
   repo-path capture copied from the checkout, a path local to another machine never read; one it cannot stage is
-  a notice, never a stop — and writes a local side-by-side comparison page with **Flip** and **Overlay** controls
-  (a stdlib script; the session never writes the page). The walk opens the page in the host's browser pane where
-  the session has one, else prints its path and both captures' links; the item's card is unchanged, and its
-  Accept approves the build as it is and clears the design thread (#270). A non-security
+  a notice, never a stop. Prep then writes one local page for every design finding (#270) — each design
+  difference, design group and design summary, its captures side by side with **Flip** and **Overlay** controls —
+  rendered from template files in the repo by a stdlib script; the session never writes the page. At the first
+  design finding the page shows, the walk opens it once in the host's browser pane where the session has one, else
+  prints its path, and asks one consent card for all of them, answered **Build approved** or **Changes required**:
+  Build approved posts an accept on each of their threads, which clears each (#270); Changes required takes the
+  operator's notes and the findings they cover, posting them as a change request on those threads and the approval
+  on the rest — still one decision reply per thread. A design finding the page could not show keeps its own card,
+  with its captures' links, whose Accept approves the build as it is and clears the design thread. A non-security
   item's answers are Accept, Changes required, File as follow-up and Skip for now; a security item's are Changes required, Dismiss, File as follow-up and Skip for now, with no
   Accept. Each answer posts at once as a decision reply in the thread, pinned to the PR head the
   operator was shown; File as follow-up files one issue through the drafter and records the thread

@@ -21,14 +21,16 @@ reviewed and why — the issue (`[#<N> <title>](<facts.issue.url>)`), the PR (`[
 kinds, and which deserve the most attention (a security finding or design difference first; the gating items ahead of
 an advisory batch, which holds no approval). Every notice follows (`REVIEW_THREADS_TRUNCATED`,
 `REVIEW_EXCERPTS_UNAVAILABLE`, `THREAD_PERMISSION_UNAVAILABLE`, `MARKER_UNTRUSTED`, `PAUSE_REVIEW_NOT_FOUND`,
-`REVIEW_CAPTURE_UNSTAGED`, `REVIEW_COMPARE_PAGE_UNWRITTEN`), since each qualifies what follows. In **phase mode**
+`REVIEW_CAPTURE_UNSTAGED`, `REVIEW_COMPARE_PAGE_UNWRITTEN` — every design item then takes its own `Thread` card), since each qualifies what follows. In **phase mode**
 (`facts.phase` set) the phase review's bodies come next, each verbatim under the heading `Phase review — phase <P>`:
 context that asks for no decision and gets no card. A resolver may still be building beside this session (#257): its later pushes change nothing this review records or what prep staged, all judged at `<head>`, but discussion reads the shared checkout (§2 step 5), which may already hold the resolver's later work: when an answer turns on code the PR head may not carry, say so. Then the **agenda**,
-one line per item, `<seq>. <key> · <path> — <its kind>`, the kind from its rank in plain words: a security finding · a design difference (the build shows a recorded state differently from the approved design) · a design summary (the departures from the approved design the build declared, or the plan or the operator agreed, to approve at once) · a review-level raise (a sensitive path, or the blast-radius judgment) · a plan deviation · a file the plan never named · a thread no pipeline flag names (your own, answered, or the pipeline's re-post of one) · the routine batch.
+one line per item, `<seq>. <key> · <path> — <its kind>`, the kind from its rank in plain words: a security finding · a design difference (the build shows a recorded state differently from the approved design) · a design summary (the departures from the approved design the build declared, or the plan or the operator agreed, to approve at once) · a review-level raise (a sensitive path, or the blast-radius judgment) · a plan deviation · a file the plan never named · a thread no pipeline flag names (your own, answered, or the pipeline's re-post of one) · the routine batch. The items whose `on_page` is true share one line instead, at the first one's place: `<keys> · the design findings — one page, one card`, `<keys>` their keys in `items` order (§2b).
 
 ## 2. Each item
 
-In `items` order, one item at a time. Hold a tally for the summary: each item's answer, or its refusal.
+In `items` order, one item at a time. Hold a tally for the summary: each item's answer, or its refusal. The first
+item whose `on_page` is true runs §2b instead, for every on-page item at once; a later on-page item is already
+answered there, so skip it. Every other item — a design item the page does not show included — takes steps 1–6.
 
 1. **Heading:** `### <key> · <path> · <seq> of <of>`.
 2. **The summary** — one paragraph saying what the finding is (its kind), what triggered it (the item's flags and its
@@ -61,7 +63,7 @@ In `items` order, one item at a time. Hold a tally for the summary: each item's 
    ` ```diff ` block. A `kind: none` excerpt is one line naming its `reason` (`binary`, `no-hunk`: the PR leaves the
    file unchanged in its range, `unread`); a multi-file item shows each member in turn, its path then its excerpt or
    that line, an `elided` member its path only. Never paste a whole file. A design summary item (#241) has no excerpt: its subject is its explanations, not code. A design item prints its excerpt first, then its captures.
-   **A design item's captures** (#237), when its `captures` is not `null`, show with steps 1–3, after the item's excerpt and before the `Thread` card, whose options are a non-security item's. With `captures.compare_page` set, open it once with a tool that opens a URL in a browser pane inside the host, when the session has one (in the Claude desktop app, its built-in browser's `preview_start` with `url` `file://<compare_page>`), then print one line with the page path, so the operator can open it in their own browser if the pane shows it without its **Flip** and **Overlay** controls; with no such tool, or when the call fails or is refused, print the page path and both captures' links instead, and go on: an unopened page never stops the walk. With `compare_page` `null`, print each side's `link` (`record` the approved design's, `build` the build's) and name each side whose `staged_path` is `null` with its `error`. A `link` is a GitHub URL, or `null` for a `local` capture (named by its `ref`, a path on the machine that captured it) and a `none` one; a design item whose `captures` is `null` (a root posted before #237, or with no comparison) shows only what its root text gives.
+   **An off-page design item's captures** (#237; `on_page` false, so §2b did not take it), when its `captures` is not `null`, show with steps 1–3, after the item's excerpt and before the `Thread` card, whose options are a non-security item's: print each side's `link` (`record` the approved design's, `build` the build's) and name each side whose `staged_path` is `null` with its `error`. A `link` is a GitHub URL, or `null` for a `local` capture (named by its `ref`, a path on the machine that captured it) and a `none` one; a design item whose `captures` is `null` (a root posted before #237, or with no comparison) shows only what its root text gives.
 5. **The `Thread` card** — a consent card that recommends nothing
    ([`../../_shared/asking-the-user.md`](../../_shared/asking-the-user.md) "Consent vs judgment"): the
    operator's own review is the decision. `header: "Thread"`; the question is the compact core, plain text, a blank line
@@ -75,7 +77,7 @@ In `items` order, one item at a time. Hold a tally for the summary: each item's 
 
    It opens with the identity line `review · #<N> · thread <key>` in a coordinator-started session ("Relayed cards"),
    and has no clear/close-call line and no "more" line: its evidence prints before it
-   ([`../../_shared/asking-the-user.md`](../../_shared/asking-the-user.md) "The review tool's `Thread` card — the one
+   ([`../../_shared/asking-the-user.md`](../../_shared/asking-the-user.md) "The review tool's walk cards — the one
    exception"). When step 4 printed at least one ` ```diff ` block (the item's own excerpt, or any member's), one line
    right after the `Decide:` line names it: `The change is shown above.` — the supporting block the card relies on
    (`asking-the-user.md` "The card's question", item 3). An item that printed no `diff` block (a design summary; a
@@ -134,7 +136,26 @@ In `items` order, one item at a time. Hold a tally for the summary: each item's 
 
 ## 2a. Conventions
 
-When an item is a design item (a `design:` key, a design group or a design summary) or any item of a `--phase` walk whose `<P>` is `facts.design.check_phase` — the build-check phase, where the operator reacts to the interface the build shows — and its discussion, its **Changes required** notes or text typed in Other state a **reusable UX convention** ([`../../_shared/follow-up-filing.md`](../../_shared/follow-up-filing.md) "UX conventions": worded to hold beyond this issue), raise the `Convention` card per that section after the item's write (§2 step 6) and before the next item, since a review stopped part-way would otherwise lose it (#257: the resolver's design-check Review card did this before it retired). Its question opens `review · #<N> · conventions` in a coordinator-started session; its brief names the target doc, the first `facts.ui_design` entry, or says the repo declares none. Never offer a convention twice in a session. On **File as follow-up**, file the approved conventions as one group (split at five) through that file's drafter proxy, the parent reference the PR's URL, issue #<N> and its epic when it names one, each item saying where it was said (`phase <P> review`, or `PR review` outside phase mode); report each URL in one line and keep it for the summary. On **Don't file**, one line. A filing error is one line. The doc edit lands only through the follow-up's own PR: this session edits nothing.
+When an item is a design item (a `design:` key, a design group or a design summary) or any item of a `--phase` walk whose `<P>` is `facts.design.check_phase` — the build-check phase, where the operator reacts to the interface the build shows — and its discussion, its **Changes required** notes or text typed in Other state a **reusable UX convention** ([`../../_shared/follow-up-filing.md`](../../_shared/follow-up-filing.md) "UX conventions": worded to hold beyond this issue), raise the `Convention` card per that section after the item's write (§2 step 6) and before the next item — for §2b's findings, once, after all of §2b's posts, which counts as its one offer for the session — since a review stopped part-way would otherwise lose it (#257: the resolver's design-check Review card did this before it retired). Its question opens `review · #<N> · conventions` in a coordinator-started session; its brief names the target doc, the first `facts.ui_design` entry, or says the repo declares none. Never offer a convention twice in a session. On **File as follow-up**, file the approved conventions as one group (split at five) through that file's drafter proxy, the parent reference the PR's URL, issue #<N> and its epic when it names one, each item saying where it was said (`phase <P> review`, or `PR review` outside phase mode); report each URL in one line and keep it for the summary. On **Don't file**, one line. A filing error is one line. The doc edit lands only through the follow-up's own PR: this session edits nothing.
+
+## 2b. The design findings
+
+Run once, at the first item whose `on_page` is true (#270), for every on-page item — each design difference, design group and design summary `design_page.ids` lists, in `items` order; §2 steps 1–6 do not run for them. Never post this step's answer on an item whose `on_page` is false. `<state-id>` is an item's `captures.state`, else the state of its first `design:` flag.
+
+1. **Open the page** once: `file://<design_page.path>` with the host's browser pane tool when the session has one (in the Claude desktop app, its built-in browser's `preview_start` with that `url`), then print the path, so the operator can open it in their own browser; with no such tool, or when the call fails or is refused, print the path and go on — an unopened page never stops the walk.
+2. **The brief** ([`../../_shared/asking-the-user.md`](../../_shared/asking-the-user.md) "The brief"), with no trade-off or clear/close-call line: how many findings the page shows, then one line per on-page item, `<key> · <state-id> — <its kind>` and its `[Thread](<url>)`, so the operator can name findings by key.
+3. **The `Design page` card** — a consent card that recommends nothing: `header: "Design page"`, options **Build approved** / **Changes required** in that order with no suffix, and no "more" line: the page is its evidence ("The review tool's walk cards — the one exception"). The question is the compact core, opened by the identity line `review · #<N> · design` in a coordinator-started session; its last line reads `The design findings page is at <path>.` when step 1 did not open it:
+
+   ```text
+   Decide: whether the build is right for every design finding on the page
+
+   The design findings page is open in the browser pane.
+   ```
+
+   Text typed in Other is discussion, answered as §2 step 5 answers it — from `facts.workspace.path`, the staged plan and the on-page items' root text; then re-ask the card, the brief printed again.
+4. **Build approved** posts `--decision accept` on each on-page thread, in `items` order, with §2 step 6's command: `--thread` its `id`, `--f` its `f` when it has one, `--head "<head>"`, and `design_page.approve_reply_path` as the body file — prep's staged approval, which the session never rewrites.
+5. **Changes required** first takes the notes: one line of prose asking for them and inviting the keys (`F<n>`) they concern — in a coordinator-started session, the card's notes field instead. Empty notes post nothing and re-ask the `Design page` card. Stage them verbatim to `<facts.scratch>/reply-design-changes.md`. With one on-page finding the notes cover it, and no pick card is asked. With two or more, **`Notes cover` cards** ask which findings the notes cover: consent cards that recommend nothing, with no "more" line, `header: "Notes cover"`, `multiSelect: true`; the on-page findings in `items` order cut into `ceil(n/4)` cards whose sizes differ by at most one, larger first (5 → 3 + 2, 6 → 3 + 3, 9 → 3 + 3 + 3), so every card has two to four options; each option labelled `<key> · <state-id>` (a design group: its first state and `+<k>` for the others; a design summary: `<key> · summary`); each question `Decide: which findings the notes cover — <i> of <n>` (`<n>` the number of cards), opened by `review · #<N> · design` in a coordinator-started session, their one brief quoting the staged notes. A card answered with no pick covers none of its findings. Text typed in Other on a pick card is discussion, and that pick card is re-asked. When every pick card comes back empty, post nothing and re-ask the `Design page` card. Otherwise post, in `items` order with step 4's arguments, `--decision changes` with the notes file on each picked thread, and the approval (`--decision accept`, `design_page.approve_reply_path`) on each unpicked on-page thread.
+6. **Each post** is §2 step 6's, refusals and `needs_decision` envelopes included, handled per thread: one thread's refusal or failure never stops the posts to the others. Tally each thread under its own key: accepted for the approval, changes required for the notes, or its refusal.
 
 ## 3. The closing re-read
 
@@ -153,7 +174,9 @@ push past `<head>` is never something it reads. It ends one of two ways.
 - **Re-read:** `pr.number` is `<PR>` and `review.available` is true. Match each answered item to its thread
   by `id` in the re-read's `review.threads_path`, which lists every thread with its `state`. A thread whose
   state is not what its answer records (`accepted` for Accept, Dismiss and File as follow-up;
-  `changes-requested` for Changes required) is said so, with the state it reads — most often a resolution or
+  `changes-requested` for Changes required) is said so — and so is an on-page thread (§2b), matched by its `id` from
+  the opening run's `design_page.ids` (the re-read's `design_page` is `null`), that does not read `accepted` after
+  **Build approved** or the approval, or `changes-requested` after a design **Changes required** whose notes cover it, with the state it reads — most often a resolution or
   a later comment on the thread, which outranks or ends the decision (`review-threads.md` §4), or §6's
   conservative side on an anchor the check cannot follow. So is an answered `id` the list does not carry (a
   `REVIEW_THREADS_TRUNCATED` read). Neither is re-posted, or reported as a failed answer.
@@ -173,11 +196,14 @@ A re-read `pr` of `<PR>` whose `head` is not `<head>` means the PR moved during 
 
 - The PR, `<head>`, and how many items the review covered; the PR's new head when it moved (§3).
 - Counts by answer: accepted, changes required, dismissed, filed as follow-up (each filed issue's URL),
-  skipped; then each convention filed (§2a), with its issue's URL; then each refusal and each item not recorded, by key, with the URL of any issue it filed, since
+  skipped — each design thread counted under the answer it received (§2b); then each convention filed (§2a), with its issue's URL; then each refusal and each item not recorded, by key, with the URL of any issue it filed, since
   no thread names that issue and a later review will offer the thread again: tell the operator to answer it
   then with **Accept** (on a security item, **Dismiss** with `Filed as #<M>.` as the reason), not with **File as
   follow-up**, which would file a second issue. Then each existing issue a follow-up filing edited instead
   (a `revise-existing` result), by URL, so the operator can check the edit.
+- When §2b posted the approval on any finding: the design record on #<N> still shows the approved design for each
+  finding answered Build approved (or left out of the notes), naming them (`<key> · <state-id>`) — this review
+  changed no record.
 - On a re-read, each answered thread whose state differs from its answer, with the state it reads, and each
   answered `id` it does not list. When the threads were not re-read, that line instead, with why (§3).
 - What the review did not cover: `left_out` by why (replaced, retired — a trusted review stamp retired it, #206, changes requested — waiting on the resolver,

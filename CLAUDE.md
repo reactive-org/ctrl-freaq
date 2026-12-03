@@ -36,8 +36,8 @@ artifact and no package manager. The "source" is:
   (the legacy shipped-phase records' read model + the planner's fold-back `check`), `review_report.py`
   (the review-loop record read across a repo's PRs — the `review-report` tool's import-only core, which
   `prep_setup.py --repo` also composes for #99's recurring-class proposals), `sensitive_paths.py` (the sensitive-path declaration and its one
-  matcher — import-only), `compare_page.py` (the review walk's side-by-side comparison page of a design item's two
-  captures, #237 — import-only, composed by `prep_review.py`), `rigor.py` (the rigor level `full` / `medium` / `light` and its step table,
+  matcher — import-only), `compare_page.py` (the review walk's one page for every design finding, each item's two
+  captures side by side, #237, #270 — filled from `scripts/templates/` in one substitution pass; import-only, composed by `prep_review.py`), `rigor.py` (the rigor level `full` / `medium` / `light` and its step table,
   `facts.rigor` — import-only, composed by the planner, resolver, evaluator and coordinator preps, #198), `review_guidance.py` (the consuming repo's owner-written
   `<!-- issue-resolver-review-guidance -->` block, its reviewer flags neutralised — composed by
   `prep_resolver.py` for the reviewer's `<context>` and by `prep_setup.py`), `blast_radius.py` (the review level per loop pass — the resolver's, and the evaluator's S4.6 signals), `phase_review.py` (the resolver's context-usage rule and its phase-end line's per-file links, #155), `review_threads.py` (the PR's review threads: the read the three preps compose — the evaluator's, the resolver's and `prep_review.py`'s — the evaluator's `flags`, the resolver's phase-review `pause`, #170, its highlight threads and `phase_changes`, #257, and the thread-cited security dismissal check, #145), `concurrency.py` (an epic plan's concurrency declaration read into per-story gates — import-only, composed by `prep_coordinator.py`), `board_history.py` (the board's `history` fact: one batched `gh api graphql` read per coordinator prep and the pure builders that order its points, the `workspace-opened` point read from the branch's local reflog, and the scratch-dir `history-cache.json` that serves closed stories' lines so a repeat prep queries only open stories and their PRs, read back only when the current user owns the file and its directory and every point's `source` is in the closed `SOURCES` set and its `at` in GitHub's shape (SEC-1 on PR #175: the scratch dir is a fixed `/tmp` path) — import-only, composed by `prep_coordinator.py`, #156, #157), and `scripts/pipelib/` (envelope, the atomic text-file write both `write_envelope` and `board_history.save_cache` go through (#183), spill, decision codes, platform limits, hashing, the locked-down subprocess
@@ -147,9 +147,12 @@ view, line-anchored where the thread's lines are in the diff — then its script
 takes each item's **What to decide** and **Impact** verbatim from a pipeline root's thread template, #181 — a root posted before #245 carries **For users**, still read — and shows every
 file a batch, a sensitive group or a file with its riders covers, one link each; for a design item, #237, it reads both captures from
 the counted root's captures line, stages them — an uploaded one through `design_record.fetch_capture`'s allowlist, a
-repo path from the checkout, a local path never — and writes a side-by-side page with Flip and Overlay controls through
-the import-only `scripts/compare_page.py`, which the walk opens in the host's browser pane or names). Its writes are
-card answers only: each card answer at once as a decision reply (`gh_persist.py review-reply --decision`), a **File as
+repo path from the checkout, a local path never — and writes one page for every design finding, each side by side with Flip and Overlay controls, through
+the import-only `scripts/compare_page.py`, reported as `design_page` with each item's `on_page`, #270). The walk opens
+that page once in the host's browser pane or names it, and answers every finding on it with one `Design page` consent
+card, **Build approved** or **Changes required** (its `Notes cover` cards pick the findings the notes cover); a design
+item the page does not show keeps its own `Thread` card. Its writes are
+card answers only: each card answer at once as a decision reply per thread (`gh_persist.py review-reply --decision`), a **File as
 follow-up** answer's issue through the drafter proxy, and — on a design item or any item of the build-check phase's
 `--phase` walk — a reusable UX convention the operator states, filed on its `Convention` consent card as the ui-design doc
 follow-up (#257, `playbooks/review-flow.md` §2a); it never resolves a thread, and ends with a plain summary.
@@ -975,7 +978,8 @@ now the same rule everything else follows rather than an exception.
   at an anchor shows a one-line gist and the link `review_threads.py code-links` chose, the code on "more". "more" in
   Other renders the evidence there and re-asks the same card, brief and blocks reprinted. The review tool's `Thread`
   card is the recorded exception to the "more" line, the code-on-"more" rule and "More context", because its excerpt
-  prints before it (#264). The recommendation is
+  prints before it (#264), and its `Design page` and `Notes cover` cards to the "more" line and "More context", because
+  the design findings page is their evidence (#270). The recommendation is
   reasoned per instance, marked with a `(Recommended)` suffix on option 1 whose description gives its reason, never
   a fixed label. Plus the
   card shape and the rule that a sub-agent returns a §3 decision code instead of asking. The routers'
@@ -1067,7 +1071,8 @@ now the same rule everything else follows rather than an exception.
   `highlight:<N>` thread on a highlighted phase, #257;
   otherwise replies only; never a decision reply, and never resolves or unresolves a thread); a decision
   reply is written by any session that records an operator's consent-card answer — the `review` tool (#171)
-  posts one per `Thread` card answer that records a decision (Skip for now posts none); read by
+  posts one per `Thread` card answer that records a decision (Skip for now posts none), and one per thread its page
+  showed on a `Design page` card answer (#270); read by
   `review_threads.py` for the three preps (the evaluator's, the resolver's and `prep_review.py`). Rendered by the evaluator's
   `references/review-threads.md`, the resolver's `references/review-fix-round.md` and the review tool's
   `playbooks/review-flow.md`.

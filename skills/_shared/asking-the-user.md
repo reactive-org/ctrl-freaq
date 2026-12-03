@@ -46,6 +46,11 @@ what the decision is, what you checked and what you found, and, on a card that r
     for the operator's own review — so its brief has no trade-off or clear/close-call line; its options are
     fixed per item kind (no **Accept** on a security finding), the first listed as order, with no
     `(Recommended)` suffix.
+  - the review tool's `Design page` card (`header: "Design page"`, the same playbook's §2b, #270) — one answer,
+    **Build approved** or **Changes required**, for every design finding its one page shows, posted at once as one
+    decision reply per thread — and its `Notes cover` cards (`header: "Notes cover"`), which pick the findings a
+    Changes required's notes cover. They recommend nothing, on the `Thread` card's terms: no trade-off or
+    clear/close-call line, options listed as order with no suffix.
 
   A consent card with one credible action is an honest confirm — that action +
   **Cancel** — never padded with alternatives nobody would pick.
@@ -110,8 +115,8 @@ text, one line per element and a blank line between them, in this order:
 3. any short plain-text line a card's own definition puts there (the `Polish` card's proposal tally, the revise confirm's
    classification), and the name of each supporting block the card relies on ("the Polish digest above");
 4. the clear/close-call line, on a card whose brief has one;
-5. `Answer "more" in Other for the evidence.` — on every card but the review tool's `Thread` card ("The review
-   tool's `Thread` card — the one exception").
+5. `Answer "more" in Other for the evidence.` — on every card but the review tool's walk cards ("The review
+   tool's walk cards — the one exception").
 
 ```text
 Decide: <what is being decided>
@@ -141,7 +146,7 @@ compact core, so the decision can be made from the card alone.
 **A block that pastes code at an anchor** (the `Polish` digest, the `Security` card's findings block) shows, for
 each anchor, a one-line gist of what the code there does and a link to it. The code itself prints on "more"
 ("More context"), and where the anchor gets no link — except on the review tool's `Thread` card, whose script-cut excerpt
-prints before it ("The review tool's `Thread` card — the one exception"). A before → after sketch, or a security finding's claim, may
+prints before it ("The review tool's walk cards — the one exception"). A before → after sketch, or a security finding's claim, may
 stand in for the gist. The link is a script's answer, never a URL the model builds: one `review_threads.py code-links`
 call over every anchor the block shows, each caller's reference naming its values. Write the anchors, one
 `<path>:<start>-<end>` per line, to `<scratch>/code-links-anchors.txt` with the file-write tool, never on the command
@@ -178,10 +183,10 @@ render the evidence the brief summarised: the code behind every link a block sho
 plan bullet cited, the reviewer finding verbatim, and what each option does downstream (the next
 session it starts, the PR or issue it changes). The evidence prints in the same message as the re-asked card, before it, in every session, after the brief and the card's supporting blocks, which print again ("Supporting blocks"). Then re-ask **the same card** — same
 header, same options. Never answer it for them, narrow it, or swap in a different
-question: the brief was the summary, this is the detail behind it. The review tool's `Thread` card is the one card
-this does not apply to ("The review tool's `Thread` card — the one exception").
+question: the brief was the summary, this is the detail behind it. The review tool's walk cards are the one set of
+cards this does not apply to ("The review tool's walk cards — the one exception").
 
-## The review tool's `Thread` card — the one exception
+## The review tool's walk cards — the one exception
 
 The review tool's `Thread` card (`skills/review/playbooks/review-flow.md` §2) prints its evidence before the card
 on every ask: the item's script-cut code excerpt, and a design item's captures. So three rules above do not apply
@@ -196,6 +201,12 @@ to it:
 3. **"More context".** Text typed in Other — "more", "why" and "I don't understand" included — is discussion:
    it is answered, then the same card is re-asked with the item printed again. It is never mapped to a decision.
 
+The review tool's `Design page` card and its `Notes cover` cards (the same playbook's §2b, #270) have the design
+findings page as their evidence, opened or named before the `Design page` card is asked. So rules 1 and 3 do not apply
+to them: no `Answer "more"` line (the `Design page` question names the page instead — open in the browser pane, or
+at its path), and text typed in Other is discussion, after which the same card is re-asked. Rule 2 does not arise:
+they paste no code.
+
 Every other card keeps all three rules, the review session's own `Convention` card and any card its router's
 decision card rule renders included: their evidence does not print before them.
 
@@ -209,7 +220,7 @@ decision card rule renders included: their evidence does not print before them.
   line, cut to that option's own terms — so the card alone shows which way the skill leans and why.
   The suffix applies when this instance recommends: on a card offering two or more real actions, a reasoned
   recommendation marks option 1 and gives its reason in that option's description; no recommendation, no suffix. A card that recommends nothing — the
-  review tool's `Thread` card, setup's `Fidelity` card (how strictly builds are held to a design is the owner's
+  review tool's `Thread`, `Design page` and `Notes cover` cards, setup's `Fidelity` card (how strictly builds are held to a design is the owner's
   preference, #241), setup's `Voice` card (the voice is the team's preference, #250), the retry ladder's equally weighted paths — has no Trade-off or
   clear/close-call line in its brief and lists its first option as order only, with no suffix. A consent card's fixed safe action (Cancel, Abort)
   is never marked, and an honest confirm (one action + **Cancel**) carries no suffix:
