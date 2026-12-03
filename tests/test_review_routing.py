@@ -497,6 +497,10 @@ class DesignPageTests(unittest.TestCase):
         self.assertIn("**Open the page** once: `file://<design_page.path>` with the host's browser pane tool when the "
                       "session has one", self.step)
         self.assertIn("then print the path", self.step)
+        # #270 P2.1: the pane may show the /tmp page as a static snapshot, or run it without its images, so the walk
+        # always says where the controls work.
+        self.assertIn("to open it in their own browser to use **Flip** and **Overlay**", self.step)
+        self.assertIn("as a static snapshot, with no working controls", self.step)
         self.assertIn("with no such tool, or when the call fails or is refused, print the path and go on — an "
                       "unopened page never stops the walk", self.step)
         self.assertEqual(self.step.count("file://<design_page.path>"), 1)
