@@ -98,9 +98,7 @@ threads (`../../_shared/review-threads.md` §7).
    names: at the gated head every phase has shipped. `facts.design` is `null` on an epic-integration PR (each story
    checked its own build) and with no planned issue — the closing issues, or with none on a PR into a non-default base (every
    story PR; GitHub records no closing reference there) the branch's own issue, `facts.review_issue` —: no check.
-   `facts.design` clears the design threads (`threads[].design`) when it was read for the branch's own issue, when the
-   branch names none, or when the branch issue is a closing issue whose plan reads absent (taken to mean no resolver pass
-   compared it); with any other issue's fact it adopts nothing. **It cannot compare** when
+   **It cannot compare** when
    `facts.design.check` is `hold` (the plan cites a record that is `revised`, `unapproved` or `missing`, or its
    `## Phases` or `Build check:` line cannot be read), when `facts.design.block.present` is false (the repo declares no
    `<!-- ui-prototype -->` block; a `--refresh` reads no block, so a **Re-check** reuses the opening run's inputs), when
@@ -112,8 +110,7 @@ threads (`../../_shared/review-threads.md` §7).
    naming the reason and its route (`/ctrl-freaq:planner #<issue>` for `revised`, or for a build-check phase the plan
    cannot place — `citation: current`, `check_phase: null` —, `/ctrl-freaq:designer #<issue>` for `unapproved` /
    `missing`, `/ctrl-freaq:setup` for no block or no level). `check: none` runs no comparison and adds no hold of its own: a design
-   thread an earlier comparison posted still gates by its state (§5), and with no target cited an `accepted` one is
-   `adopted`.
+   thread an earlier comparison posted still gates by its state (§5), and an `accepted` one gates nothing.
 
 ## 2. Which code gets a thread
 
@@ -270,17 +267,14 @@ answer. Write no diff link and no closing instruction of your own (a successor's
   script shows both captures side by side above your text, the build's uploaded (#237,
   [`../../_shared/design-check.md`](../../_shared/design-check.md) step 6), or labelled local where its upload did
   not land. Say the declared fidelity the state was judged at (`facts.design.fidelity.level`). **What to decide** is
-  fix the build to match the record at the declared fidelity, or
-  update the target: re-run `/ctrl-freaq:designer #<issue>` so the record shows the build's version, let a planner
-  revise adopt it, then answer `accept` — or, if the design is dropped, delete the design record (it then reads
-  `missing`) so a planner revise offers **Plan without the record** (`../../planner/references/design-detour.md` §2, the only
-  card that withdraws a target), answer it, then `accept`. Judge only what the record binds (flows, states, copy, layout), never
-  usability. The script's closing line says resolving alone does not clear it, and that a reply can ask for a
-  departure instead when the build is right (#241). Name each of the thread's unexplained differences, from
-  `design.differences`, with its aspect.
+  whether the build is right as it is — then accept the thread, which clears it (#270; the design record stays as
+  approved) — or should be fixed to match the record at the declared fidelity. Judge only what the record binds
+  (flows, states, copy, layout), never usability. The script's closing line says accepting (or resolving) clears it
+  and a reply asks for a fix. Name each of the thread's unexplained differences, from `design.differences`, with its
+  aspect.
 - **A design group** (`group: design`, #241): one line per member state (`design.states`) with its unexplained
   differences and the file the site names, all at one anchor. **What to decide** is the design thread's, for every
-  member at once: an `accept` clears the group only once the target changed, as for one state.
+  member at once: an `accept` clears the whole group, as for one state.
 - **A design summary** (`summary` set, #241): one line per explanation in `design.explanations` — its id, what it
   says, its reason (a `D` departure's) or its source (`U` a plan's agreed deviation, `X` a decided deviation) — then
   under each the differences it covers (`design.covers`, each by its state, aspect and text). Write every one: the
@@ -357,14 +351,11 @@ card's **Re-check** and the CI join's refresh, which sits between the overlap's 
   `<!-- ui-prototype -->` block, or a block with no readable fidelity level (#241), while a target is cited, or a step of §1 step 7 failed (the check could not run); while
   `flags` reports `DESIGN_VERDICT_UNREAD` or `DESIGN_TARGET_MISMATCH`, or a non-empty `uncovered_design` or
   `unanchored_design`; or while a design thread gates. **A design thread's gating rule**: it gates by its state as
-  any thread does, and an `accepted` one — resolved in GitHub, or by the operator's `accept` decision reply — still
-  gates unless `threads[].design.adopted` holds: the record was revised and a planner revise adopted it, so the plan
-  now cites a record other than the one the thread compared with — or the plan cites no target any more (a planner
-  revise withdrew it at the operator's choice). A design group (`group: design`, #241) follows the same rule for all
-  its states at once. **A design summary** (`threads[].design.summary` true, #241) is the one exception: an
-  `accepted` summary gates nothing, whatever `adopted` reads, since the operator approved its departures, not a
-  record; one `unreviewed` or `changes-requested` gates as any thread does. Read `adopted` from the fact, never from reply text.
-  Read `summary` from the fact too, never from the keys. A thread `flags` retired `design-matched`, `design-explained` or
+  any thread does, so an `accepted` one — resolved in GitHub, or by the operator's `accept` decision reply — gates
+  nothing (#270), and a design group (`group: design`, #241) the same for all its states at once. **A design
+  summary** (`threads[].design.summary` true, #241) keeps its rule: an `accepted` summary gates nothing, since the
+  operator approved its departures; one `unreviewed` or `changes-requested` gates as any thread does. Read `summary`
+  from the fact, never from the keys. A thread `flags` retired `design-matched`, `design-explained` or
   `summary-emptied` this run, or a trusted stamp retired (`retired`), gates nothing.
   The decision-reply set is unchanged (`accept` / `changes` / `dismiss`). A **hold** (`facts.design.check` `hold`, or
   no block or no fidelity level while the plan cites a target) is a soft-reject (spine S5's COMMENT), routed by its reason: the planner
@@ -374,8 +365,7 @@ card's **Re-check** and the CI join's refresh, which sits between the overlap's 
   to record the `**Fidelity:**` line, naming a missing line or the malformed line's findings
   ([`handoff-renderings.md`](handoff-renderings.md)). The other
   conditions are the `Threads` card's, its brief naming them: a failed or unread comparison, `DESIGN_TARGET_MISMATCH`,
-  `uncovered_design`, or an accepted design thread or group awaiting an adopted record (never an accepted
-  summary). A non-empty `unanchored_design` is the
+  `uncovered_design`. A non-empty `unanchored_design` is the
   soft-reject below.
 - **Soft-reject** when any gating thread, by the gating rule above, is `changes-requested` — a batch `flags`
   re-cut this run on a split line is not one: this run's `new[].supersedes` names it — or an `operator-thread`

@@ -1666,9 +1666,9 @@ def build_facts(issue_number, repo, root=".", scratch_dir=None, refresh=False, c
             if not refresh and work_workspace_envelope is not None else None
         )
         design_fact = design_record.design_fact(design_record_facts, design_block, plan_body)
-    # A design thread accepted against the record it was compared with still gates (#206): its `design.adopted`. Every
-    # row annotates the threads, so `threads[].design` is always present; a fact only when a plan was read.
-    review_threads_fact = review_threads.design_clearance(review_threads_fact, design_fact if plan_body else None)
+    # Every row annotates the threads, so `threads[].design` is always present (#206): `{target, summary}` on a design
+    # thread or summary, from the threads alone — an `accepted` design thread clears like any other (#270).
+    review_threads_fact = review_threads.design_clearance(review_threads_fact)
     # 9d) The earlier phases a person asked to change (#257): the changes round spine S4 runs before any later phase.
     phase_changes, phase_changes_notices = build_phase_changes(review_threads_fact, tracker)
     thread_notices = list(thread_notices) + phase_changes_notices

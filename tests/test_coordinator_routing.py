@@ -416,9 +416,14 @@ class ReviewSessionTests(unittest.TestCase):
         self.assertIn("— and the brief, each item's excerpt and captures, and any block the card relies on, print in "
                       "the same message as the card.", review)
         self.assertNotIn('and the evidence for "more", print in', review)
-        # The session's other cards (a card no thread owns) keep "more", so the brief still says so for them.
-        self.assertIn('A card no thread owns keeps "more", so its evidence for "more" prints in the same message too.',
-                      review)
+        # #270: the Design page and Notes cover cards are mirrored beside the Thread cards, and offer no "more".
+        self.assertIn("- Your Thread cards, and the Design page card and its Notes cover cards, are mirrored into the "
+                      "coordinator, where the operator may answer them.", review)
+        self.assertIn('The Design page and Notes cover cards (step "design") offer no "more": the design findings page '
+                      'is their evidence', review)
+        # The session's other cards no thread owns keep "more", so the brief still says so for them.
+        self.assertIn('Any other card no thread owns keeps "more", so its evidence for "more" prints in the same '
+                      'message too.', review)
         self.assertIn("its end wakes no §2–§3 check: it writes no handoff", self.spine)
 
 

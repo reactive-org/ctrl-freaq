@@ -375,7 +375,7 @@ def cited_target(plan_text):
     ``parse._find_section`` is. ``None`` with no section, no such bullet, or a first bullet whose URL,
     fingerprint or approval date does not read (an impossible date included); a ``Design target:`` line under any other heading is never the citation.
     The one reader of the line: the planner's prep compares its fingerprint with the current record's
-    (``facts.design.citation``), and #206 composes it to check that a revise adopted a revised record."""
+    (``facts.design.citation``)."""
     text = _first_ui_bullet(plan_text, DESIGN_TARGET_PREFIX)
     match = _DESIGN_TARGET_RE.match(text) if text is not None else None
     if not match:

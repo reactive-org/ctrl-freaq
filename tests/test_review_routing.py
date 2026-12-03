@@ -22,8 +22,9 @@ PLAYBOOKS_DIR = SKILL_DIR / "playbooks"
 FLOW = "review-flow.md"
 
 # A new tool with no v1 counterpart: a growth ceiling only (the prd §10 bar is a pipeline-stage bar; a standalone
-# tool is measured, never force-trimmed). #245 raised it for the voice block, the orientation and the link-first item.
-LOADED_SET_CEILING = 290
+# tool is measured, never force-trimmed). #245 raised it for the voice block, the orientation and the link-first item;
+# #270 for the design findings' one page and one card (§2b).
+LOADED_SET_CEILING = 320
 
 
 def _iter_md(dir_path):
@@ -437,37 +438,142 @@ class DesignThreadCardTests(unittest.TestCase):
 
     def test_the_design_card_reads_the_clearance_fact(self):
         self.assertIn("A **design** item (a `design:` key, #206)", self.flow)
-        self.assertIn("(`threads[].design`, never the reply text)", self.flow)
-        self.assertIn("`adopted: true` → **Accept** clears it now", self.flow)
+        # #270: Accept clears a design item, with no `adopted` branch.
+        self.assertIn("**Accept** approves the build as it is and clears the thread (#270)", self.flow)
+        self.assertNotIn("adopted", self.flow)
         self.assertIn("The options are a non-security item's, unchanged.", self.flow)
 
     def test_a_design_summary_item_is_read_before_the_design_rule(self):
-        # #241: one Accept approves every listed departure, whatever `adopted` reads; a summary shows no excerpt.
+        # #241: one Accept approves every listed departure; a summary shows no excerpt.
         summary = "A **design summary** item (`design.summary` true, #241; every key `design-departure:`) is read first"
         self.assertIn(summary, self.flow)
         self.assertLess(self.flow.index(summary), self.flow.index("A **design** item (a `design:` key, #206)"))
         self.assertIn("**Accept** approves every departure listed at once and clears every difference it covers, "
-                      "whatever the record's revision", self.flow)
+                      "while **Changes required**", self.flow)
         self.assertIn("A design summary item (#241) has no excerpt", self.flow)
         self.assertIn("A **design group** (`group: design`, #241) is one design item for every state it names", self.flow)
         self.assertIn("`explanations` the `D<n>` / `U<n>` / `X<n>` ids it approves, with no excerpt",
                       _flat(ROUTER.read_text(encoding="utf-8")))
 
-    def test_a_design_item_opens_its_comparison_page_or_prints_the_links(self):
+    def test_an_off_page_design_item_prints_its_captures_links_on_its_thread_card(self):
         flat = _flat(self.flow)
-        self.assertIn("**A design item's captures** (#237)", self.flow)
-        self.assertIn("`preview_start` with `url` `file://<compare_page>`", flat)
-        self.assertIn("print the page path and both captures' links instead, and go on: an unopened page never "
-                      "stops the walk.", flat)
-        self.assertIn("name each side whose `staged_path` is `null` with its `error`", flat)
+        self.assertIn("**An off-page design item's captures** (#237; `on_page` false, so §2b did not take it)", flat)
         self.assertIn("show with steps 1–3, after the item's excerpt and before the `Thread` card, whose options are a "
-                      "non-security item's.", flat)
-        self.assertNotIn("which is unchanged", flat)
-        # The card's two option sets are the same four answers each (`test_the_two_option_sets_keep_accept_off_a_security_item`).
+                      "non-security item's: print each side's `link`", flat)
+        self.assertIn("name each side whose `staged_path` is `null` with its `error`", flat)
+        self.assertIn("Every other item — a design item the page does not show included — takes steps 1–6.", flat)
+        # #270: no per-item page any more.
+        self.assertNotIn("compare_page", flat)
+        self.assertNotIn("compare_page", _flat(ROUTER.read_text(encoding="utf-8")))
         self.assertIn("never writes a page itself", _flat(ROUTER.read_text(encoding="utf-8")))
 
     def test_the_summary_counts_retired(self):
         self.assertIn("`left_out` by why (replaced, retired", self.flow)
+
+
+
+class DesignPageTests(unittest.TestCase):
+    """#270: every design finding on one page, answered on one `Design page` card, one decision reply per thread."""
+
+    def setUp(self):
+        self.flow = _flat((PLAYBOOKS_DIR / FLOW).read_text(encoding="utf-8"))
+        self.router = _flat(ROUTER.read_text(encoding="utf-8"))
+        self.step = self.flow[self.flow.index("## 2b. The design findings"):self.flow.index("## 3. The closing re-read")]
+
+    def test_the_router_reports_the_page_facts(self):
+        self.assertIn("a design item's `captures` (`state` / `caption` / `record` / `build`)", self.router)
+        self.assertIn("`on_page`, true when `design_page.ids` lists its `id` — #270", self.router)
+        self.assertIn("`design_page` (`path` / `ids` / `approve_reply_path`, or `null`", self.router)
+        self.assertIn("`null` on `--refresh`, with no design item, or when the page could not be written", self.router)
+
+    def test_the_agenda_gives_the_design_findings_one_line(self):
+        self.assertIn("The items whose `on_page` is true share one line instead, at the first one's place: "
+                      "`<keys> · the design findings — one page, one card`", self.flow)
+
+    def test_the_step_runs_at_the_first_on_page_item_and_opens_the_page_once(self):
+        self.assertIn("The first item whose `on_page` is true runs §2b instead, for every on-page item at once; a "
+                      "later on-page item is already answered there, so skip it.", self.flow)
+        self.assertIn("Run once, at the first item whose `on_page` is true (#270), for every on-page item", self.step)
+        self.assertIn("**Open the page** once: `file://<design_page.path>` with the host's browser pane tool when the "
+                      "session has one", self.step)
+        self.assertIn("then print the path", self.step)
+        # #270 P2.1: the pane may show the /tmp page as a static snapshot, or run it without its images, so the walk
+        # always says where the controls work.
+        self.assertIn("to open it in their own browser to use **Flip** and **Overlay**", self.step)
+        self.assertIn("as a static snapshot, with no working controls", self.step)
+        self.assertIn("with no such tool, or when the call fails or is refused, print the path and go on — an "
+                      "unopened page never stops the walk", self.step)
+        self.assertEqual(self.step.count("file://<design_page.path>"), 1)
+
+    def test_the_design_page_card_has_two_options_no_recommendation_and_its_identity_line(self):
+        self.assertIn('`header: "Design page"`', self.step)
+        self.assertIn("a consent card that recommends nothing", self.step)
+        self.assertIn("options **Build approved** / **Changes required** in that order with no suffix", self.step)
+        self.assertIn('no "more" line: the page is its evidence ("The review tool\'s walk cards — the one exception")',
+                      self.step)
+        self.assertIn("with no trade-off or clear/close-call line", self.step)
+        self.assertIn("the identity line `review · #<N> · design` in a coordinator-started session", self.step)
+        core = [b for b in _fences(PLAYBOOKS_DIR / FLOW)
+                if b.strip().startswith("Decide: whether the build is right for every design finding on the page")]
+        self.assertEqual(len(core), 1)
+        self.assertIn("The design findings page is open in the browser pane.", core[0])
+        self.assertNotIn('Answer "more"', core[0])
+        self.assertIn("`The design findings page is at <path>.` when step 1 did not open it", self.step)
+        self.assertIn("Text typed in Other is discussion", self.step)
+        self.assertNotIn("(Recommended)", self.step)
+
+    def test_the_pick_cards(self):
+        self.assertIn("With one on-page finding the notes cover it, and no pick card is asked.", self.step)
+        for rule in ('`header: "Notes cover"`, `multiSelect: true`',
+                     "the on-page findings in `items` order cut into `ceil(n/4)` cards whose sizes differ by at most "
+                     "one, larger first (5 → 3 + 2, 6 → 3 + 3, 9 → 3 + 3 + 3), so every card has two to four options",
+                     "each option labelled `<key> · <state-id>` (a design group: its first state and `+<k>` for the "
+                     "others; a design summary: `<key> · summary`)",
+                     "`Decide: which findings the notes cover — <i> of <n>`",
+                     "A card answered with no pick covers none of its findings.",
+                     "Text typed in Other on a pick card is discussion, and that pick card is re-asked.",
+                     "When every pick card comes back empty, post nothing and re-ask the `Design page` card."):
+            self.assertIn(rule, self.step)
+        self.assertIn("Empty notes post nothing and re-ask the `Design page` card.", self.step)
+        self.assertIn("Stage them verbatim to `<facts.scratch>/reply-design-changes.md`", self.step)
+        self.assertIn("in a coordinator-started session, the card's notes field instead", self.step)
+
+    def test_one_review_reply_per_thread(self):
+        self.assertIn("**Build approved** posts `--decision accept` on each on-page thread, in `items` order, with §2 "
+                      "step 6's command", self.step)
+        self.assertIn("`--head \"<head>\"`, and `design_page.approve_reply_path` as the body file", self.step)
+        self.assertIn("`--decision changes` with the notes file on each picked thread, and the approval "
+                      "(`--decision accept`, `design_page.approve_reply_path`) on each unpicked on-page thread", self.step)
+        self.assertIn("one thread's refusal or failure never stops the posts to the others", self.step)
+        self.assertIn("Tally each thread under its own key", self.step)
+        self.assertIn("Never post this step's answer on an item whose `on_page` is false.", self.step)
+        # No second persist fence: every write is §2 step 6's one command.
+        self.assertNotIn("gh_persist.py", self.step)
+
+    def test_the_router_names_the_design_page_card_and_restates_the_invariant(self):
+        self.assertIn("carrying the answer the operator gave in this session on that thread's `Thread` card, or on the "
+                      "`Design page` card (with its `Notes cover` cards) for a thread `design_page.ids` lists", self.router)
+        self.assertIn("**One answer, one reply per thread.** An answer never carries across a re-read of the threads. "
+                      "The `Design page` card's one answer covers every thread its page showed and still posts one "
+                      "decision reply per thread; every other card covers one thread.", self.router)
+        self.assertNotIn("One card, one thread, one reply", self.router)
+        self.assertIn("the one design page are prep's files in `scratch`", self.router)
+
+    def test_the_reread_expects_each_answer(self):
+        self.assertIn("an on-page thread (§2b), matched by its `id` from the opening run's `design_page.ids` (the "
+                      "re-read's `design_page` is `null`), that does not read `accepted` after **Build approved** or "
+                      "the approval, or `changes-requested` after a design **Changes required** whose notes cover it",
+                      self.flow)
+
+    def test_the_summary_names_the_record_line(self):
+        self.assertIn("each design thread counted under the answer it received (§2b)", self.flow)
+        self.assertIn("the design record on #<N> still shows the approved design for each finding answered Build "
+                      "approved (or left out of the notes), naming them", self.flow)
+
+    def test_the_convention_card_fires_once_after_the_design_step(self):
+        self.assertIn("for §2b's findings, once, after all of §2b's posts, which counts as its one offer for the "
+                      "session", self.flow)
+        self.assertLess(self.flow.index("## 2a. Conventions"), self.flow.index("## 2b. The design findings"))
 
 
 if __name__ == "__main__":

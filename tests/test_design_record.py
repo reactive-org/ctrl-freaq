@@ -962,9 +962,12 @@ class ContractPinTests(unittest.TestCase):
         section = ARCHITECTURE.read_text(encoding="utf-8").split("## §12 Invariants registry", 1)[1]
         row = next(line for line in section.splitlines()
                    if line.startswith("| No APPROVE while a gating review thread is not `accepted`"))
-        for token in ("design summary", "`design-explained`", "`summary-emptied`", "hunk", "`adopted`"):
+        for token in ("design summary", "`design-explained`", "`summary-emptied`", "hunk",
+                      "[user decision 2026-12-03, #270]"):
             with self.subTest(token=token):
                 self.assertIn(token, row)
+        # #270: an `accepted` design thread clears like any other, so the row names no record adoption.
+        self.assertNotIn("`adopted`", row)
 
     def test_prd_persisted_artifacts_name_the_departures_and_the_fidelity_line(self):
         # #241: PRD §7 lists `## Design departures` as a frozen PR-side record and the ui-prototype row names the

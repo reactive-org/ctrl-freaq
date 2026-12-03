@@ -593,7 +593,7 @@ class PlanFactsTests(PrepEvaluatorSandboxTestCase):
 
     def test_a_story_pr_with_no_closing_reference_reads_the_branch_issues_design(self):
         # #206: the evaluator's soft-reject on PR #221 — `facts.design` was `None` on every story PR, so the design
-        # check never ran and an accepted design thread could never be adopted.
+        # check never ran on a story PR.
         envelope = self._story_pr_with_no_closing_reference("prep_evaluator_story_no_closing")
         self.assertEqual(envelope["pr_type"], "story")
         self.assertEqual(envelope["review_issue"], 43)
@@ -601,11 +601,11 @@ class PlanFactsTests(PrepEvaluatorSandboxTestCase):
         self.assertEqual((design["issue"], design["citation"], design["check"]), (43, "none", "none"))
         # The fallback reads the design fact alone: the closing-issue facts keep their source.
         self.assertEqual((envelope["plans"], envelope["dod"], envelope["blocked_by"]), ({}, {}, {}))
-        # DoD 4 end to end: the branch issue's fact reaches the clearance. F1, accepted by this account's decision
-        # reply against target `aaaaaaaaaaaa`, is adopted because #43's plan cites no target (a withdrawn one).
+        # F1, accepted by this account's decision reply against target `aaaaaaaaaaaa`, carries `{target, summary}`:
+        # since #270 its `accepted` state clears it, whatever #43's plan cites.
         (thread,) = envelope["review_threads"]["threads"]
         self.assertEqual((thread["f"], thread["state"], thread["target"]), (1, "accepted", "aaaaaaaaaaaa"))
-        self.assertEqual(thread["design"], {"target": "aaaaaaaaaaaa", "adopted": True, "summary": False})
+        self.assertEqual(thread["design"], {"target": "aaaaaaaaaaaa", "summary": False})
 
     def test_a_failed_branch_issue_read_fails_closed(self):
         # The read fails as the closing-issue read does: a failed gather never switches the design gate off.
@@ -649,51 +649,7 @@ class PlanFactsTests(PrepEvaluatorSandboxTestCase):
         self.assertEqual(envelope["pr_type"], "standard")
         self.assertEqual(envelope["design"]["issue"], 43)
         (thread,) = envelope["review_threads"]["threads"]
-        self.assertEqual(thread["design"], {"target": "aaaaaaaaaaaa", "adopted": True, "summary": False})
-
-    def test_the_branch_issues_design_adopts_an_accepted_design_thread(self):
-        # DoD 4's second clearance path on a story PR: a design fact read for the branch issue reaches
-        # `design_clearance`, so an accepted thread compared against an older target is adopted once the plan cites
-        # the revised record that stands.
-        threads = {"available": True, "threads": [
-            {"f": 1, "state": "accepted", "target": "aaaaaaaaaaaa", "flags": ["design:empty:app.rb"]}]}
-        fact = {"issue": 43, "citation": "current", "record": {"fingerprint": "bbbbbbbbbbbb"}}
-        cleared = review_threads.design_clearance(threads, prep_evaluator._clearance_fact(fact, 43, None))
-        self.assertTrue(cleared["threads"][0]["design"]["adopted"])
-        unread = review_threads.design_clearance(threads, prep_evaluator._clearance_fact(None, 43, None))
-        self.assertFalse(unread["threads"][0]["design"]["adopted"])
-
-    def test_a_planned_branch_issue_clears_with_its_own_design_only(self):
-        # #206: another closing issue's plan (citation `none`) must not read as a withdrawn target for this branch.
-        fact = {"issue": 42, "citation": "none"}
-        planned = {"present": True, "ambiguous": False, "body_path": "/x"}
-        self.assertIs(prep_evaluator._clearance_fact(fact, 42, planned), fact)
-        self.assertIs(prep_evaluator._clearance_fact(fact, None, None), fact)
-        self.assertIsNone(prep_evaluator._clearance_fact(fact, 206, planned))
-        self.assertIsNone(prep_evaluator._clearance_fact(None, 42, planned))
-
-    def test_the_clearance_follows_the_compared_issue_when_the_branch_issue_is_unplanned(self):
-        # P1.4 on #230: the branch issue #206 is a closing issue with no plan, so `_build_design_facts` read #43's
-        # design and no resolver pass compared #206 (its design check needs a plan) — every design thread is the
-        # evaluator's, compared against #43's record, and an accepted one is adopted once #43's plan cites the revision.
-        threads = {"available": True, "threads": [
-            {"f": 1, "state": "accepted", "target": "aaaaaaaaaaaa", "flags": ["design:empty:app.rb"]}]}
-        fact = {"issue": 43, "citation": "current", "record": {"fingerprint": "bbbbbbbbbbbb"}}
-        absent = {"present": False}
-        self.assertIs(prep_evaluator._clearance_fact(fact, 206, absent), fact)
-        self.assertIs(prep_evaluator._clearance_fact(fact, 206, {"present": False, "ambiguous": False}), fact)
-        cleared = review_threads.design_clearance(threads, prep_evaluator._clearance_fact(fact, 206, absent))
-        self.assertTrue(cleared["threads"][0]["design"]["adopted"])
-        # An ambiguous branch plan (a resolver may have compared one of its copies), a branch issue whose plan was
-        # not read (not among the closing issues), and no fact at all adopt nothing.
-        ambiguous = {"present": True, "ambiguous": True}
-        self.assertIsNone(prep_evaluator._clearance_fact(fact, 206, ambiguous))
-        # Absent means `present` false AND not `ambiguous`: an ambiguous flag alone never reads as absent.
-        self.assertIsNone(prep_evaluator._clearance_fact(fact, 206, {"present": False, "ambiguous": True}))
-        self.assertIsNone(prep_evaluator._clearance_fact(fact, 206, None))
-        self.assertIsNone(prep_evaluator._clearance_fact(None, 206, absent))
-        held = review_threads.design_clearance(threads, prep_evaluator._clearance_fact(fact, 206, ambiguous))
-        self.assertFalse(held["threads"][0]["design"]["adopted"])
+        self.assertEqual(thread["design"], {"target": "aaaaaaaaaaaa", "summary": False})
 
     def test_a_duplicated_plan_degrades_to_a_notice_never_a_stop(self):
         # Adherence is one judgment among the merge gates: two plan comments (the #34 class) must not

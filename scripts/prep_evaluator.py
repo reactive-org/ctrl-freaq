@@ -523,25 +523,6 @@ def _build_plan_facts(issue_envelope, scratch_dir, issue_number, pr_number):
     }, notices
 
 
-def _clearance_fact(design_fact, branch_issue, branch_plan):
-    """The fact ``review_threads.design_clearance`` reads (#206): ``design_fact`` when it was read for the branch's own
-    issue, when the branch names none, or when ``branch_plan`` — the branch issue's plan fact among the closing issues
-    read, ``None`` when it is not one of them — reads absent (``present`` false, not ``ambiguous``); else ``None``, which
-    adopts nothing. A design thread's stamp names no issue, so the clearance cannot tell which issue a thread was
-    compared against: a PR's design threads are its branch issue's when the resolver compared that issue's record, and
-    another closing issue's plan — which may cite no target, read as a withdrawn one — must never clear them. A branch
-    plan that reads absent now is taken to mean no resolver pass compared it (its design check needs a plan), so the
-    design threads are the evaluator's, compared against the fact ``_build_design_facts`` fell through to. That is all
-    the read can show: a plan deleted or no longer trusted after a resolver pass, or a fall-through target that moved
-    between evaluator runs, is not detected here. An ambiguous branch plan, or a branch issue whose plan was not read,
-    still adopts nothing. Pure."""
-    if design_fact is None or branch_issue is None or design_fact.get("issue") == branch_issue:
-        return design_fact
-    if branch_plan is not None and not branch_plan.get("present") and not branch_plan.get("ambiguous"):
-        return design_fact
-    return None
-
-
 def _build_design_facts(issues, plans_by_issue, issue_envelopes, scratch_dir, block_root, notices):
     """``facts.design`` (#206, skills/_shared/design-check.md) for the first issue in ``issues`` — ``_design_source``'s
     order: the branch's own issue first among the closing issues, or it alone on a non-default base with none — with a
@@ -572,11 +553,10 @@ def _build_design_facts(issues, plans_by_issue, issue_envelopes, scratch_dir, bl
 def _design_source(closing_issues, plans_by_issue, issue_envelopes, branch_issue, fallback, repo, scratch_dir,
                    pr_number, notices):
     """``((issues, plans_by_issue, issue_envelopes), decision)`` — what ``_build_design_facts`` reads (#206), whose first
-    planned issue supplies ``facts.design``. A PR's design threads are its branch issue's (the resolver compared it), and
-    the clearance adopts that issue's fact (``_clearance_fact``), so the issue compared and the issue cleared must be
-    one: the branch's issue comes first among the closing issues. When its plan reads absent, the fact falls through to
-    the next planned closing issue and the clearance follows it, on the reading that no resolver pass compared the
-    unplanned branch issue (``_clearance_fact`` says what that reading cannot detect). With none and ``fallback`` (the
+    planned issue supplies ``facts.design``. A PR's design threads are its branch issue's (the resolver compared it), so
+    the evaluator compares that issue's record too: the branch's issue comes first among the closing issues. When its
+    plan reads absent, the fact falls through to the next planned closing issue, on the reading that no resolver pass
+    compared the unplanned branch issue. With none and ``fallback`` (the
     caller's: the PR's base is not the default branch, where GitHub records no ``closingIssuesReferences`` — every
     story PR into an epic branch), the branch's issue is read here for the design fact alone; into the default branch an empty list is the
     PR's own, and a branch name (a shape match) must not supply one. ``facts.plans`` / ``facts.dod`` /
@@ -2137,8 +2117,7 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
         review_threads_fact = review_threads.absent_review_threads()
     # The design check's facts (#206): `null` on an epic-integration PR (each story checked its own build) and with
     # no planned issue — the closing issues, or with none (every story PR into an epic branch) the branch's own issue.
-    # A design thread accepted against the record it was compared with still gates:
-    # `design_clearance` sets each design thread's `design.adopted`, which the gate reads.
+    # An `accepted` design thread gates nothing, like any other (#270); `design_clearance` marks the design threads.
     design_fact = None
     highlights_plan = None
     judged_issues = []
@@ -2176,16 +2155,10 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
         )
         facts["notices"].extend(carry_notices)
     facts["carry_forward"] = carry_fact
-    # Every PR annotates its threads, so `threads[].design` is always present; `None` (no planned issue) adopts nothing.
-    # When the branch names an issue the clearance reads that issue's fact: design threads are that issue's (the
-    # resolver compared it), so a fact read for another closing issue — whose plan may cite no target, which reads as
-    # withdrawn — adopts nothing, unless the branch issue is a closing issue whose plan reads absent, taken to mean no
-    # resolver pass compared it (`_clearance_fact` says what that reading cannot detect). A branch outside the `<N>-…`
-    # grammar names none, and the fact read is the one used.
-    review_threads_fact = review_threads.design_clearance(
-        review_threads_fact,
-        _clearance_fact(design_fact, branch_issue, plans_by_issue.get(str(branch_issue))),
-    )
+    # Every PR annotates its threads, so `threads[].design` is always present: `{target, summary}` on a design thread or
+    # a design summary, `None` on any other (#206, #241). It reads the threads alone (#270): an `accepted` design thread
+    # clears whatever record the plan now cites.
+    review_threads_fact = review_threads.design_clearance(review_threads_fact)
     facts["review_threads"] = review_threads_fact
     # The highlighted phases still owed a highlight thread (#257): S4.6's backstop. An epic-integration PR has none of
     # its own (each story PR carried its phases), so its list is empty.

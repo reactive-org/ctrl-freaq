@@ -14,7 +14,7 @@ the pipeline writes in a thread, how a thread's state is derived, and whose comm
   addressed (`gh_persist.py review-reply`) — never a decision reply, and it never resolves or unresolves a
   thread (§11) — and any session that records an operator's consent-card answer
   as a **decision reply** (`review-reply --decision`, §10, #169): the **review** tool (`skills/review/`, #171)
-  posts one per `Thread` card answer that records a decision (**Skip for now** posts none), at the PR head it showed the operator.
+  posts one per `Thread` card answer that records a decision (**Skip for now** posts none), and one per thread its design page showed for the `Design page` card's one answer, at the PR head it showed the operator.
 - **Readers:** `scripts/review_threads.py`'s `read_threads`, composed by `prep_evaluator.py` and
   `prep_resolver.py` as `facts.review_threads`, and by `scripts/prep_review.py`, which orders the threads
   waiting on a person into the review tool's `items`.
@@ -130,10 +130,9 @@ between them:
   GitHub shows its hunk with it. Last, one closing line from `review_threads.CLOSINGS`, the first that applies
   (`closing_kind`): any `security:` key → how to dismiss or ask for a fix; a design summary (every key
   `design-departure:`, #241) → resolving or accepting it approves every departure listed, and a reply naming a
-  difference asks for it to be fixed instead; any `design:` key, a design group's included → fix the build to match
-  the record, or, if the build is right, reply asking for a departure, which the build session declares and the next
-  check moves to the summary (#241), or change the target in a planner revise, and that resolving alone does not
-  clear it (#206); a sensitive group → resolving accepts
+  difference asks for it to be fixed instead; any `design:` key, a design group's included → accept the thread (or
+  resolve it) if the build is right as it is, or fix the build to match the record, and reply saying what to change
+  to ask for a fix (#206, #270); a sensitive group → resolving accepts
   every file; a batch → resolving accepts every file, a reply naming one splits it out, and on an advisory batch
   that it does not hold approval while it waits; otherwise → resolve once the code is fine, or reply for a change
   (a highlight's, #257, included).
@@ -220,7 +219,7 @@ thread-resolution data, its trusted comments (§5) and the hunk check (§6):
 | State | When | Gates APPROVE |
 |---|---|---|
 | `unreviewed` | unresolved, with no trusted human comment after the pipeline's last marked comment, and its anchored hunk unchanged since | yes, unless advisory |
-| `accepted` | resolved by a trusted human, or carrying the viewer's standing `accept` or `dismiss` decision reply, its anchored hunk unchanged since | no — except a design thread not `adopted` ("Design threads" below, #206); a design summary clears whatever `adopted` reads (#241) |
+| `accepted` | resolved by a trusted human, or carrying the viewer's standing `accept` or `dismiss` decision reply, its anchored hunk unchanged since | no — a design thread, group or summary included ("Design threads" below, #206, #241, #270) |
 | `changes-requested` | unresolved, with a trusted human comment after the pipeline's last marked comment, or the viewer's standing `changes` decision reply | yes |
 | `operator-thread` | a thread a trusted human opened that is still unresolved and carries no standing decision | yes |
 | `superseded` | accepted (by a resolution or a decision), or an unreviewed pipeline thread, whose anchored hunk changed after the reference commit (§6) | until a fresh thread replaces it, unless advisory |
@@ -275,9 +274,10 @@ trusted comments, so an outside account can neither un-gate a thread by naming i
 nothing: it waits on no one, the review walk leaves it out under its own `left_out` key, and the evaluator does not
 count it. Only a stamp a marked review carries counts — this account's, or a resolution-grade author's (§5, the
 SEC-3 rule a marked root follows); granting it trusts no one new, since an account that may write it may resolve
-the thread. A **design** thread is the exception: a resolution never clears it (above), so only this account's
-stamp retires it, and a design summary's too (#241), since the script alone decides when a difference stops needing
-its approval; and a resolution-grade author's hand-written stamp naming it is ignored. The stamping review is the latest marked review naming that `F`. A trusted human comment, or this
+the thread. A **design** thread is the exception: a design retirement records a comparison's verdict
+(`design-matched`, `design-explained`, `summary-emptied`), which only the script's own run establishes, so only this
+account's stamp retires it, and a design summary's too (#241); a resolution-grade author's hand-written stamp naming
+it is ignored. (Accepting a design thread clears it by its state, below — never by a retirement, #270.) The stamping review is the latest marked review naming that `F`. A trusted human comment, or this
 account's decision reply, on the thread newer than that review (a comment with no `createdAt` counts as newer)
 drops the retirement, so a person's later request is never dropped; a thread retired again after it reads
 `retired` once more. A retired thread is **never a chain head** (§7) and never a `supersedes` target: a signal that
@@ -300,26 +300,25 @@ and fixtures is not re-cut for that. A run with no readable triage never re-cuts
 reaches a batch, #218), and any batch it re-cuts for another reason (a member leaves, the head is superseded) loses the field, since every
 member's kind is unknown that run: its successor gates.
 
-**Design threads** (#206). A design thread (a `design:` key, §7) reads its state by these rules like any other,
-but `accepted` alone does not clear it: it gates while `accepted` unless the plan no longer binds it to the record it
-was compared with (`threads[].design.adopted`, `review_threads.design_clearance`), on a thread that carries a
-`target`: a planner revise has **adopted** a revised record (the plan's citation is `current` and the record that
-stands has a fingerprint other than the thread's `target`), or has **withdrawn** the plan's design target (citation
-`none`: the operator chose to plan without the record on the planner's card, `../planner/references/design-detour.md`
-§6 — an operator decision recorded on PR #221). A prep that read no plan passes no fact, which adopts nothing. So resolving the thread, or answering it
-`accept`, against the record it was compared with never clears it. The other way it clears is a fix: a later
-comparison at the same target reports its state `match`, and an `unreviewed`, `accepted` or `superseded` thread is
-retired `design-matched` (§7), gating nothing — an `accepted` one too, so a difference a person resolved and the build
-then fixed never gates forever. The third way is a declared departure (#241, [`design-check.md`](design-check.md)
-"The departures section"): once every difference of the thread's states is explained, the thread retires
-`design-explained` on the same terms, and the differences move to the summary. A **design group** (` · group design`)
-clears as a design thread does, for all its states at once: it retires once every member is clear, and a member that
-is clear leaves it through a re-cut. A **design summary** (every key `design-departure:`) is the exception to the
-`adopted` rule: an `accepted` summary clears every difference it lists whatever `adopted` reads
-(`threads[].design.summary`), since its subject is the explanations, which the operator approved and its hash pins
-(§2), not the record; its hunk check never runs (§6). A `changes-requested` design thread, group or summary gates
-until the resolver replies, as any does. The decision set (`accept` / `changes` / `dismiss`) is unchanged; the gate
-reads `design.adopted` and `design.summary`, never a reply's text.
+**Design threads** (#206). A design thread (a `design:` key, §7) reads its state by these rules like any other, and
+gates by them like any other: an `accepted` one — resolved by a trusted account, or carrying this account's standing
+`accept` decision reply, its anchored hunk unchanged — gates nothing (#270, the operator's decision on 2026-12-03:
+the operator approved the build as it is; the design record stays as approved and is not rewritten). That holds for
+a thread accepted before #270 too: nothing is re-read or re-stamped. A moved hunk still makes it `superseded` (§6),
+which gates and gets its successor. A design thread also clears by a fix: a later comparison at the same target
+reports its state `match`, and an `unreviewed`, `accepted` or `superseded` thread is retired `design-matched` (§7),
+gating nothing. The third way is a declared departure (#241, [`design-check.md`](design-check.md) "The departures
+section"): once every difference of the thread's states is explained, the thread retires `design-explained` on the
+same terms, and the differences move to the summary. A **design group** (` · group design`) clears as a design
+thread does, for all its states at once: accepted, it gates nothing; it retires once every member is clear, and a
+member that is clear leaves it through a re-cut. A **design summary** (every key `design-departure:`) keeps its own
+rule: an `accepted` summary clears every difference it lists (`threads[].design.summary`), since its subject is the
+explanations, which the operator approved and its hash pins (§2), not the record; its hunk check never runs (§6). A
+`changes-requested` design thread, group or summary gates until the resolver replies, as any does. Whether a revise
+adopted a revised record, or withdrew the plan's target, decides no gate any more: an `unreviewed` design thread gates
+either way, and a comparison at a new target posts its own threads; the clearance reports no `adopted` (#270). The
+decision set (`accept` / `changes` / `dismiss`) is unchanged; the gate reads the thread's state and `design.summary`,
+never a reply's text.
 
 GitHub's native "Request changes" review state is not used. The design gates on thread resolution instead.
 
@@ -683,7 +682,8 @@ A failed sensitive-path read has nothing to anchor, so it gets no flag. It still
   joins `unanchored_security`, and every such head is `retired` (it stops gating: no successor can replace
   it) — except a design head, which is never retired `path-left-diff`: it keeps gating until a comparison at its
   target retires it `design-matched` or `design-explained` (#241), or a fresh design thread for its state at its target names it in
-  `supersedes` (§7), or it clears as §4 says. A head on a renamed file is followed to its new name. Successors are exempt
+  `supersedes` (§7). An accept does not clear it: an `accepted` design thread clears only while its anchored hunk is
+  unchanged (§4, #270), and a file gone from the diff has moved its hunk, so it reads `superseded`. A head on a renamed file is followed to its new name. Successors are exempt
   from the cap: they exist to unblock the gate. A batch or group head never takes this generic successor: its
   successor carries its target set, never its raw keys (Batch membership, Sensitive groups); nor does a design group
   the design block re-cuts at this run's target, nor a design summary, which is never superseded (#241) — a superseded
@@ -891,13 +891,10 @@ not open, the resolver with no continued PR or integration PR, and on its `--ref
 - `target` is a design thread's record fingerprint, from its trusted root stamp (§2, #206), a design summary's
   included; `null` on every other thread. `summary` is a design summary's 12-hex hash (§2, #241), from a trusted root
   whose every key is `design-departure:` and which carries a `target`; `null` on every other thread, and it is what
-  exempts the thread from the hunk check (§6). `design` is `{target, adopted, summary}` on a design thread (a design
+  exempts the thread from the hunk check (§6). `design` is `{target, summary}` on a design thread (a design
   group and a design summary included) and `null` on every other, `summary` true only on a design summary, set by
-  `review_threads.design_clearance` in every prep that reads the threads, from `facts.design` when a plan was read
-  for the branch's own issue (or, when the branch names none, the closing issue's; and, in the evaluator's prep only, when the branch's issue is a closing issue whose plan reads absent, the closing issue it was read for — no resolver pass compared an unplanned issue, so every design thread is the evaluator's, compared against that fact; the resolver's and the review tool's preps read the branch issue's own fact, so the review walk's card can read `adopted: false` there while the evaluator adopts), and with no fact otherwise, which adopts nothing (the evaluator's `facts.design` may name
-  another closing issue; §4, #206): `adopted` says whether the plan no longer binds the thread to the
-  record it was compared with (a revised record adopted, or the target withdrawn), the one way an `accepted` design
-  thread stops gating — bar a design summary, which an `accepted` state clears whatever `adopted` reads (§4, #241).
+  `review_threads.design_clearance` from the threads alone in every prep that reads them (§4, #206, #241). It carries
+  no `adopted` since #270: an `accepted` design thread clears by its state, whatever record the plan now cites.
 - `claim` is a pipeline thread root's `Claim:` line, normalised; `null` when it has none and on an operator
   thread (§9).
 - `reply_reason` is the latest trusted human comment after the pipeline's last counted marked comment (on an

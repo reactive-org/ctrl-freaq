@@ -1,27 +1,47 @@
-"""compare_page.py — the review walk's comparison page (#237): one local HTML page per design item, showing the
-approved design's capture and the build's side by side, with a **Flip** view (the two in one frame, alternating on
-each press and on the space key) and an **Overlay** view (the build over the record, an opacity slider 0–100%).
+"""compare_page.py — the review walk's design findings page (#237, #270): one local HTML page for every design item a
+review walks — each design difference, design group and design summary as its own section, the approved design's
+capture and the build's side by side with a **Flip** view (the two in one frame, switched by the Flip button) and an
+**Overlay** view (the build over the record, an opacity slider 0–100%).
 
-Import-only: ``prep_review.py`` calls :func:`write_page` for each design item whose two captures both staged, and
-reports the page's path as the item's ``captures.compare_page``; the review walk opens it in the host's browser pane,
-or prints its path and both links. The model never writes the page (CLAUDE.md "facts by script, meaning by model").
+Import-only: ``prep_review.py`` builds one finding per design item and calls :func:`write_page` once, reporting the
+page as ``design_page`` (``{path, ids, approve_reply_path}``); the review walk opens it in the host's browser pane, or
+prints its path, and asks one card for every finding on it. The model never writes the page (CLAUDE.md "facts by
+script, meaning by model").
 
-**What the page may do.** Its inputs come from a GitHub comment (the state id and the difference a design root
-carries, the captures it links), so:
+**The templates.** The page's markup lives in two repo files under :data:`TEMPLATE_DIR`:
+``design-review-page.html`` (slots ``csp``, ``title``, ``style_html``, ``findings_html``, ``script_html``) and
+``design-review-finding.html`` (slots ``finding``, ``heading``, ``lines_html``, ``captures_html``,
+``explanations_html``, ``links_html``). :func:`_fill` fills a template in **one** ``re.sub`` pass, so a value it
+inserts is never rescanned and a ``{{…}}`` in GitHub text stays literal; a slot the template uses with no value, or a
+value no slot uses, is a ``ValueError``. ``_fill`` escapes every value itself (``html.escape``, ``quote=True``) except
+a slot whose name ends ``_html``, which takes a fragment this module built only from fixed markup, the module
+constants (:data:`CSP` aside, which is escaped like any value), :func:`_link` anchors and values it escaped itself.
+Each rendered section is a value of the page's ``findings_html`` slot, never a template.
+
+**What the page may do.** Its inputs come from GitHub (a design root's state ids, its difference, its template lines
+and links; a PR body's departures), so:
 
 - every text value is written through ``html.escape``;
-- the two images are copies in ``out_dir``, named ``record<suffix>`` / ``build<suffix>`` with the suffix taken from
-  :data:`IMAGE_SUFFIXES` only, and shown with ``<img>`` alone — an SVG capture is never inlined or embedded, so a
-  script inside one never runs;
-- a ``Content-Security-Policy`` meta lets the page load nothing but its two sibling images and its own inline style
-  and script, so nothing on it fetches from the network;
-- a link becomes an anchor only when it is an ``https`` URL; anything else (a local path) is shown as text.
+- each image is a copy in ``out_dir`` named ``<seq>-<key>-record<suffix>`` / ``<seq>-<key>-build<suffix>``, the name
+  built from the item's ``seq`` and its script-made key only and the suffix taken from :data:`IMAGE_SUFFIXES` only, and
+  shown with ``<img>`` alone — an SVG capture is never inlined or embedded, so a script inside one never runs; a staged
+  file with any other suffix is not shown, with a line saying why, and its finding stays on the page;
+- a ``Content-Security-Policy`` meta lets the page load nothing but its sibling images and its own inline style and
+  script, so nothing on it fetches from the network;
+- a link becomes an anchor only when it is an ``https`` URL; anything else (a local path) is shown as text;
+- it collects no input: no ``<form>``, no ``<textarea>``, no ``<input>`` but each section's overlay range slider.
 
-It writes only ``out_dir`` (created when missing): the two images and ``index.html``, after removing any earlier
-``record.*`` / ``build.*`` there. Stdlib only (plus the in-repo `pipelib.limits`).
+**The controls.** :data:`_SCRIPT` binds each ``<section data-finding>`` on its own, through ``section.querySelector``:
+no element carries an ``id``, and no handler is bound on the document, so one section's Flip, Overlay and slider act
+on that section only. Flip is a ``<button>``, which a focused press of the space key already activates.
+
+It writes only ``out_dir`` (created when missing): the images and ``index.html``, after removing any earlier
+``*-record.*`` / ``*-build.*`` / ``index.html`` there — a symlink planted at one of those names is unlinked, never
+followed. Stdlib only (plus the in-repo `pipelib.limits`).
 """
 
 import html
+import re
 import shutil
 from pathlib import Path
 
@@ -29,9 +49,14 @@ from pipelib.limits import ATTACH_IMAGE_TYPES
 
 # The suffixes the page shows as images, derived from the one definition of the image types `gh` uploads
 # (`pipelib.limits.ATTACH_IMAGE_TYPES`, which the upload pre-filter reads too), so everything uploaded is something the
-# page shows. Any other staged file (a `.pdf`, a `.bin`) makes `write_page` raise `ValueError`.
+# page shows. Any other staged file (a `.pdf`, a `.bin`) is left off the page, with a line saying why.
 IMAGE_SUFFIXES = tuple(sorted("." + t for t in ATTACH_IMAGE_TYPES))
 PAGE_NAME = "index.html"
+TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
+PAGE_TEMPLATE = "design-review-page.html"
+FINDING_TEMPLATE = "design-review-finding.html"
+SIDES = ("record", "build")
+_SIDE_LABELS = {"record": "Approved design", "build": "Build"}
 
 # img-src 'self' file: — a page opened as file:// has an opaque origin in some browsers, where 'self' matches
 # nothing; `file:` admits its sibling images and still no network scheme.
@@ -47,69 +72,108 @@ _STYLE = """
 * { box-sizing: border-box; }
 body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
   font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
-h1 { font-size: 18px; margin: 0 0 4px; }
-h1 code { font-size: 17px; }
-p.caption { margin: 0 0 12px; color: var(--muted); }
-.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+h1 { font-size: 20px; margin: 0 0 8px; }
+h2 { font-size: 17px; margin: 0 0 8px; }
+section.finding { border-top: 1px solid var(--line); padding: 16px 0; }
+p { margin: 0 0 8px; }
+p.missing, p.others { color: var(--muted); }
+p.links a, p.links span.link { word-break: break-all; }
+a { color: var(--accent); }
+span.link { color: var(--muted); }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; }
 .controls button { font: inherit; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--panel); color: var(--fg); cursor: pointer; }
 .controls button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .controls label { color: var(--muted); }
-.view[hidden] { display: none; }
+.view[hidden], [hidden] { display: none; }
 .side { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-figure { margin: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 8px; }
+figure { margin: 0 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 8px; }
 figcaption { font-weight: 600; margin-bottom: 6px; }
-figcaption a, figcaption span.link { font-weight: 400; margin-left: 8px; color: var(--accent); word-break: break-all; }
-figcaption span.link { color: var(--muted); }
+figcaption a, figcaption span.link { font-weight: 400; margin-left: 8px; word-break: break-all; }
 img { display: block; max-width: 100%; height: auto; }
 .stack { position: relative; display: inline-block; }
 .stack img.top { position: absolute; top: 0; left: 0; }
+table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+th { background: var(--panel); }
 @media (max-width: 700px) { .side { grid-template-columns: 1fr; } }
 """
 
+# Each section binds its own controls: no element id, no document-level handler (#270).
 _SCRIPT = """
 (function () {
-  var views = {side: document.getElementById('view-side'), flip: document.getElementById('view-flip'),
-               overlay: document.getElementById('view-overlay')};
-  var buttons = document.querySelectorAll('button[data-view]');
-  var showing = 'record';
-  function show(name) {
-    Object.keys(views).forEach(function (key) { views[key].hidden = key !== name; });
-    buttons.forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.view === name)); });
-  }
-  function flip() {
-    showing = showing === 'record' ? 'build' : 'record';
-    document.getElementById('flip-record').hidden = showing !== 'record';
-    document.getElementById('flip-build').hidden = showing !== 'build';
-    document.getElementById('flip-label').textContent = showing === 'record' ? 'Approved design' : 'Build';
-  }
-  buttons.forEach(function (b) {
-    b.addEventListener('click', function () {
-      if (b.dataset.view === 'flip' && !views.flip.hidden) { flip(); return; }
-      show(b.dataset.view);
+  Array.prototype.forEach.call(document.querySelectorAll('section[data-finding]'), function (section) {
+    var buttons = section.querySelectorAll('button[data-view]');
+    if (!buttons.length) { return; }
+    var views = {side: section.querySelector('.view-side'), flip: section.querySelector('.view-flip'),
+                 overlay: section.querySelector('.view-overlay')};
+    var showing = 'record';
+    function show(name) {
+      Object.keys(views).forEach(function (key) { views[key].hidden = key !== name; });
+      Array.prototype.forEach.call(buttons, function (b) {
+        b.setAttribute('aria-pressed', String(b.dataset.view === name));
+      });
+    }
+    function flip() {
+      showing = showing === 'record' ? 'build' : 'record';
+      section.querySelector('.flip-record').hidden = showing !== 'record';
+      section.querySelector('.flip-build').hidden = showing !== 'build';
+      section.querySelector('.flip-label').textContent = showing === 'record' ? 'Approved design' : 'Build';
+    }
+    Array.prototype.forEach.call(buttons, function (b) {
+      b.addEventListener('click', function () {
+        if (b.dataset.view === 'flip' && !views.flip.hidden) { flip(); return; }
+        show(b.dataset.view);
+      });
     });
+    var slider = section.querySelector('input.opacity');
+    var top = section.querySelector('img.top');
+    var value = section.querySelector('.opacity-value');
+    function opacity() {
+      top.style.opacity = String(slider.value / 100);
+      value.textContent = slider.value + '%';
+    }
+    slider.addEventListener('input', opacity);
+    opacity();
+    show('side');
   });
-  document.addEventListener('keydown', function (e) {
-    if (e.key === ' ' && !views.flip.hidden) { e.preventDefault(); flip(); }
-  });
-  var slider = document.getElementById('opacity');
-  var top = document.getElementById('overlay-build');
-  function opacity() {
-    top.style.opacity = String(slider.value / 100);
-    document.getElementById('opacity-value').textContent = slider.value + '%';
-  }
-  slider.addEventListener('input', opacity);
-  opacity();
-  show('side');
 })();
 """
 
+_SLOT_RE = re.compile(r"\{\{([a-z_]+)\}\}")
+_KEY_RE = re.compile(r"[FO][0-9]+")
+_SOURCE_LABELS = {"departure": "PR body: design departure", "plan": "plan: agreed UI deviation",
+                  "decided": "PR body: decided deviation"}
 
-def _image_suffix(path):
-    suffix = Path(path).suffix.lower()
-    if suffix not in IMAGE_SUFFIXES:
-        raise ValueError("%s is not an image the page can show (%s)" % (path, ", ".join(IMAGE_SUFFIXES)))
-    return suffix
+
+def _e(value):
+    return html.escape("" if value is None else str(value), quote=True)
+
+
+def _fill(template, values):
+    """``template`` with every ``{{name}}`` slot replaced by ``values[name]`` in one ``re.sub`` pass, so no inserted
+    value is rescanned. A value is escaped (``html.escape``, ``quote=True``) unless its slot name ends ``_html``. A slot
+    the template uses that ``values`` lacks, or a value no slot uses, is a ``ValueError``. Pure."""
+    used = set(_SLOT_RE.findall(template))
+    missing, unused = used - set(values), set(values) - used
+    if missing or unused:
+        raise ValueError("template slots do not match the values: missing %s, unused %s"
+                         % (sorted(missing), sorted(unused)))
+
+    def replace(match):
+        name = match.group(1)
+        value = values[name]
+        if name.endswith("_html"):
+            return "" if value is None else str(value)
+        return _e(value)
+
+    return _SLOT_RE.sub(replace, template)
+
+
+def _template(name):
+    """A template's text, read from :data:`TEMPLATE_DIR` at call time; an unreadable one raises ``OSError`` (or a
+    ``UnicodeDecodeError``, a ``ValueError``)."""
+    return (TEMPLATE_DIR / name).read_text(encoding="utf-8")
 
 
 def _link(link):
@@ -122,72 +186,222 @@ def _link(link):
     return '<span class="link">%s</span>' % text
 
 
-def render(state, caption, record_name, build_name, record_link, build_link):
-    """The page's HTML for two image files beside it (``record_name`` / ``build_name``, plain file names). Pure."""
-    e = lambda value: html.escape(str(value), quote=True)  # noqa: E731
-    state_text = e(state)
-    caption_html = '<p class="caption">%s</p>' % e(caption) if caption else ""
-    record_img = '<img src="%s" alt="Approved design: %s">' % (e(record_name), state_text)
-    build_img = '<img src="%s" alt="Build: %s">' % (e(build_name), state_text)
-    return """<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="%(csp)s">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Design comparison: %(state)s</title>
-<style>%(style)s</style>
-</head>
-<body>
-<h1>Design state <code>%(state)s</code></h1>
-%(caption)s
-<div class="controls" role="toolbar" aria-label="View">
-<button type="button" data-view="side" aria-pressed="true">Side by side</button>
-<button type="button" data-view="flip" aria-pressed="false">Flip</button>
-<button type="button" data-view="overlay" aria-pressed="false">Overlay</button>
-</div>
-<section id="view-side" class="view side">
-<figure><figcaption>Approved design %(record_link)s</figcaption>%(record_img)s</figure>
-<figure><figcaption>Build %(build_link)s</figcaption>%(build_img)s</figure>
-</section>
-<section id="view-flip" class="view" hidden>
-<figure><figcaption><span id="flip-label">Approved design</span> — press Flip or the space key to switch</figcaption>
-<div id="flip-record">%(record_img)s</div>
-<div id="flip-build" hidden>%(build_img)s</div>
-</figure>
-</section>
-<section id="view-overlay" class="view" hidden>
-<div class="controls"><label for="opacity">Build opacity</label>
-<input id="opacity" type="range" min="0" max="100" value="50"> <span id="opacity-value">50%%</span></div>
-<figure><figcaption>Build over the approved design</figcaption>
-<div class="stack">%(record_img)s<img id="overlay-build" class="top" src="%(build_name)s" alt="Build: %(state)s"></div>
-</figure>
-</section>
-<script>%(script)s</script>
-</body>
-</html>
-""" % {"csp": e(CSP), "state": state_text, "style": _STYLE, "caption": caption_html, "record_img": record_img,
-       "build_img": build_img, "build_name": e(build_name), "record_link": _link(record_link),
-       "build_link": _link(build_link), "script": _SCRIPT}
+def _stem(finding):
+    """``<seq>-<key>``: the finding's ``data-finding`` value and its images' name prefix, from the item's ``seq`` (an
+    int) and its script-made key (``F<n>`` / ``O<n>``) only; anything else is a ``ValueError``."""
+    seq, key = finding.get("seq"), finding.get("key")
+    if not isinstance(seq, int) or isinstance(seq, bool) or not isinstance(key, str) or not _KEY_RE.fullmatch(key):
+        raise ValueError("a finding needs an int seq and an F<n> / O<n> key, got %r / %r" % (seq, key))
+    return "%d-%s" % (seq, key)
 
 
-def write_page(out_dir, state, caption, record_image, build_image, record_link, build_link):
-    """Copy the two staged images into ``out_dir`` and write ``index.html`` beside them; return the page's path.
+def _sides(finding):
+    """Per side, ``{name, staged_path, link, reason}``: ``name`` the image's file name on the page when its staged file
+    has a suffix in :data:`IMAGE_SUFFIXES`, else ``None`` with ``reason`` saying why. Pure, and never mutates
+    ``finding``."""
+    captures = finding.get("captures") or {}
+    stem = _stem(finding)
+    out = {}
+    for side in SIDES:
+        entry = captures.get(side) or {}
+        staged = entry.get("staged_path")
+        name, reason = None, entry.get("error")
+        if staged:
+            suffix = Path(staged).suffix.lower()
+            if suffix in IMAGE_SUFFIXES:
+                name, reason = "%s-%s%s" % (stem, side, suffix), None
+            else:
+                reason = ("the staged capture is %s, which this page does not show (it shows %s files)"
+                          % ("a `%s` file" % suffix if suffix else "a file with no suffix", ", ".join(IMAGE_SUFFIXES)))
+        elif not reason:
+            reason = "it was not staged"
+        out[side] = {"name": name, "staged_path": staged if name else None, "link": entry.get("link"),
+                     "reason": reason}
+    return out
 
-    ``record_image`` / ``build_image`` are staged files whose suffix is in :data:`IMAGE_SUFFIXES` (else
-    ``ValueError``, before anything is written); ``record_link`` / ``build_link`` are each capture's GitHub link or
-    ``None``. An ``OSError`` from the copy or the write propagates; the caller reports it."""
-    record_suffix, build_suffix = _image_suffix(record_image), _image_suffix(build_image)
+
+def _kind(finding):
+    if finding.get("explanations") is not None:
+        return "summary"
+    return "group" if len(finding.get("states") or []) > 1 else "difference"
+
+
+def _heading(finding):
+    key, states = finding["key"], list(finding.get("states") or [])
+    kind = _kind(finding)
+    if kind == "summary":
+        return "%s — Design summary" % key
+    if kind == "group":
+        return "%s — Design states %s" % (key, ", ".join(states))
+    if states:
+        return "%s — Design state %s" % (key, states[0])
+    return "%s — Design finding" % key
+
+
+def _img(name, side, state):
+    return '<img src="%s" alt="%s: %s">' % (_e(name), _SIDE_LABELS[side], _e(state))
+
+
+def _captures_html(finding, sides):
+    """Both images side by side with the Flip and Overlay controls; one image alone with the other side named; or one
+    line saying why there is none."""
+    captures = finding.get("captures")
+    states = list(finding.get("states") or [])
+    if captures is None:
+        return ('<p class="missing">The thread carries no captures, so the page shows no image; '
+                'the difference is described on the thread.</p>')
+    state = captures.get("state") or (states[0] if states else "")
+    shown = [side for side in SIDES if sides[side]["name"]]
+    figcaption = lambda side: '%s · <code>%s</code> %s' % (_SIDE_LABELS[side], _e(state),  # noqa: E731
+                                                           _link(sides[side]["link"]))
+    if len(shown) == 2:
+        record = _img(sides["record"]["name"], "record", state)
+        build = _img(sides["build"]["name"], "build", state)
+        return "\n".join([
+            '<div class="captures">',
+            '<div class="controls" role="toolbar" aria-label="View">',
+            '<button type="button" data-view="side" aria-pressed="true">Side by side</button>',
+            '<button type="button" data-view="flip" aria-pressed="false">Flip</button>',
+            '<button type="button" data-view="overlay" aria-pressed="false">Overlay</button>',
+            '</div>',
+            '<div class="view view-side side">',
+            '<figure><figcaption>%s</figcaption>%s</figure>' % (figcaption("record"), record),
+            '<figure><figcaption>%s</figcaption>%s</figure>' % (figcaption("build"), build),
+            '</div>',
+            '<div class="view view-flip" hidden>',
+            '<figure><figcaption><span class="flip-label">Approved design</span> — Flip switches the two</figcaption>',
+            '<div class="flip-record">%s</div>' % record,
+            '<div class="flip-build" hidden>%s</div>' % build,
+            '</figure>',
+            '</div>',
+            '<div class="view view-overlay" hidden>',
+            '<div class="controls"><label>Build opacity <input class="opacity" type="range" min="0" max="100" '
+            'value="50"></label> <span class="opacity-value">50%</span></div>',
+            '<figure><figcaption>Build over the approved design</figcaption>',
+            '<div class="stack">%s<img class="top" src="%s" alt="Build: %s"></div>'
+            % (record, _e(sides["build"]["name"]), _e(state)),
+            '</figure>',
+            '</div>',
+            '</div>',
+        ])
+    def missing_line(side):
+        link = _link(sides[side]["link"])
+        return "%s not shown: %s.%s" % (_SIDE_LABELS[side], _e(sides[side]["reason"]), " " + link if link else "")
+
+    if len(shown) == 1:
+        side = shown[0]
+        other = "build" if side == "record" else "record"
+        return "\n".join([
+            '<div class="captures">',
+            '<figure><figcaption>%s</figcaption>%s</figure>' % (figcaption(side), _img(sides[side]["name"], side, state)),
+            '<p class="missing">%s</p>' % missing_line(other),
+            '</div>',
+        ])
+    return '<p class="missing">The page shows no image. %s %s</p>' % (missing_line("record"), missing_line("build"))
+
+
+def _lines_html(finding):
+    """The difference (a group's first member's), the line naming a group's other states, and the Decide / Impact
+    lines when set; every value escaped here."""
+    lines = []
+    kind = _kind(finding)
+    if kind != "summary":
+        caption = (finding.get("captures") or {}).get("caption")
+        lines.append('<p class="difference">%s</p>' % (_e(caption) if caption else "The difference is on the thread."))
+        states = list(finding.get("states") or [])
+        if kind == "group":
+            shown = (finding.get("captures") or {}).get("state") or states[0]
+            others = [st for st in states if st != shown]
+            lines.append('<p class="others">The differences for %s are on the thread.</p>'
+                         % ", ".join("<code>%s</code>" % _e(st) for st in others))
+    if finding.get("what_to_decide"):
+        lines.append("<p><strong>Decide:</strong> %s</p>" % _e(finding["what_to_decide"]))
+    if finding.get("impact"):
+        lines.append("<p><strong>Impact:</strong> %s</p>" % _e(finding["impact"]))
+    return "\n".join(lines)
+
+
+def _explanations_html(finding):
+    """A design summary's rows, one per explanation id its keys name: id, source, states, text and reason; an id with
+    no current entry shows "Read it on the thread." Empty for any other finding."""
+    rows = finding.get("explanations")
+    if rows is None:
+        return ""
+    out = ['<table class="explanations">',
+           "<thead><tr><th>Id</th><th>Source</th><th>States</th><th>Text</th><th>Reason</th></tr></thead>",
+           "<tbody>"]
+    for row in rows:
+        if not row.get("source"):
+            out.append('<tr><td>%s</td><td colspan="4">Read it on the thread.</td></tr>' % _e(row.get("id")))
+            continue
+        states = row.get("states") or []
+        out.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+            _e(row.get("id")), _e(_SOURCE_LABELS.get(row["source"], row["source"])),
+            ", ".join("<code>%s</code>" % _e(st) for st in states) if states else "any",
+            _e(row.get("text")), _e(row.get("reason")) if row.get("reason") else "—"))
+    out += ["</tbody>", "</table>"]
+    return "\n".join(out)
+
+
+def _links_html(finding):
+    parts = []
+    if finding.get("url"):
+        parts.append("Thread: %s" % _link(finding["url"]))
+    if finding.get("link"):
+        parts.append("Change: %s" % _link(finding["link"]))
+    return '<p class="links">%s</p>' % " · ".join(parts) if parts else ""
+
+
+def _section(template, finding):
+    sides = _sides(finding)
+    return _fill(template, {
+        "finding": _stem(finding),
+        "heading": _heading(finding),
+        "lines_html": _lines_html(finding),
+        "captures_html": "" if _kind(finding) == "summary" else _captures_html(finding, sides),
+        "explanations_html": _explanations_html(finding),
+        "links_html": _links_html(finding),
+    })
+
+
+def render_page(pr_number, findings):
+    """The page's HTML for ``findings`` (in order), its images named as :func:`write_page` copies them. Reads the two
+    templates; otherwise pure. Each finding is ``{id, seq, key, states, captures, what_to_decide, impact, url, link,
+    explanations}``: ``captures`` an item's ``{state, caption, record, build}`` (each side ``{staged_path, link,
+    error, …}``) or ``None``; ``explanations`` ``None`` on a design difference or group, else a design summary's rows
+    (``{id, source, states, text, reason}``, or ``{id}`` alone for an id with no current entry)."""
+    finding_template = _template(FINDING_TEMPLATE)
+    sections = "\n".join(_section(finding_template, finding) for finding in findings)
+    return _fill(_template(PAGE_TEMPLATE), {
+        "csp": CSP,
+        "title": "Design findings — PR #%s" % pr_number,
+        "style_html": _STYLE,
+        "findings_html": sections,
+        "script_html": _SCRIPT,
+    })
+
+
+def write_page(out_dir, pr_number, findings):
+    """Write ``index.html`` for ``findings`` in ``out_dir`` with each finding's images beside it; return ``(path,
+    ids)``, ``ids`` the findings' ``id``s in order (every finding is rendered).
+
+    The page is rendered first, so a template it cannot read or fill fails before anything is written. Then every
+    earlier ``*-record.*`` / ``*-build.*`` / ``index.html`` in ``out_dir`` is removed (a symlink unlinked, never
+    followed), each shown image copied under its script name, and the page written. ``findings`` is not mutated. An
+    ``OSError`` from a read, copy or write, and a ``ValueError`` from a template, propagate; the caller reports
+    them."""
+    text = render_page(pr_number, findings)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    for stale in list(out.glob("record.*")) + list(out.glob("build.*")):
-        if stale.is_file() or stale.is_symlink():
+    for stale in list(out.glob("*-record.*")) + list(out.glob("*-build.*")) + [out / PAGE_NAME]:
+        if stale.is_symlink() or stale.is_file():
             stale.unlink()
-    record_name, build_name = "record" + record_suffix, "build" + build_suffix
-    shutil.copyfile(record_image, out / record_name)
-    shutil.copyfile(build_image, out / build_name)
+    for finding in findings:
+        if _kind(finding) == "summary" or finding.get("captures") is None:
+            continue
+        for side in _sides(finding).values():
+            if side["name"]:
+                shutil.copyfile(side["staged_path"], out / side["name"])
     page = out / PAGE_NAME
-    if page.is_symlink():
-        page.unlink()
-    page.write_text(render(state, caption, record_name, build_name, record_link, build_link), encoding="utf-8")
-    return str(page)
+    page.write_text(text, encoding="utf-8")
+    return str(page), [finding.get("id") for finding in findings]
