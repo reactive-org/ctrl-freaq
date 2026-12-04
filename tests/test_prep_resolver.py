@@ -42,6 +42,8 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 import parse  # noqa: E402  (the shared `## Phase tracker` scanner the tracker fact composes)
 import prep_resolver  # noqa: E402  (import after sys.path setup, by necessity)
 from tests.support import envelope_asserts, gitsandbox, rigor_fixtures, shimenv, stamping  # noqa: E402
+# The board fixture pin's two helpers (#272), shared with the coordinator's pin rather than moved.
+from tests.test_prep_coordinator import _board_fixture, assert_shape_subset  # noqa: E402
 
 
 def _write(path, text):
@@ -1712,6 +1714,31 @@ class BoardFeedTests(PrepResolverSandboxTestCase):
         self.assertIsNone(envelope["phase_view"])
         self.assertIsNone(envelope["phase_waiting"])
         self.assertEqual(envelope["target"]["body_mode"], "path", "the body fact is on every row")
+
+    def test_the_board_resolver_fixture_is_a_shape_subset_of_a_live_prep(self):
+        """#272's key pin: `hooks/fixtures/prep-resolver.ts` (the keys the board's `ResolverFeed` reads) against a
+        live continue-mode draft run, so a prep rename or reshape of one fails here instead of blanking the pane."""
+        live = self._envelope(fixtures_dir=self._draft_case())
+        fixture = _board_fixture("prep-resolver.ts")
+        self.assertIsNotNone(fixture["phase_view"], "the fixture pins the phase view's keys")
+        self.assertIsNotNone(fixture["phase_waiting"], "the fixture pins the waiting baseline's keys")
+        assert_shape_subset(self, fixture, live)
+
+    def test_the_gated_and_epic_keys_the_board_reads(self):
+        """The keys `ResolverFeed` reads that the continue-mode fixture cannot carry: a gated row's
+        `vector.gate.reason` and an epic target's `epic.integration_pr` and `target.sub_issues_summary`."""
+        gated = self._envelope(fixtures_dir=PriorPrRowTests._stamped_active_fixture(
+            self, "prep_resolver_row_open_other_active"))
+        self.assertIsInstance(gated["vector"]["gate"]["reason"], str)
+        EpicIntegrationPrFactsTests._push_epic_branch(self, extra_commit=True)
+        epic = self._envelope(issue="100", fixture_case="prep_resolver_epic_integration_pr_draft",
+                              ambient="epic/100-sandbox-fixture")
+        integration = epic["epic"]["integration_pr"]
+        self.assertEqual((type(integration["number"]), type(integration["url"]), type(integration["is_draft"])),
+                         (int, str, bool))
+        self.assertEqual(epic["vector"]["type"], "epic")
+        summary = epic["target"]["sub_issues_summary"]
+        self.assertTrue(isinstance(summary, dict), summary)
 
     def test_a_non_numeric_issue_is_a_usage_error_that_touches_no_feed(self):
         self._feed().write_text('{"status": "ok"}\n', encoding="utf-8")

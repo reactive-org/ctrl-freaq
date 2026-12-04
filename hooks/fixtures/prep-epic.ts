@@ -15,7 +15,7 @@ export default {
     "body_bytes": 26,
     "body_mode": "path",
     "body_path": "/tmp/gh-coordinator-150/target/body.txt",
-    "body_sha256": "94ef1cb21b005bc08154f4f065ce19a508367df69834e36f50156cc44db37fca"
+    "body_sha256": "fa271b89db3e6cb9d2851d57af661b5a086f9b26156797eeab1d3f493c46f3f7"
   },
   "refusal": null,
   "parent_epic": null,

@@ -2010,6 +2010,26 @@ class BoardLiteralTests(unittest.TestCase):
         self.assertEqual(pc.default_scratch("{N}"), "/tmp/gh-coordinator-{N}")
         self.assertIn("`/tmp/gh-coordinator-${issue}/%s`" % pc.FEED_FILE, source)
 
+    def test_the_resolver_literals_match_their_scripts(self):
+        """#272: the resolver layout's default feed dir, ledger file and points, and waiting file are the
+        resolver prep's, `phase_review`'s and `review_threads`' own — a renamed one fails here, not unseen."""
+        import phase_review
+        import prep_resolver
+        import review_threads
+        source = self.MODEL.read_text(encoding="utf-8")
+        self.assertEqual(prep_resolver.default_scratch("{N}"), "/tmp/gh-resolver-{N}")
+        self.assertIn("`/tmp/gh-resolver-${issue}/%s`" % prep_resolver.board_feed.FEED_FILE, source)
+        self.assertIn("export const RESOLVER_SCRIPT = '%s'" % Path(prep_resolver.__file__).name, source)
+        self.assertIn("export const LEDGER_FILE = '%s'" % phase_review.USAGE_FILE, source)
+        points = re.search(r"export const LEDGER_POINTS = \[([^\]]*)\] as const", source)
+        self.assertIsNotNone(points, "the scan must see LEDGER_POINTS")
+        self.assertEqual(tuple(re.findall(r"'([a-z]+)'", points.group(1))), phase_review.POINTS)
+        self.assertIn("export const WAITING_FILE = '%s'" % review_threads.WAITING_FILE, source)
+        # The triggers' script names: a renamed script would leave the pane unmoved.
+        self.assertIn("phase_review\\.py['\"]?\\s+context", source)
+        self.assertIn("review_threads\\.py['\"]?\\s+pause", source)
+        self.assertTrue((SCRIPTS_DIR / "phase_review.py").is_file() and (SCRIPTS_DIR / "review_threads.py").is_file())
+
     WAVE = HOOKS_DIR / "metro-wave.ts"
     SIGHTING_POINTS = {"planner-start", "resolver-start", "evaluator-start"}
 

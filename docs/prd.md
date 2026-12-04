@@ -91,7 +91,9 @@ deterministic layer.
   at each stage's start) and the coordinator prep's `<scratch>/envelope.json` feed file and
   `<scratch>/history-cache.json` (closed stories' `history`, which only the prep's own next run reads)
   and the per-issue phase files in `<scratch>/phases/` (each issue's per-phase detail and plan text,
-  which the prep writes for the mod to read, #215) are state outside GitHub, and they are presentational only: no skill reads them, no script but the
+  which the prep writes for the mod to read, #215), and, in a resolver session (#272), the resolver prep's own
+  `<scratch>/envelope.json` feed and `<scratch>/phases/` files, the resolver's context ledger and each phase
+  review's `pause-<N>/waiting.json` as the mod reads them, are state outside GitHub, and they are presentational only: no skill reads them, no script but the
   prep reads its own cache, and they never source a stage or a gate.
 - **§4.2 Handoff.** On clean exit a pipeline skill emits a `## Handoff` per the shared handoff
   schema: cold-readable state using the closed-set state markers, plus the exact next command.
@@ -633,7 +635,10 @@ replies in review threads and follow-up issues through the drafter.
   days, after which that stretch draws as a wait), its lanes divided by a hairline, a hover tooltip on
   every run and a hover legend in its top-right corner, none costing a row (#180),
   with keyed line labels whose hover cards light the story's overview row, and a one-line summary on the
-  terminal, under `boardStyle: text`, or when that read failed. It shows the target's rigor level
+  terminal, under `boardStyle: text`, or when that read failed. The same pane also draws in a resolver
+  session, from the resolver prep's own feed (#272): one issue's PR, phase list, the phase and review round
+  in hand, and each shipped phase whose phase review left threads waiting, with the review command; there
+  the band draws only its one-line summary. It shows the target's rigor level
   on its status line, and at an issue's first run, when the repo's floor is below `full` and no
   `rigor:*` label is on the issue or its ancestors, asks once on a `Rigor` card (#198). It writes
   nothing to GitHub itself but that narrow exception — the target's `rigor:*` label, through
@@ -800,8 +805,9 @@ an artifact written by a v1 skill is consumed correctly by its v2 counterpart, a
 ## §11 Constraints & assumptions
 
 - One operator per consuming repo at a time; concurrent sessions share only git/GitHub-enforced
-  state, plus the board mod's and the coordinator prep's presentational state (§4.1): its sightings,
-  feed and history cache, which no skill reads and which never source a stage or a gate.
+  state, plus the board mod's and the coordinator and resolver preps' presentational state (§4.1): its
+  sightings, the feeds and the coordinator's history cache, which no skill reads and which never source a
+  stage or a gate.
 - `gh` is installed and authenticated with repo scope; `git` and Python 3 are present (versions
   pinned in [architecture.md §1](architecture.md)). The skills require no other runtimes,
   interpreters, or packages. The optional board mod is a TypeScript hooks module that Claude Code
