@@ -14,6 +14,12 @@
 // and, while it is active, a generated paragraph cached in `$.store` under `phase:` keys, each entry fresh per
 // prompt version, plan version and phase (#223). Every decision lives in the pure `board-model.ts`; this
 // module only calls the host around it.
+//
+// A resolver session draws into the same pane (#272): each `prep_resolver.py` run writes its own feed, and the
+// pane then shows that one issue's resolver layout — its PR, the phase list, the phase and review round in hand
+// (from the context ledger `phase_review.py context` appends to) and each shipped phase's waiting threads (from
+// the feed and each phase review's `waiting.json`) — re-read after each of those three scripts. The band draws
+// its one-line summary there, never Metro Wave. The pane shows the last feed read, coordinator or resolver.
 import type { Elements, EngineInterface, Register } from 'claude-code'
 
 import {
@@ -27,9 +33,14 @@ import {
   GLYPH,
   isPhaseFile,
   isSighting,
+  isPhaseWaiting,
+  isResolverFeed,
   issueUrl,
+  LEDGER_FILE,
+  ledgerNow,
   normalisePhaseFile,
   observe,
+  ORIENTATION_PREFIX,
   orientationRequest,
   paneRows,
   PHASE_PREFIX,
@@ -43,15 +54,39 @@ import {
   phasePlanPath,
   phaseRequest,
   phaseSummary,
+  plainText,
+  parseLedger,
+  pauseCommandPhase,
+  RESOLVER_SCRIPT,
+  resolverBandText,
+  resolverModel,
+  resolverPaneRows,
+  resolverStatusText,
+  resolverTrigger,
   SCRIPT,
   sha256Hex,
   SIGHTING_PREFIX,
   SIGHTING_TTL_DAYS,
   sightingKey,
   sightingOf,
+  staleCacheEntry,
   statusText,
+  waitingPath,
 } from './board-model.ts'
-import type { BoardLog, Envelope, PhaseEntry, PhaseFile, PhaseView, Row, Sighting } from './board-model.ts'
+import type {
+  BoardLog,
+  Envelope,
+  LedgerNow,
+  PhaseEntry,
+  PhaseFile,
+  PhaseView,
+  PhaseWaiting,
+  ResolverBoard,
+  ResolverFeed,
+  Row,
+  Sighting,
+  Waiting,
+} from './board-model.ts'
 import { CARD_BORDER, lineKey, metroWave } from './metro-wave.ts'
 import type { Wave, WaveFrame, WaveRow } from './metro-wave.ts'
 
@@ -64,11 +99,26 @@ type Orientation = { sha: string; text?: string; failed?: boolean }
 // `v<prompt version>:<plan_sha256>:<phase>` (#223).
 type PhaseParagraph = { key: string; text?: string; failed?: boolean }
 
-// Module state, by design: the last envelope seen, the panes opened this session, whether the
+// What the pane and band draw: the last feed read, the coordinator's envelope or a resolver's (#272) with the
+// model built from it and the files beside it at that read.
+type View = { kind: 'coordinator'; envelope: Envelope } | { kind: 'resolver'; feed: ResolverFeed; board: ResolverBoard }
+
+// Module state, by design: the last view drawn, the panes opened this session, whether the
 // operator hid the pane (Hide, Esc or `/ctrl-freaq-overview`), so a later prep run does not reopen
 // it, and whether they hid the band (`/ctrl-freaq-board`, its only show and hide). A reload starts
 // them over; the next prep run refills them.
-let current: Envelope | null = null
+let current: View | null = null
+// The resolver session's own state (#272): the last resolver feed path and its issue, which the context and
+// pause triggers re-read from; whether this session has seen a context run (only then is the ledger beside the
+// feed this session's: prep runs before the session's first `--new-session` reading); the phases whose `pause`
+// it saw run since the last full prep that counted them (only their waiting files count, and a later prep's own
+// count is newer); and the last non-null rigor, waiting baseline and worktree path, which a `--refresh` feed
+// reports as null. A feed at another path starts all of it over.
+let resolverFeed: string | null = null
+let resolverIssue: number | undefined
+let ledgerTrusted = false
+const pauseSeen = new Set<number>()
+let carried: { issue: number; rigor: string | null; baseline: PhaseWaiting | null; workspace: string | null } | null = null
 // The sightings as they stood when `current` was read, so a session that starts between prep runs
 // changes nothing the band draws until the next one; and this session's folder, a sighting's repo.
 let sightings: Sighting[] = []
@@ -106,11 +156,11 @@ const phaseViews = (envelope: Envelope): Map<number, PhaseView> => {
 // with another run's files.
 const readPhaseFiles = async (
   $: EngineInterface,
-  envelope: Envelope,
+  views: Map<number, PhaseView>,
   feed: string,
 ): Promise<Map<number, { sha: string; file: PhaseFile }>> => {
   const next = new Map<number, { sha: string; file: PhaseFile }>()
-  for (const [n, view] of phaseViews(envelope)) {
+  for (const [n, view] of views) {
     const kept = phaseFiles.get(n)
     if (kept?.sha === view.sha256) {
       next.set(n, kept)
@@ -156,14 +206,139 @@ const hidePane = async ($: EngineInterface): Promise<void> => {
   await $.ui.close({ id: PANE })
 }
 
-const openArgs = (envelope: Envelope | null, focus: boolean) => ({
+const openArgs = (view: View | null, focus: boolean) => ({
   id: PANE,
-  title: envelope ? `ctrl-freaq-overview · #${envelope.target.number}` : 'ctrl-freaq-overview',
+  title: view === null
+    ? 'ctrl-freaq-overview'
+    : `ctrl-freaq-overview · #${view.kind === 'coordinator' ? view.envelope.target.number : view.board.number}`,
   // Every caller runs after a feed read swaps `phaseFiles` in with `current`, so the two are one run's.
-  rows: paneRows(envelope, phaseFiles),
+  rows: view?.kind === 'resolver' ? resolverPaneRows(view.board) : paneRows(view?.envelope ?? null, phaseFiles),
   closeOnEscape: true as const,
   ...(focus ? { focus: true as const } : {}),
 })
+
+// Opens the pane the first time a board key's feed is read, unless the operator hid it.
+const openOnce = async ($: EngineInterface, key: string): Promise<void> => {
+  if (opened.has(key)) return
+  opened.add(key)
+  if (hidden) return
+  const shown = await $.ui.open(openArgs(current, false))
+  if (!shown.isPlaced) $.ui.toast('Pipeline overview ready: run /ctrl-freaq-overview to show it')
+}
+
+/**
+ * One resolver read (#272): the feed at `path`, its phase detail file, and — beside the feed — the ledger once a
+ * context run was seen and each seen phase's waiting file. A feed that fails its guard keeps the last view; a
+ * ledger or waiting file that cannot be read or fails its guard is skipped, never drawn. `read` is `switch` for a
+ * prep at a new path or issue, which becomes the session's resolver feed — starting the session state over —
+ * only once its feed reads and passes the guard; `prep` for a prep at the same feed, whose own waiting counts are
+ * newer than any pause seen before it; `reread` for a context or pause run. A command that names the script with
+ * no issue argument and no `--scratch-dir` (`sed -n 1p prep_resolver.py 2>&1`) reads nothing; one that names an
+ * issue in prep form switches only when that issue's scratch holds an ok resolver feed for it.
+ */
+async function readResolver(
+  $: EngineInterface,
+  path: string,
+  issue: number | undefined,
+  read: 'switch' | 'prep' | 'reread',
+): Promise<void> {
+  const feed: unknown = JSON.parse(await $.fs.read(path))
+  if (!isResolverFeed(feed, issue)) {
+    $.ui.log(`pipeline-board: ${path} holds no ok resolver envelope for this issue; the board keeps its last state`, { to: 'debug' })
+    return
+  }
+  if (read === 'switch') {
+    // Another scratch dir: its ledger and waiting files are not this session's until seen again.
+    resolverFeed = path
+    resolverIssue = issue
+    ledgerTrusted = false
+    pauseSeen.clear()
+    carried = null
+  } else if (read === 'prep' && feed.phase_waiting) {
+    // This prep read the threads after every pause seen so far: its count is the newer one for each phase it
+    // counts. A `--refresh` feed counts none (its `phase_waiting` is null), so a seen pause stays newer.
+    for (const p of feed.phase_waiting.phases) pauseSeen.delete(p.phase)
+  }
+  const n = feed.target.number
+  if (carried?.issue !== n) carried = { issue: n, rigor: null, baseline: null, workspace: null }
+  if (feed.rigor?.level) carried.rigor = feed.rigor.level
+  if (feed.phase_waiting) carried.baseline = feed.phase_waiting
+  if (feed.workspace?.path) carried.workspace = feed.workspace.path
+  const views = new Map<number, PhaseView>()
+  if (feed.phase_view) views.set(n, feed.phase_view)
+  const files = await readPhaseFiles($, views, path)
+  const dir = path.slice(0, path.lastIndexOf('/') + 1)
+  let ledger: LedgerNow | null = null
+  if (ledgerTrusted) {
+    try {
+      ledger = ledgerNow(parseLedger(await $.fs.read(`${dir}${LEDGER_FILE}`)))
+    } catch (err) {
+      $.ui.log(`pipeline-board: no context ledger beside ${path} (${String(err)})`, { to: 'debug' })
+      ledger = ledgerNow([])
+    }
+  }
+  const waits = new Map<number, Waiting>()
+  for (const phase of pauseSeen) {
+    const file = waitingPath(path, phase)
+    try {
+      const value: unknown = JSON.parse(await $.fs.read(file))
+      if (isPhaseWaiting(value, phase)) waits.set(phase, value)
+      else $.ui.log(`pipeline-board: ${file} is not phase ${phase}'s waiting count; the feed's count stands`, { to: 'debug' })
+    } catch (err) {
+      $.ui.log(`pipeline-board: ${file} not read (${String(err)}); the feed's count stands`, { to: 'debug' })
+    }
+  }
+  const board = resolverModel({
+    feed,
+    file: files.get(n)?.file ?? null,
+    ledger,
+    waits,
+    rigor: carried.rigor,
+    baseline: carried.baseline,
+    workspace: carried.workspace,
+  })
+  $.ui.status(resolverStatusText(board))
+  phaseFiles = files
+  current = { kind: 'resolver', feed, board }
+  await openOnce($, `${feed.repo}#${n}`)
+  $.ui.invalidate('ui.render')
+}
+
+/**
+ * A resolver script's Bash call (#272): its prep reads the feed it names and makes that the session's resolver
+ * feed; a context reading or a phase review's `pause` re-reads from that feed, and does nothing before one. The
+ * match is on the command text, before any `$` call or await.
+ */
+function resolverRun($: EngineInterface, command: string, run: () => Promise<unknown>): Promise<unknown> {
+  const trigger = resolverTrigger(command)
+  if (trigger === null) return run()
+  const path = trigger === 'prep' ? feedPath(command, RESOLVER_SCRIPT) : undefined
+  const issue = trigger === 'prep' ? commandIssue(command, RESOLVER_SCRIPT) : undefined
+  const phase = trigger === 'pause' ? pauseCommandPhase(command) : undefined
+  return (async () => {
+    const ran = await run()
+    try {
+      if (trigger === 'prep') {
+        if (path === undefined) {
+          $.ui.log('pipeline-board: no feed path in that resolver prep command; the board keeps its last state', { to: 'debug' })
+          return ran
+        }
+        await readResolver($, path, issue, path !== resolverFeed || issue !== resolverIssue ? 'switch' : 'prep')
+        return ran
+      } else if (resolverFeed === null) {
+        return ran
+      } else if (trigger === 'context') {
+        ledgerTrusted = true
+      } else if (phase !== undefined) {
+        pauseSeen.add(phase)
+      }
+      await readResolver($, resolverFeed, resolverIssue, 'reread')
+    } catch (err) {
+      $.ui.log(`pipeline-board: resolver feed not read (${String(err)}); the board keeps its last state`, { to: 'debug' })
+    }
+    return ran
+  })()
+}
 
 const isFeed = (value: unknown, issue: number | undefined): value is Envelope => {
   const e = value as Envelope | null
@@ -196,7 +371,7 @@ export const register: Register = (on, options) => {
     sessionCwd = e.cwd
     await $.command.register({
       name: OVERVIEW_COMMAND,
-      description: 'Show or hide the pipeline overview pane for the run the coordinator drives',
+      description: 'Show or hide the pipeline overview pane',
       immediate: true,
     })
     await $.command.register({
@@ -218,12 +393,21 @@ export const register: Register = (on, options) => {
       if (log?.terminalAt) {
         await $.store.delete(key)
         const board = key.slice('board:'.length)
-        await $.store.delete(`orientation:${board}`)
+        await $.store.delete(`${ORIENTATION_PREFIX}${board}`)
         // Its generated phase paragraphs (#215): one key per issue under this board.
         for (const other of await $.store.keys()) {
           if (other.startsWith(`${PHASE_PREFIX}${board}:`)) await $.store.delete(other)
         }
       }
+    }
+    // An orientation or phase-paragraph entry no `board:` log owns (a resolver-only board's, #272, which never
+    // reaches terminal here) once its `at` is missing or older than CACHE_TTL_DAYS.
+    const keys = await $.store.keys()
+    const boards = new Set(keys.filter(key => key.startsWith('board:')).map(key => key.slice('board:'.length)))
+    const nowMs = Date.now()
+    for (const key of keys) {
+      if (!key.startsWith(ORIENTATION_PREFIX) && !key.startsWith(PHASE_PREFIX)) continue
+      if (staleCacheEntry(key, await $.store.get(key), boards, nowMs)) await $.store.delete(key)
     }
     return next(e)
   })
@@ -243,7 +427,7 @@ export const register: Register = (on, options) => {
 
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     // Every Bash call in the session passes here: the match comes before any `$` call or await.
-    if (!e.command.includes(SCRIPT)) return next(e)
+    if (!e.command.includes(SCRIPT)) return resolverRun($, e.command, () => next(e)) as ReturnType<typeof next>
     const path = feedPath(e.command)
     const issue = commandIssue(e.command)
     const ran = await next(e)
@@ -278,16 +462,10 @@ export const register: Register = (on, options) => {
         elapsedSeconds: 0,
       })
       bandLog = log
-      const files = await readPhaseFiles($, envelope, path)
+      const files = await readPhaseFiles($, phaseViews(envelope), path)
       phaseFiles = files
-      current = envelope
-      if (!opened.has(key)) {
-        opened.add(key)
-        if (!hidden) {
-          const shown = await $.ui.open(openArgs(envelope, false))
-          if (!shown.isPlaced) $.ui.toast('Pipeline overview ready: run /ctrl-freaq-overview to show it')
-        }
-      }
+      current = { kind: 'coordinator', envelope }
+      await openOnce($, key)
       $.ui.invalidate('ui.render')
     } catch (err) {
       $.ui.log(`pipeline-board: feed not read (${String(err)}); the board keeps its last state`, { to: 'debug' })
@@ -327,10 +505,13 @@ export const register: Register = (on, options) => {
   // The band above the chat input: Metro Wave alone on Desktop, else the one-line summary, at every
   // stage. It is shared, so it yields to a survey and draws the tree beneath under its own.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const envelope = current
-    if (envelope === null || bandHidden || e.props.hasSurvey) return next(e)
+    const view = current
+    if (view === null || bandHidden || e.props.hasSurvey) return next(e)
     const elements = $.ui.resolve(e)
     const { Box, Text } = elements
+    // A resolver session draws the one summary line (#272): one issue is one line, never Metro Wave.
+    if (view.kind === 'resolver') return h(Box, { flexDirection: 'column' }, h(Text, null, resolverBandText(view.board)), await next(e))
+    const envelope = view.envelope
     let own: ReturnType<typeof h> = null
     const frame = frames.get(boardKey(envelope))
     if (style === 'metro' && e.surface === 'desktop' && historyReady(envelope) && frame !== undefined) {
@@ -397,59 +578,54 @@ export const register: Register = (on, options) => {
     const hide = h(Button, { key: 'hide', label: 'Hide', role: 'dismiss', onPress: () => hidePane($) })
     // A generated paragraph (#223): normal weight, wrapping, captioned by a dim run inside its own Text, no row of its own.
     const generatedText = (text: string) => h(Text, null, h(Text, { dimColor: true }, 'Generated: '), text)
-    // The envelope and its phase files, taken together before any await: a feed read that lands mid-render
+    // The view and its phase files, taken together before any await: a feed read that lands mid-render
     // swaps both, never one.
-    const envelope = current
+    const view = current
     const files = phaseFiles
-    if (envelope === null) {
-      return h(Box, { flexDirection: 'column' }, hide, h(Text, { dimColor: true }, 'No coordinator prep seen yet in this session.'))
+    if (view === null) {
+      return h(Box, { flexDirection: 'column' }, hide, h(Text, { dimColor: true }, 'No coordinator or resolver prep seen yet in this session.'))
     }
-    const key = boardKey(envelope)
-    const log = await readLog($, key)
-    const sha = envelope.target.body_sha256
-    const cached = (await $.store.get(`orientation:${key}`)) as Orientation | undefined
+    // A resolver-only board (#272) stamps its cache entries with `at`, so session start can prune them; the
+    // coordinator's entries are pruned with their board's log, as before, and keep their shape.
+    const stamped = view.kind === 'resolver'
+    const repo = view.kind === 'coordinator' ? view.envelope.repo : view.feed.repo
+    const target = view.kind === 'coordinator' ? view.envelope.target : view.feed.target
+    const key = `${repo}#${target.number}`
+
+    // The orientation paragraph, cached per body sha — a stale or missing one starts one background call, never
+    // awaited here.
+    const sha = target.body_sha256
+    const cached = (await $.store.get(`${ORIENTATION_PREFIX}${key}`)) as Orientation | undefined
     const fresh = cached !== undefined && cached.sha === sha
     if (sha && !fresh && !inFlight.has(key)) {
-      // Never awaited here: the model call redraws the pane when it lands.
       inFlight.add(key)
-      void orient($, envelope, key, sha).finally(() => inFlight.delete(key))
+      void orient($, target, key, sha, stamped).finally(() => inFlight.delete(key))
     }
-    const board = boardModel(envelope, log, fresh && cached?.text ? cached.text : null)
+    const orientationText = fresh && cached?.text ? cached.text : null
 
-    // Each issue's phase drawing (#215), and for an active phase its cached paragraph — a stale or missing
-    // one starts one background call, never awaited here.
-    const paragraphs = new Map<number, string>()
-    for (const [n, { file }] of files) {
-      const entry = phaseEntryOf(envelope, n)
-      if (entry === undefined || entry.stage !== 'resolving' || phaseLayout(entry, Boolean(envelope.epic)) !== 'full') continue
-      const expanded = expandedPhase(file, entry.stage)
-      if (expanded === null) continue
+    // An issue's cached phase paragraph while its expanded phase is active — a stale or missing one starts one
+    // background call, never awaited here.
+    const paragraphFor = async (n: number, file: PhaseFile, title: string): Promise<string | null> => {
+      const expanded = expandedPhase(file, 'resolving')
+      if (expanded === null) return null
       const cacheKey = phaseCacheKey(key, n)
       const want = phaseParagraphKey(file.plan_sha256, expanded.phase.number)
       const stored = (await $.store.get(cacheKey)) as PhaseParagraph | undefined
-      if (stored?.key === want) {
-        if (stored.text) paragraphs.set(n, stored.text)
-      } else if (!inFlight.has(cacheKey)) {
+      if (stored?.key === want) return stored.text ?? null
+      if (!inFlight.has(cacheKey)) {
         inFlight.add(cacheKey)
-        const title = envelope.epic
-          ? envelope.epic.stories.find(story => story.number === n)?.title ?? ''
-          : envelope.target.title ?? ''
-        void phaseParagraph($, cacheKey, want, title, file, expanded.phase).finally(() => inFlight.delete(cacheKey))
+        void phaseParagraph($, cacheKey, want, title, file, expanded.phase, stamped).finally(() => inFlight.delete(cacheKey))
       }
+      return null
     }
 
-    // An issue's phases (#223): one line per phase, its title truncated and its mark kept beside it, then the
-    // expanded phase as a heading, a summary (the generated paragraph, captioned by a dim run in its own Text,
-    // or the clipped deliverable), up to three criteria, a `+N more` line and one dim fact line.
-    const phaseTree = (n: number) => {
-      const entry = phaseEntryOf(envelope, n)
-      if (entry === undefined || !entry.phase_view) return null
-      const layout = phaseLayout(entry, Boolean(envelope.epic))
-      if (layout === null) return null
-      const file = files.get(n)?.file
-      if (layout === 'line' || file === undefined) return h(Text, { dimColor: true }, `  ${phaseLine(entry.phase_view)}`)
-      const expanded = expandedPhase(file, entry.stage)
-      const summary = expanded ? phaseSummary(expanded, paragraphs.get(n) ?? null, e.props.bodyColumns) : null
+    // An issue's phases drawn in full (#223), the one drawing both layouts use: one line per phase, its title
+    // truncated and its mark kept beside it, then the expanded phase as a heading, a summary (the generated
+    // paragraph, captioned by a dim run in its own Text, or the clipped deliverable), up to three criteria, a
+    // `+N more` line and one dim fact line.
+    const phaseBlock = (file: PhaseFile, stage: string, paragraph: string | null) => {
+      const expanded = expandedPhase(file, stage)
+      const summary = expanded ? phaseSummary(expanded, paragraph, e.props.bodyColumns) : null
       return h(
         Box,
         { flexDirection: 'column' },
@@ -475,6 +651,46 @@ export const register: Register = (on, options) => {
             )
           : null,
       )
+    }
+
+    // The orientation paragraph (plain words from the model) captioned as generated, with its source link; else the
+    // dim title.
+    const orientationTree = (summary: string | null) =>
+      summary
+        ? h(
+            Box,
+            { flexDirection: 'column', marginBottom: 1 },
+            generatedText(summary),
+            h(Link, { href: issueUrl(repo, target.number), label: 'the issue' }),
+          )
+        : h(Text, { dimColor: true }, target.title ?? '')
+
+    if (view.kind === 'resolver') return resolverPane(view.feed, view.board)
+
+    const envelope = view.envelope
+    const log = await readLog($, key)
+    const board = boardModel(envelope, log, orientationText)
+
+    // Each issue's phase drawing (#215), and for an active phase its cached paragraph.
+    const paragraphs = new Map<number, string>()
+    for (const [n, { file }] of files) {
+      const entry = phaseEntryOf(envelope, n)
+      if (entry === undefined || entry.stage !== 'resolving' || phaseLayout(entry, Boolean(envelope.epic)) !== 'full') continue
+      const title = envelope.epic
+        ? envelope.epic.stories.find(story => story.number === n)?.title ?? ''
+        : envelope.target.title ?? ''
+      const text = await paragraphFor(n, file, title)
+      if (text) paragraphs.set(n, text)
+    }
+
+    const phaseTree = (n: number) => {
+      const entry = phaseEntryOf(envelope, n)
+      if (entry === undefined || !entry.phase_view) return null
+      const layout = phaseLayout(entry, Boolean(envelope.epic))
+      if (layout === null) return null
+      const file = files.get(n)?.file
+      if (layout === 'line' || file === undefined) return h(Text, { dimColor: true }, `  ${phaseLine(entry.phase_view)}`)
+      return phaseBlock(file, entry.stage, paragraphs.get(n) ?? null)
     }
 
     const rowTree = (row: Row) => {
@@ -508,23 +724,12 @@ export const register: Register = (on, options) => {
       )
     }
 
-    // The orientation paragraph (plain words from boardModel) captioned as generated, with its source link; else the
-    // dim title.
-    const orientation = board.summary
-      ? h(
-          Box,
-          { flexDirection: 'column', marginBottom: 1 },
-          generatedText(board.summary),
-          h(Link, { href: issueUrl(envelope.repo, envelope.target.number), label: 'the issue' }),
-        )
-      : h(Text, { dimColor: true }, envelope.target.title ?? '')
-
     return h(
       Box,
       { flexDirection: 'column' },
       hide,
       h(Text, { bold: true }, board.header),
-      orientation,
+      orientationTree(board.summary),
       ...board.banner.map(line => h(Text, { color: 'yellow' }, line)),
       ...board.groups.map(group =>
         h(Box, { flexDirection: 'column' }, h(Text, { bold: true }, group.name), ...group.rows.map(rowTree)),
@@ -549,6 +754,45 @@ export const register: Register = (on, options) => {
         row.prUrl ? h(Link, { href: row.prUrl, label: 'integration PR' }) : null,
       )
     }
+
+    // The resolver layout (#272): Hide, the header, the PR line, the orientation, the Now line, the route's body
+    // and one line per shipped phase with threads waiting.
+    async function resolverPane(feed: ResolverFeed, board: ResolverBoard) {
+      let body: ReturnType<typeof h>
+      if (board.body.kind === 'phases') {
+        const { view: phaseView, file } = board.body
+        body = file === null
+          ? h(Text, { dimColor: true }, `  ${phaseLine(phaseView)}`)
+          : phaseBlock(file, 'resolving', await paragraphFor(feed.target.number, file, feed.target.title ?? ''))
+      } else if (board.body.kind === 'epic') {
+        body = h(
+          Box,
+          { flexDirection: 'column' },
+          h(Text, { bold: true }, 'Integration'),
+          h(Text, null, board.body.integration),
+          board.body.url ? h(Link, { href: board.body.url, label: 'integration PR' }) : null,
+          board.body.stories ? h(Text, { dimColor: true }, board.body.stories) : null,
+        )
+      } else {
+        body = h(Box, { flexDirection: 'column' }, ...board.body.lines.map(line => h(Text, { dimColor: true }, `  ${line}`)))
+      }
+      return h(
+        Box,
+        { flexDirection: 'column' },
+        hide,
+        h(Text, { bold: true }, board.header),
+        h(
+          Box,
+          { flexDirection: 'row', gap: 2 },
+          h(Text, null, board.pr.text),
+          board.pr.url ? h(Link, { href: board.pr.url, label: 'PR' }) : null,
+        ),
+        orientationTree(orientationText === null ? null : plainText(orientationText) || null),
+        board.now ? h(Text, null, board.now) : null,
+        body,
+        ...board.waiting.map(line => h(Text, { color: 'yellow' }, line)),
+      )
+    }
   })
 }
 
@@ -567,6 +811,9 @@ function bandWave(envelope: Envelope, frame: WaveFrame, columns: number): Wave |
   return wave
 }
 
+// When a resolver-only board writes a cache entry (#272): its `at`, which session start's prune reads.
+const stampOf = (stamped: boolean): { at?: string } => (stamped ? { at: new Date().toISOString() } : {})
+
 // A phase's generated paragraph (#215): the plan text through a fixed prompt, cached under the issue's key
 // per prompt version, plan version and phase (#223). A failure is cached too, so nothing retries until the
 // prompt, plan or phase changes.
@@ -577,49 +824,60 @@ async function phaseParagraph(
   title: string,
   file: PhaseFile,
   phase: PhaseEntry,
+  stamped: boolean,
 ): Promise<void> {
   try {
     // The plan file sits at a fixed `/tmp` path too: only the text the prep hashed reaches the model.
     const planText = await $.fs.read(file.plan_path)
     if ((await sha256Hex(planText)) !== file.plan_sha256) {
-      await $.store.set(cacheKey, { key: want, failed: true })
+      await $.store.set(cacheKey, { key: want, failed: true, ...stampOf(stamped) })
       $.ui.log(`pipeline-board: ${file.plan_path} does not match its plan_sha256; no phase paragraph`, { to: 'debug' })
       $.ui.invalidate('ui.render')
       return
     }
     const { system, prompt } = phaseRequest(title, phase, planText)
     const reply = await $.model.complete({ model: 'haiku', effort: 'low', maxTokens: 200, system, prompt })
-    if (reply.isAnswered) await $.store.set(cacheKey, { key: want, text: reply.text.trim() })
+    if (reply.isAnswered) await $.store.set(cacheKey, { key: want, text: reply.text.trim(), ...stampOf(stamped) })
     else {
-      await $.store.set(cacheKey, { key: want, failed: true })
+      await $.store.set(cacheKey, { key: want, failed: true, ...stampOf(stamped) })
       $.ui.log(`pipeline-board: no phase paragraph (${reply.reason})`, { to: 'debug' })
     }
   } catch (err) {
-    await $.store.set(cacheKey, { key: want, failed: true })
+    await $.store.set(cacheKey, { key: want, failed: true, ...stampOf(stamped) })
     $.ui.log(`pipeline-board: phase paragraph call refused (${String(err)})`, { to: 'debug' })
   }
   $.ui.invalidate('ui.render')
 }
 
-// The orientation paragraph: the target's body through a fixed prompt, cached per body sha. A
-// failure (no answer, a model blocked by policy) is cached too, so nothing retries until it changes.
+// The orientation paragraph: the target's body through a fixed prompt, cached per body sha. The body sits at a
+// fixed `/tmp` path, so only the text whose SHA-256 is the feed's `body_sha256` reaches the model (#272); a
+// mismatch is cached as failed. A failure (no answer, a model blocked by policy) is cached too, so nothing
+// retries until the sha changes.
 async function orient(
   $: EngineInterface,
-  envelope: Envelope,
+  target: { title?: string | null; body?: string; body_path?: string },
   key: string,
   sha: string,
+  stamped: boolean,
 ): Promise<void> {
+  const cacheKey = `${ORIENTATION_PREFIX}${key}`
   try {
-    const body = envelope.target.body ?? (envelope.target.body_path ? await $.fs.read(envelope.target.body_path) : '')
-    const { system, prompt } = orientationRequest(envelope.target.title ?? '', body)
+    const body = target.body ?? (target.body_path ? await $.fs.read(target.body_path) : '')
+    if ((await sha256Hex(body)) !== sha) {
+      await $.store.set(cacheKey, { sha, failed: true, ...stampOf(stamped) })
+      $.ui.log('pipeline-board: the issue body does not match its body_sha256; no orientation paragraph', { to: 'debug' })
+      $.ui.invalidate('ui.render')
+      return
+    }
+    const { system, prompt } = orientationRequest(target.title ?? '', body)
     const reply = await $.model.complete({ model: 'haiku', effort: 'low', maxTokens: 200, system, prompt })
-    if (reply.isAnswered) await $.store.set(`orientation:${key}`, { sha, text: reply.text.trim() })
+    if (reply.isAnswered) await $.store.set(cacheKey, { sha, text: reply.text.trim(), ...stampOf(stamped) })
     else {
-      await $.store.set(`orientation:${key}`, { sha, failed: true })
+      await $.store.set(cacheKey, { sha, failed: true, ...stampOf(stamped) })
       $.ui.log(`pipeline-board: no orientation paragraph (${reply.reason})`, { to: 'debug' })
     }
   } catch (err) {
-    await $.store.set(`orientation:${key}`, { sha, failed: true })
+    await $.store.set(cacheKey, { sha, failed: true, ...stampOf(stamped) })
     $.ui.log(`pipeline-board: orientation call refused (${String(err)})`, { to: 'debug' })
   }
   $.ui.invalidate('ui.render')
