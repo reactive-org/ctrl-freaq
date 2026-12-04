@@ -1710,7 +1710,17 @@ class BoardFeedTests(PrepResolverSandboxTestCase):
         self.assertTrue(envelope["vector"]["comment_only"])
         self.assertIn("phase_view", envelope)
         self.assertIsNone(envelope["phase_view"])
+        self.assertIsNone(envelope["phase_waiting"])
         self.assertEqual(envelope["target"]["body_mode"], "path", "the body fact is on every row")
+
+    def test_a_non_numeric_issue_is_a_usage_error_that_touches_no_feed(self):
+        self._feed().write_text('{"status": "ok"}\n', encoding="utf-8")
+        with mock.patch.object(prep_resolver, "build_facts") as build, mock.patch("sys.stderr", io.StringIO()), \
+                self.assertRaises(SystemExit) as raised:
+            prep_resolver.main(["abc", "octo/widgets", "--scratch-dir", self.scratch])
+        self.assertEqual(raised.exception.code, 2)
+        build.assert_not_called()
+        self.assertTrue(self._feed().exists())
 
 
 class PhaseViewUnitTests(unittest.TestCase):
@@ -1748,11 +1758,35 @@ class PhaseViewUnitTests(unittest.TestCase):
                          {"phase": 1, "checked": True, "sub_label": "a"},
                          {"phase": 2, "checked": False, "sub_label": None}]}
         thread = {"phase": 1, "state": "unreviewed"}
-        self.assertIsNone(prep_resolver.build_phase_waiting({"present": False}, rows))
-        self.assertIsNone(prep_resolver.build_phase_waiting({"present": True, "available": False}, rows))
-        self.assertEqual(prep_resolver.build_phase_waiting(
-            {"present": True, "available": True, "truncated": True, "threads": [thread]}, rows),
-            {"truncated": True, "phases": [{"phase": 1, "waiting": 1}]})
+        read = {"present": True, "available": True, "truncated": True, "threads": [thread]}
+        building = ("standard", prep_resolver.MODE_CONTINUE, False)
+        self.assertIsNone(prep_resolver.build_phase_waiting({"present": False}, rows, *building))
+        self.assertIsNone(prep_resolver.build_phase_waiting({"present": True, "available": False}, rows, *building))
+        self.assertEqual(prep_resolver.build_phase_waiting(read, rows, *building),
+                         {"truncated": True, "phases": [{"phase": 1, "waiting": 1}]})
+
+    def test_a_row_that_builds_no_phases_has_no_waiting_baseline(self):
+        """The same rows `phase_view` leaves out, each with an available read and a ticked row (#272)."""
+        rows = {"rows": [{"phase": 1, "checked": True, "sub_label": None}]}
+        read = {"present": True, "available": True, "truncated": False,
+                "threads": [{"phase": 1, "state": "unreviewed"}]}
+        self.assertIsNotNone(prep_resolver.build_phase_waiting(read, rows, "standard", prep_resolver.MODE_CONTINUE,
+                                                               False), "the positive control")
+        for issue_type, mode, comment_only in (("epic", prep_resolver.MODE_CONTINUE, False),
+                                               ("epic", prep_resolver.MODE_FRESH, False),
+                                               ("standard", prep_resolver.MODE_GATED, False),
+                                               ("standard", prep_resolver.MODE_CONTINUE, True)):
+            self.assertIsNone(prep_resolver.build_phase_waiting(read, rows, issue_type, mode, comment_only),
+                              (issue_type, mode, comment_only))
+
+    def test_a_ready_pr_ships_every_phase_without_reading_its_body(self):
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as scratch, mock.patch("sys.stderr", err):
+            view = self._view(scratch, mode=prep_resolver.MODE_CONTINUE, prior_pr_fact={"number": 5, "isDraft": False},
+                              tracker={"body_path": str(Path(scratch) / "missing.md")})
+        self.assertIsNotNone(view)
+        self.assertEqual((view["shipped"], view["total"], view["next_phase"]), (1, 1, None))
+        self.assertEqual(err.getvalue(), "")
 
 
 class TrackerFactTests(PrepResolverSandboxTestCase):

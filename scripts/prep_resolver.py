@@ -1060,20 +1060,27 @@ def _shipped_rows(tracker):
     ]
 
 
+def _builds_phases(issue_type, mode, comment_only):
+    """Whether this row builds phases, so the board draws them (#272): not an epic target (its stories build), not a
+    gated row (another author's PR waits on a card) and not a comment-only one (it posts an answer)."""
+    return issue_type != "epic" and mode != MODE_GATED and not comment_only
+
+
 def build_phase_view(scratch_dir, number, issue_type, mode, comment_only, plan_body, issue_body, prior_pr_fact,
                      tracker):
     """``facts.phase_view`` (#272): the board's per-phase detail for this issue, written under
     ``<scratch>/phases/`` by :func:`board_feed.write_phase_view` — ``{path, sha256, total, shipped, next_phase}`` —
     from the assembled plan and the issue body. The PR is the continued one, ``{number, draft, merged: false}`` with
-    its fetched body (the tracker's staged ``body_path``), so its checked tracker rows ship; with no continued PR
-    nothing has shipped. ``None`` on an epic target, a gated row and a comment-only one (none builds phases), with no
-    readable ``## Phases``, and when the write fails (one stderr line). Never raises, a notice or a decision."""
-    if issue_type == "epic" or mode == MODE_GATED or comment_only or not plan_body:
+    a draft's fetched body (the tracker's staged ``body_path``), so its checked tracker rows ship; a ready one ships
+    every phase and its body is not read (the coordinator's precedent); with no continued PR nothing has shipped.
+    ``None`` on a row that builds no phases (:func:`_builds_phases`), with no readable ``## Phases``, and when a draft's
+    body or the write fails (one stderr line). Never raises, a notice or a decision."""
+    if not _builds_phases(issue_type, mode, comment_only) or not plan_body:
         return None
     pr, pr_body = None, None
     if mode == MODE_CONTINUE and prior_pr_fact and prior_pr_fact.get("number"):
         pr = {"number": prior_pr_fact["number"], "draft": bool(prior_pr_fact.get("isDraft")), "merged": False}
-        body_path = (tracker or {}).get("body_path")
+        body_path = (tracker or {}).get("body_path") if pr["draft"] else None
         if body_path:
             try:
                 pr_body = Path(body_path).read_text(encoding="utf-8")
@@ -1083,12 +1090,16 @@ def build_phase_view(scratch_dir, number, issue_type, mode, comment_only, plan_b
     return board_feed.write_phase_view(scratch_dir, number, plan_body, issue_body, pr, pr_body, "prep_resolver")
 
 
-def build_phase_waiting(threads_fact, tracker):
+def build_phase_waiting(threads_fact, tracker, issue_type, mode, comment_only):
     """``facts.phase_waiting`` (#272): ``{truncated, phases: [{phase, waiting}]}`` — per shipped phase (the tracker's
     checked main rows), the threads stamped with it that wait on a person (``review_threads.phase_waiting_counts``),
     from the threads the prep already read; ``truncated`` when that read was cut short, so each count is a floor. The
-    board's baseline beside each phase review's ``waiting.json``. ``None`` when no thread read ran (fresh mode,
-    --refresh, no PR) or it failed. Pure."""
+    board's baseline beside each phase review's ``waiting.json``. ``None`` on a row that builds no phases (an epic
+    target, a gated row, a comment-only one: :func:`_builds_phases`), when no thread read ran (fresh mode, --refresh,
+    no PR in scope, no asserted workspace), or when it failed. It depends on the tracker and the threads, not the
+    detail file, so it can stand beside a ``None`` ``phase_view`` (no readable ``## Phases``, or a failed write). Pure."""
+    if not _builds_phases(issue_type, mode, comment_only):
+        return None
     if not (threads_fact or {}).get("present") or not threads_fact.get("available"):
         return None
     return {
@@ -1728,12 +1739,13 @@ def build_facts(issue_number, repo, root=".", scratch_dir=None, refresh=False, c
     thread_notices = list(thread_notices) + phase_changes_notices
     # 9e) The board mod's view of this issue (#272), presentational only — no resolver prompt reads either fact:
     #     the per-phase detail file (`board_feed.write_phase_view`, the coordinator's own builder) and the waiting
-    #     threads per shipped phase, from the threads already read. Neither costs a `gh` call.
+    #     threads per shipped phase, from the threads already read. Neither costs a `gh` call, and both are `None` on a
+    #     row that builds no phases (an epic target, a gated row, a comment-only one).
     phase_view = build_phase_view(
         scratch_dir, issue_envelope["number"], issue_type, mode, comment_only, plan_body, issue_body,
         prior_pr_fact, tracker,
     )
-    phase_waiting = build_phase_waiting(review_threads_fact, tracker)
+    phase_waiting = build_phase_waiting(review_threads_fact, tracker, issue_type, mode, comment_only)
 
     # 10) Distiller input bundle — staged PATHS only (never above-threshold inline bytes; this
     #     step's DoD box). Reuses gh_gather's own spill files rather than re-writing copies.
@@ -1998,6 +2010,8 @@ def main(argv):
         "prep_evaluator.py's / gh_pr_gather.py's identical --cwd knob",
     )
     args = parser.parse_args(argv)
+    if not args.issue.isdigit():
+        parser.error("issue must be a number")
 
     # The board feed (#272, the coordinator's #116 feed for a resolver session): unlinked before `build_facts`, so a
     # run that ends in a decision or a hard failure leaves no file for the board to read as this run's facts (it

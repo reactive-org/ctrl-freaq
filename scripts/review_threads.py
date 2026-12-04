@@ -165,9 +165,11 @@ REVIEW_THREADS_UNAVAILABLE = "REVIEW_THREADS_UNAVAILABLE"
 REVIEW_THREADS_TRUNCATED = "REVIEW_THREADS_TRUNCATED"
 THREAD_PERMISSION_UNAVAILABLE = "THREAD_PERMISSION_UNAVAILABLE"
 
-# The phase review's waiting count, for the read-only board mod (#272): `pause` writes it to
-# `<its --scratch>/waiting.json` on every run that passed its input checks. Presentational only — no skill or
-# script reads it — so a failed write is this notice and one stderr line, never a failure.
+# The phase review's waiting count, for the read-only board mod (#272): `pause` removes `<its --scratch>/waiting.json`
+# when `run_pause` starts and writes it on every return, so a run that exits (an input error, an unreadable thread
+# file, a `run_flags` usage error) or whose write fails leaves no earlier pass's file for the board to read; a usage
+# error the CLI parser raises exits before the removal. Presentational only — no skill or script reads it — so a failed
+# write is this notice and one stderr line, never a failure.
 WAITING_FILE = "waiting.json"
 NOTICE_PHASE_WAITING_UNWRITTEN = "PHASE_WAITING_UNWRITTEN"
 
@@ -4130,8 +4132,14 @@ def write_waiting(scratch, phase, head, waiting, truncated):
 
 def run_pause(root, repo, pr, head, base_ref, phase, assess_path, pr_body_path, scratch, reasons_trusted, **kwargs):
     """The `pause` subcommand (:func:`_run_pause`), then its waiting count written to ``<scratch>/waiting.json``
-    (:func:`write_waiting`, #272) on every return — an input error exits before either. The payload is
+    (:func:`write_waiting`, #272) on every return. The file is removed first (best effort, as the board feed is), since
+    the resolver reuses ``--scratch`` across passes: a run that exits inside :func:`_run_pause` — an input error, an
+    unreadable thread file, a `run_flags` usage error — leaves no earlier pass's count behind. The payload is
     :func:`_run_pause`'s, unchanged; a failed write only adds :data:`NOTICE_PHASE_WAITING_UNWRITTEN`."""
+    try:
+        (Path(scratch) / WAITING_FILE).unlink(missing_ok=True)
+    except OSError:
+        pass
     payload, notices = _run_pause(root, repo, pr, head, base_ref, phase, assess_path, pr_body_path, scratch,
                                   reasons_trusted, **kwargs)
     unwritten = write_waiting(scratch, payload.get("phase"), head, payload.get("waiting"),

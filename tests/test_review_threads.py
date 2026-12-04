@@ -3058,11 +3058,30 @@ class PauseTests(unittest.TestCase):
         self.assertIsNone(out["spec_path"])
         self.assertEqual(self._waiting()["waiting"], None)
 
-    def test_an_input_error_writes_no_count(self):
+    def _stale_count(self):
+        """An earlier pass's count in the reused `pause-<N>` dir, which a run that does not return must not leave."""
+        (self.scratch / "s").mkdir(parents=True, exist_ok=True)
+        stale = self.scratch / "s" / rt.WAITING_FILE
+        stale.write_text(json.dumps({"phase": 2, "head": "e" * 40, "waiting": 9, "waiting_truncated": False}),
+                         encoding="utf-8")
+        return stale
+
+    def test_an_input_error_leaves_no_count(self):
+        stale = self._stale_count()
         with self._read(), self.assertRaises(SystemExit):
             rt.run_pause(str(self.clone.path), "o/r", 5, self.head, "main", 2, str(self.assess),
                          str(self.scratch / "missing.md"), str(self.scratch / "s"), True)
-        self.assertFalse((self.scratch / "s" / rt.WAITING_FILE).exists())
+        self.assertFalse(stale.exists())
+
+    def test_an_exit_after_the_thread_read_leaves_no_count(self):
+        stale = self._stale_count()
+        payload = dict(rt._empty_payload(self.head), available=True,
+                       threads_path=str(self.scratch / "no-such-threads.json"))
+        with mock.patch.object(rt, "read_threads", return_value=(payload, [])), \
+                mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as raised:
+            self._pause()
+        self.assertEqual(raised.exception.code, 2)
+        self.assertFalse(stale.exists())
 
     def test_an_unwritten_count_is_a_notice_and_a_stderr_line_and_exit_zero(self):
         real = rt.atomic.write_text
@@ -3072,6 +3091,7 @@ class PauseTests(unittest.TestCase):
                 raise OSError("disk full")
             return real(path, text, prefix)
 
+        stale = self._stale_count()
         out, err = io.StringIO(), io.StringIO()
         with self._read(), mock.patch.object(rt.atomic, "write_text", side_effect=refuse_waiting), \
                 mock.patch("sys.stdout", out), mock.patch("sys.stderr", err), \
@@ -3085,7 +3105,7 @@ class PauseTests(unittest.TestCase):
         self.assertIn(rt.NOTICE_PHASE_WAITING_UNWRITTEN, envelope["notices"])
         self.assertGreater(envelope["waiting"], 0, "the payload is unchanged")
         self.assertIn("review_threads: waiting count not written: disk full", err.getvalue())
-        self.assertFalse((self.scratch / "s" / rt.WAITING_FILE).exists())
+        self.assertFalse(stale.exists(), "a failed write leaves no earlier pass's count")
 
     def test_phase_waiting_counts_counts_each_shipped_phases_waiting_threads(self):
         """#272: the prep's baseline — `in_phase` and `is_waiting`, per shipped phase, adding nothing."""
