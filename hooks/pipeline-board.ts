@@ -71,7 +71,7 @@ import {
   sightingOf,
   staleCacheEntry,
   statusText,
-  WAITING_FILE,
+  waitingPath,
 } from './board-model.ts'
 import type {
   BoardLog,
@@ -111,8 +111,9 @@ let current: View | null = null
 // The resolver session's own state (#272): the last resolver feed path and its issue, which the context and
 // pause triggers re-read from; whether this session has seen a context run (only then is the ledger beside the
 // feed this session's: prep runs before the session's first `--new-session` reading); the phases whose `pause`
-// it saw run (only their waiting files count); and the last non-null rigor, waiting baseline and worktree path,
-// which a `--refresh` feed reports as null. A feed at another path starts all of it over.
+// it saw run since the last full prep that counted them (only their waiting files count, and a later prep's own
+// count is newer); and the last non-null rigor, waiting baseline and worktree path, which a `--refresh` feed
+// reports as null. A feed at another path starts all of it over.
 let resolverFeed: string | null = null
 let resolverIssue: number | undefined
 let ledgerTrusted = false
@@ -228,23 +229,35 @@ const openOnce = async ($: EngineInterface, key: string): Promise<void> => {
 /**
  * One resolver read (#272): the feed at `path`, its phase detail file, and — beside the feed — the ledger once a
  * context run was seen and each seen phase's waiting file. A feed that fails its guard keeps the last view; a
- * ledger or waiting file that cannot be read or fails its guard is skipped, never drawn. A prep at a new path
- * (`switching`) becomes the session's resolver feed only once its feed reads and passes the guard, and only then
- * starts the session state over, so a command that merely names the script (a `sed` on it) changes nothing.
+ * ledger or waiting file that cannot be read or fails its guard is skipped, never drawn. `read` is `switch` for a
+ * prep at a new path or issue, which becomes the session's resolver feed — starting the session state over —
+ * only once its feed reads and passes the guard; `prep` for a prep at the same feed, whose own waiting counts are
+ * newer than any pause seen before it; `reread` for a context or pause run. A command that names the script with
+ * no issue argument and no `--scratch-dir` (`sed -n 1p prep_resolver.py 2>&1`) reads nothing; one that names an
+ * issue in prep form switches only when that issue's scratch holds an ok resolver feed for it.
  */
-async function readResolver($: EngineInterface, path: string, issue: number | undefined, switching = false): Promise<void> {
+async function readResolver(
+  $: EngineInterface,
+  path: string,
+  issue: number | undefined,
+  read: 'switch' | 'prep' | 'reread',
+): Promise<void> {
   const feed: unknown = JSON.parse(await $.fs.read(path))
   if (!isResolverFeed(feed, issue)) {
     $.ui.log(`pipeline-board: ${path} holds no ok resolver envelope for this issue; the board keeps its last state`, { to: 'debug' })
     return
   }
-  if (switching) {
+  if (read === 'switch') {
     // Another scratch dir: its ledger and waiting files are not this session's until seen again.
     resolverFeed = path
     resolverIssue = issue
     ledgerTrusted = false
     pauseSeen.clear()
     carried = null
+  } else if (read === 'prep' && feed.phase_waiting) {
+    // This prep read the threads after every pause seen so far: its count is the newer one for each phase it
+    // counts. A `--refresh` feed counts none (its `phase_waiting` is null), so a seen pause stays newer.
+    for (const p of feed.phase_waiting.phases) pauseSeen.delete(p.phase)
   }
   const n = feed.target.number
   if (carried?.issue !== n) carried = { issue: n, rigor: null, baseline: null, workspace: null }
@@ -266,7 +279,7 @@ async function readResolver($: EngineInterface, path: string, issue: number | un
   }
   const waits = new Map<number, Waiting>()
   for (const phase of pauseSeen) {
-    const file = `${dir}pause-${phase}/${WAITING_FILE}`
+    const file = waitingPath(path, phase)
     try {
       const value: unknown = JSON.parse(await $.fs.read(file))
       if (isPhaseWaiting(value, phase)) waits.set(phase, value)
@@ -310,7 +323,7 @@ function resolverRun($: EngineInterface, command: string, run: () => Promise<unk
           $.ui.log('pipeline-board: no feed path in that resolver prep command; the board keeps its last state', { to: 'debug' })
           return ran
         }
-        await readResolver($, path, issue, path !== resolverFeed || issue !== resolverIssue)
+        await readResolver($, path, issue, path !== resolverFeed || issue !== resolverIssue ? 'switch' : 'prep')
         return ran
       } else if (resolverFeed === null) {
         return ran
@@ -319,7 +332,7 @@ function resolverRun($: EngineInterface, command: string, run: () => Promise<unk
       } else if (phase !== undefined) {
         pauseSeen.add(phase)
       }
-      await readResolver($, resolverFeed, resolverIssue)
+      await readResolver($, resolverFeed, resolverIssue, 'reread')
     } catch (err) {
       $.ui.log(`pipeline-board: resolver feed not read (${String(err)}); the board keeps its last state`, { to: 'debug' })
     }
@@ -380,7 +393,7 @@ export const register: Register = (on, options) => {
       if (log?.terminalAt) {
         await $.store.delete(key)
         const board = key.slice('board:'.length)
-        await $.store.delete(`orientation:${board}`)
+        await $.store.delete(`${ORIENTATION_PREFIX}${board}`)
         // Its generated phase paragraphs (#215): one key per issue under this board.
         for (const other of await $.store.keys()) {
           if (other.startsWith(`${PHASE_PREFIX}${board}:`)) await $.store.delete(other)

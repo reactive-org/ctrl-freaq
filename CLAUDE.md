@@ -79,7 +79,7 @@ artifact and no package manager. The "source" is:
   the context ledger beside the feed counts only after this session's first context run (prep runs before it,
   so until then the ledger is the last session's), an `end` reading marks its phase shipped, and a phase's
   `pause-<P>/waiting.json` overrides the feed's `phase_waiting` count only after this session saw that phase's
-  `pause` run. The pane shows the last feed read, coordinator or resolver. Only text whose SHA-256 matches the
+  `pause` run since the last full prep that counted it, and only when the file carries a count. The pane shows the last feed read, coordinator or resolver. Only text whose SHA-256 matches the
   feed's `body_sha256` or the detail file's `plan_sha256` reaches the model, for either feed; the ledger and
   waiting files are shape-guarded and drawn as numbers only. A resolver-only board keeps no `board:` log, so its
   orientation and phase-paragraph entries carry `at` and are pruned at session start after `CACHE_TTL_DAYS` (90).

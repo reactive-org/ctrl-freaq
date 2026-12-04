@@ -67,6 +67,23 @@ class BodyFactsTests(unittest.TestCase):
         self.assertEqual(facts["body_bytes"], len(body.encode("utf-8")))
         self.assertEqual(facts["body_sha256"], hashlib.sha256(body.encode("utf-8")).hexdigest())
 
+    def test_line_endings_are_normalised_before_the_write_and_the_hash(self):
+        """#272: the board hashes the body it reads back, so `\r\n` / `\r` are written as `\n`, as the plan text is."""
+        with tempfile.TemporaryDirectory() as scratch:
+            facts = board_feed.body_facts(scratch, "one\r\ntwo\rthree\n")
+            written = Path(facts["body_path"]).read_bytes()
+        self.assertEqual(written, b"one\ntwo\nthree\n")
+        self.assertEqual(facts["body_sha256"], hashlib.sha256(written).hexdigest())
+        self.assertEqual(facts["body_bytes"], len(written))
+
+    def test_the_body_is_written_atomically(self):
+        """A board read that lands mid-rewrite must never see a torn body: the write goes through `atomic`."""
+        with tempfile.TemporaryDirectory() as scratch, \
+                mock.patch.object(board_feed.atomic, "write_text", wraps=board_feed.atomic.write_text) as write:
+            facts = board_feed.body_facts(scratch, "body")
+        write.assert_called_once()
+        self.assertEqual(str(write.call_args[0][0]), facts["body_path"])
+
     def test_an_empty_body_hashes_the_empty_bytes(self):
         with tempfile.TemporaryDirectory() as scratch:
             facts = board_feed.body_facts(scratch, None)

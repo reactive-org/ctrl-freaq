@@ -399,7 +399,8 @@ makes the pass a changes round on its lowest phase while a plan phase is still u
 after an active `interrupted` record. `[]` on a failed thread
 read, with a `PHASE_CHANGES_UNREAD` notice. Beside it, `phase_waiting` (#272, the resolver's, presentational only — the
 board mod's waiting baseline) counts per ticked phase the threads stamped with it that wait on a person
-(`review_threads.phase_waiting_counts`), `{truncated, phases: [{phase, waiting}]}`, `null` with no thread read.
+(`review_threads.phase_waiting_counts`), `{truncated, phases: [{phase, waiting}]}`, `null` on a row that builds no
+phases (an epic target, a gated or comment-only row) and when no thread read ran or it failed.
 `highlights` (#257, the evaluator's) is `{available, phases}`: each plan
 phase whose normalised `checkpoint` is `highlight` (or absent on a non-last code-shipping phase) that shipped, with
 the live `highlight:<P>` head's ref as `thread` (or `null`), `reviewed`, whether a trusted review stamped with

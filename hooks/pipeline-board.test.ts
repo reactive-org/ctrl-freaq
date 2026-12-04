@@ -2062,17 +2062,71 @@ test('62: the guard reads a resolver feed for its issue only, and the last feed 
   await ui.unmount()
 })
 
-test('63: a command that only names the resolver prep, or a prep whose feed fails its guard, keeps the session\'s feed and state', async ($, on) => {
+test('63: a command that only names the resolver prep keeps the session\'s feed and state, whatever feed its words could name', async ($, on) => {
   mapStore(on, resolverOrientation)
-  const files = await resolverFiles(RESOLVER, { [RES_LEDGER]: ledger([2, 'start'], [2, 'round']) })
+  const other = { ...clone(RESOLVER), target: { ...RESOLVER.target, number: 2 } }
+  const files = await resolverFiles(RESOLVER, {
+    [RES_LEDGER]: ledger([2, 'start'], [2, 'round']),
+    // An ok feed for #2, which `2>&1` must never be read as naming.
+    '/tmp/gh-resolver-2/envelope.json': JSON.stringify(other),
+  })
   const seen = feedWorld(on, files)
   await $.tool.call({ tool: 'Bash', command: RES_PREP })
   await $.tool.call({ tool: 'Bash', command: contextRun('round') })
   expect(seen.status[seen.status.length - 1]).toBe('#100 · phase 2/3 · round 1')
-  // A read of the script itself: its digit parses as an issue, whose scratch holds no feed.
+  // A read of the script itself: `2>&1` is a redirect, so it names no issue and reads nothing.
   await $.tool.call({ tool: 'Bash', command: 'sed -n 1,20p /x/scripts/prep_resolver.py 2>&1' })
+  // A mention that does name an issue switches only when that issue's scratch holds an ok resolver feed: none, then a non-ok one.
+  await $.tool.call({ tool: 'Bash', command: 'echo /x/scripts/prep_resolver.py 7' })
+  files['/tmp/gh-resolver-7/envelope.json'] = JSON.stringify({ status: 'needs_decision' })
+  await $.tool.call({ tool: 'Bash', command: 'echo /x/scripts/prep_resolver.py 7' })
   files[RES_LEDGER] = ledger([2, 'start'], [2, 'round'], [2, 'round'])
   await $.tool.call({ tool: 'Bash', command: contextRun('round') })
   // The ledger stays trusted and the feed is still #100's.
   expect(seen.status[seen.status.length - 1]).toBe('#100 · phase 2/3 · round 2')
+  expect(commandIssue('sed -n 1,20p /x/prep_resolver.py 2>&1', 'prep_resolver.py')).toBeUndefined()
+  expect(commandIssue('/x/prep_coordinator.py 150 octo/widgets 2>&1')).toBe(150)
+  expect(pauseCommandPhase('/x/review_threads.py pause --phase 2>&1')).toBeUndefined()
+  expect(pauseCommandPhase('/x/review_threads.py pause --phase=5')).toBe(5)
+})
+
+test('64: a full prep\'s own waiting count replaces a pause seen before it; a --refresh feed, which counts none, keeps the pause\'s', async ($, on) => {
+  mapStore(on, resolverOrientation)
+  const feed = { ...clone(RESOLVER), phase_waiting: { truncated: false, phases: [{ phase: 1, waiting: 2 }, { phase: 2, waiting: 3 }] } }
+  const files = await resolverFiles(feed, { [`${RES_DIR}pause-2/waiting.json`]: waitingFile(2, 5) })
+  feedWorld(on, files)
+  const line2 = async () => {
+    const ui = await $.ui.mount(pane('terminal'))
+    const found = (await texts(ui)).filter(t => t.startsWith('phase 2:'))
+    await ui.unmount()
+    return found
+  }
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  await $.tool.call({ tool: 'Bash', command: pauseRun(2) })
+  expect((await line2())[0]).toMatch(/^phase 2: 5 threads waiting/)
+  // A --refresh feed reports no count: the pause's stays newer.
+  files[RES_FEED] = JSON.stringify({ ...JSON.parse(files[RES_FEED]), phase_waiting: null })
+  await $.tool.call({ tool: 'Bash', command: RES_REFRESH })
+  expect((await line2())[0]).toMatch(/^phase 2: 5 threads waiting/)
+  // A full prep that counts phase 2 again wins, though the stale pause file is still beside the feed.
+  files[RES_FEED] = JSON.stringify({ ...JSON.parse(files[RES_FEED]), phase_waiting: { truncated: false, phases: [{ phase: 1, waiting: 2 }, { phase: 2, waiting: 1 }] } })
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  expect((await line2())[0]).toMatch(/^phase 2: 1 thread waiting/)
+})
+
+test('65: a waiting file with no count, or one that is malformed or unreadable, leaves the feed\'s positive count standing', async ($, on) => {
+  mapStore(on, resolverOrientation)
+  const feed = { ...clone(RESOLVER), phase_waiting: { truncated: false, phases: [{ phase: 1, waiting: 2 }, { phase: 2, waiting: 4 }] } }
+  const files = await resolverFiles(feed)
+  feedWorld(on, files)
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  for (const bad of [waitingFile(2, null), '{torn', undefined]) {
+    if (bad === undefined) delete files[`${RES_DIR}pause-2/waiting.json`]
+    else files[`${RES_DIR}pause-2/waiting.json`] = bad
+    await $.tool.call({ tool: 'Bash', command: pauseRun(2) })
+    const ui = await $.ui.mount(pane('terminal'))
+    expect((await texts(ui)).filter(t => t.startsWith('phase 2:'))).toEqual([
+      'phase 2: 4 threads waiting · /ctrl-freaq:review #100 --phase 2 · in /repo/.worktrees/100-fix-the-widget'])
+    await ui.unmount()
+  }
 })

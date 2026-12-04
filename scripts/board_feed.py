@@ -21,7 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import parse  # noqa: E402
-from pipelib import atomic, hashing, spill  # noqa: E402
+from pipelib import atomic, hashing  # noqa: E402
 
 # The board feed (#116): the last envelope a prep emitted, in its scratch dir.
 FEED_FILE = "envelope.json"
@@ -175,12 +175,21 @@ def write_phase_view(scratch_dir, number, plan_text, issue_body, pr, pr_body, wh
 
 
 def body_facts(scratch_dir, body_text):
-    """The target's issue body for the board view's orientation paragraph: always spilled under
-    ``<scratch>/target`` (a prep's caller never reads the body from it, so it never sits inline in the
+    """The target's issue body for the board view's orientation paragraph: always written to
+    ``<scratch>/target/body.txt`` (a prep's caller never reads the body from it, so it never sits inline in the
     caller's context), plus ``body_sha256`` of the same UTF-8 bytes — ``{body_bytes, body_mode: "path",
-    body_path, body_sha256}``. Raises ``OSError`` / ``ValueError`` (an unencodable body) from the encode or the spill:
-    each prep catches them, leaves the keys out and writes one stderr line, so the fact never fails a prep."""
-    data = (body_text or "").encode("utf-8")
-    facts = spill.spill_bytes(data, "body", str(Path(scratch_dir) / "target"), force_path=True)
-    facts["body_sha256"] = hashing.sha256_hex(data)
-    return facts
+    body_path, body_sha256}``, the keys a forced spill reports. As for the plan text (:func:`write_phase_view`),
+    the board hashes the text it reads back against ``body_sha256`` and sends the body to its model only on a
+    match, so the text is written with ``\n`` line endings only (a host read that translates a GitHub body's
+    ``\r\n`` must not change what it hashes) and atomically (a board read that lands while the next prep
+    rewrites the file must never see a torn body, which it would cache as failed). Raises ``OSError`` /
+    ``ValueError`` (an unencodable body) from the encode or the write: each prep catches them, leaves the keys
+    out and writes one stderr line, so the fact never fails a prep."""
+    text = (body_text or "").replace("\r\n", "\n").replace("\r", "\n")
+    data = text.encode("utf-8")
+    folder = Path(scratch_dir) / "target"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "body.txt"
+    atomic.write_text(path, text, ".body-")
+    return {"body_bytes": len(data), "body_mode": "path", "body_path": str(path),
+            "body_sha256": hashing.sha256_hex(data)}

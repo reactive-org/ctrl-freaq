@@ -2025,6 +2025,11 @@ class BoardLiteralTests(unittest.TestCase):
         self.assertIsNotNone(points, "the scan must see LEDGER_POINTS")
         self.assertEqual(tuple(re.findall(r"'([a-z]+)'", points.group(1))), phase_review.POINTS)
         self.assertIn("export const WAITING_FILE = '%s'" % review_threads.WAITING_FILE, source)
+        # The phase review's scratch dir: the resolver passes `pause` `--scratch "<facts.scratch>/pause-<N>"`.
+        prefix = re.search(r"export const PAUSE_DIR_PREFIX = '([a-z-]+)'", source)
+        self.assertIsNotNone(prefix, "the scan must see PAUSE_DIR_PREFIX")
+        continuation = (REPO_ROOT / "skills" / "resolver" / "references" / "phase-continuation.md").read_text(encoding="utf-8")
+        self.assertIn('--scratch "<facts.scratch>/%s<N>"' % prefix.group(1), continuation)
         # The triggers' script names: a renamed script would leave the pane unmoved.
         self.assertIn("phase_review\\.py['\"]?\\s+context", source)
         self.assertIn("review_threads\\.py['\"]?\\s+pause", source)

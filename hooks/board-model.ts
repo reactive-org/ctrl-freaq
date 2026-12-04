@@ -783,11 +783,14 @@ export const SCRIPT = 'prep_coordinator.py'
 /** The resolver's prep (#272), whose feed draws the resolver layout. */
 export const RESOLVER_SCRIPT = 'prep_resolver.py'
 
-/** The issue a prep command names: the digits right after `script`, else undefined. */
+/**
+ * The issue a prep command names: the digit word right after `script`, else undefined. A digit run written
+ * directly before `<` or `>` is the shell's file-descriptor redirect (`prep_resolver.py 2>&1`), never an argument.
+ */
 export function commandIssue(command: string, script: string = SCRIPT): number | undefined {
   const at = command.indexOf(script)
   if (at < 0) return undefined
-  const match = /^['"]?\s+(\d+)(?=$|[\s|;&<>'"])/.exec(command.slice(at + script.length))
+  const match = /^['"]?\s+(\d+)(?=$|[\s|;&'"])/.exec(command.slice(at + script.length))
   return match ? Number(match[1]) : undefined
 }
 
@@ -927,6 +930,14 @@ export const LEDGER_POINTS = ['start', 'round', 'end', 'answer'] as const
 export type LedgerPoint = (typeof LEDGER_POINTS)[number]
 /** A phase review's waiting count, in its `pause-<P>` dir (`review_threads.WAITING_FILE`, pinned likewise). */
 export const WAITING_FILE = 'waiting.json'
+/**
+ * The phase review's scratch dir beside the feed: the resolver passes `pause` its `--scratch
+ * "<facts.scratch>/pause-<N>"` (skills/resolver/references/phase-continuation.md, pinned by `BoardLiteralTests`).
+ */
+export const PAUSE_DIR_PREFIX = 'pause-'
+/** Phase `phase`'s waiting file beside the feed `feed`: `<feed dir>/pause-<P>/waiting.json`. */
+export const waitingPath = (feed: string, phase: number): string =>
+  `${feed.slice(0, feed.lastIndexOf('/') + 1)}${PAUSE_DIR_PREFIX}${phase}/${WAITING_FILE}`
 /** How long an orientation or phase-paragraph entry no `board:` log owns is kept, from its `at`. */
 export const CACHE_TTL_DAYS = 90
 
@@ -947,12 +958,15 @@ export function resolverTrigger(command: string): ResolverTrigger | null {
   return null
 }
 
-/** The phase a `review_threads.py pause` command names with `--phase <N>`, else undefined. */
+/**
+ * The phase a `review_threads.py pause` command names with `--phase <N>` or `--phase=<N>`, else undefined. In the
+ * space form a digit run directly before `<` or `>` is a redirect's file descriptor, as in `commandIssue`.
+ */
 export function pauseCommandPhase(command: string): number | undefined {
   const run = PAUSE_RUN.exec(command)
   if (run === null) return undefined
-  const flag = /--phase(?:=|\s+)['"]?(\d+)(?=$|[\s|;&<>'"])/.exec(command.slice(run.index + run[0].length))
-  return flag ? Number(flag[1]) : undefined
+  const flag = /--phase(?:=['"]?(\d+)(?=$|[\s|;&<>'"])|\s+['"]?(\d+)(?=$|[\s|;&'"]))/.exec(command.slice(run.index + run[0].length))
+  return flag ? Number(flag[1] ?? flag[2]) : undefined
 }
 
 /** The resolver prep's `phase_waiting` fact: per shipped phase, the threads waiting on a person. */
@@ -1000,8 +1014,10 @@ function isPhaseWaitingFact(v: unknown): v is PhaseWaiting {
 
 /**
  * The resolver feed's guard: an `ok` envelope for issue `issue` whose `vector` carries a `mode` and which has no
- * `stage` (the coordinator's envelope has a `stage` and a `vector` with no `mode`), with every key the layout
- * draws in the shape the prep writes, or absent.
+ * `stage` (the coordinator's envelope has a `stage` and a `vector` with no `mode`), with the keys that decide
+ * what the layout reads beside the feed — `phase_view` (the detail file's path and hash), `phase_waiting`,
+ * `prior_pr.number` and `phases` — in the shape the prep writes, or absent. The strings it only draws as text
+ * (the title, the rigor level, the worktree path, a gate reason, PR links) are not checked.
  */
 export function isResolverFeed(value: unknown, issue: number | undefined): value is ResolverFeed {
   if (!isObject(value) || value.status !== 'ok' || !isString(value.repo) || 'stage' in value) return false
@@ -1176,14 +1192,15 @@ export function resolverModel({ feed, file, ledger, waits, rigor, baseline, work
   }
 }
 
-// One line per shipped phase with threads waiting: a waiting file this session saw run wins over the feed's count.
+// One line per shipped phase with threads waiting: a waiting file this session saw run, carrying a count, wins over
+// the feed's count; one whose count is null (its `pause` read nothing) leaves the feed's count standing.
 function waitingLines(n: number, waits: ReadonlyMap<number, Waiting>, baseline: PhaseWaiting | null, workspace: string | null): string[] {
-  const counts = new Map<number, { count: number | null; truncated: boolean }>()
+  const counts = new Map<number, { count: number; truncated: boolean }>()
   for (const p of baseline?.phases ?? []) counts.set(p.phase, { count: p.waiting, truncated: baseline!.truncated })
-  for (const [phase, w] of waits) counts.set(phase, { count: w.waiting, truncated: w.waiting_truncated })
+  for (const [phase, w] of waits) if (w.waiting !== null) counts.set(phase, { count: w.waiting, truncated: w.waiting_truncated })
   return [...counts.entries()]
     .sort(([a], [b]) => a - b)
-    .filter(([, c]) => c.count !== null && c.count > 0)
+    .filter(([, c]) => c.count > 0)
     .map(([phase, { count, truncated }]) =>
       `phase ${phase}: ${count}${truncated ? '+' : ''} thread${count === 1 && !truncated ? '' : 's'} waiting · ` +
       `/ctrl-freaq:review #${n} --phase ${phase}${workspace ? ` · in ${workspace}` : ''}`,
