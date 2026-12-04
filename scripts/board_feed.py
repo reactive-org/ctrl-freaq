@@ -178,7 +178,8 @@ def body_facts(scratch_dir, body_text):
     """The target's issue body for the board view's orientation paragraph: always spilled under
     ``<scratch>/target`` (a prep's caller never reads the body from it, so it never sits inline in the
     caller's context), plus ``body_sha256`` of the same UTF-8 bytes — ``{body_bytes, body_mode: "path",
-    body_path, body_sha256}``. Raises what the spill write raises, as the coordinator's caller always has."""
+    body_path, body_sha256}``. Raises ``OSError`` / ``ValueError`` (an unencodable body) from the encode or the spill:
+    each prep catches them, leaves the keys out and writes one stderr line, so the fact never fails a prep."""
     data = (body_text or "").encode("utf-8")
     facts = spill.spill_bytes(data, "body", str(Path(scratch_dir) / "target"), force_path=True)
     facts["body_sha256"] = hashing.sha256_hex(data)

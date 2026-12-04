@@ -74,6 +74,36 @@ class BodyFactsTests(unittest.TestCase):
         self.assertEqual(facts["body_sha256"], hashlib.sha256(b"").hexdigest())
 
 
+class CoordinatorBodyFactsTests(unittest.TestCase):
+    """The coordinator's `_body_facts` wrapper: an unreadable or unspillable body is `{}` and one stderr line."""
+
+    def _gatherer(self, scratch):
+        class G:
+            notices = []
+            scratch_dir = scratch
+        return G()
+
+    def test_a_body_it_cannot_spill_is_no_facts_and_a_stderr_line(self):
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(pc.sys, "stderr", err):
+            (Path(scratch) / "target").write_text("not a folder\n", encoding="utf-8")
+            facts = pc._body_facts(self._gatherer(scratch), {"issue_body": "## Summary\n"})
+        self.assertEqual(facts, {})
+        self.assertIn("prep_coordinator: issue body for the board not written:", err.getvalue())
+
+    def test_an_unencodable_body_is_no_facts_not_a_raise(self):
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(pc.sys, "stderr", err):
+            facts = pc._body_facts(self._gatherer(scratch), {"issue_body": "bad \ud800"})
+        self.assertEqual(facts, {})
+        self.assertIn("prep_coordinator: issue body for the board not written:", err.getvalue())
+
+    def test_a_readable_body_keeps_its_facts(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            facts = pc._body_facts(self._gatherer(scratch), {"issue_body": "## Summary\n"})
+        self.assertEqual(facts["body_sha256"], hashlib.sha256(b"## Summary\n").hexdigest())
+
+
 class WritePhaseViewTests(unittest.TestCase):
     """`PhaseViewTests`' write cases, called on the shared builder with the resolver's `who`."""
 

@@ -881,8 +881,14 @@ def gather_state(g, issue_number):
 def _body_facts(g, envelope):
     """The target's issue body for the board view's orientation paragraph (:func:`board_feed.body_facts`):
     always spilled under ``<scratch>/target`` — the coordinator re-runs prep every turn and never reads the
-    body, so it never sits inline in its context — plus ``body_sha256`` of the same bytes."""
-    return body_facts(g.scratch_dir, _text(envelope, "issue_body"))
+    body, so it never sits inline in its context — plus ``body_sha256`` of the same bytes. ``{}`` after one stderr
+    line when the body cannot be read or spilled (an ``OSError``, or a ``ValueError`` on an undecodable or unencodable
+    body): presentational only, so it never fails the prep, and with no ``body_sha256`` the board sends no body."""
+    try:
+        return body_facts(g.scratch_dir, _text(envelope, "issue_body"))
+    except (OSError, ValueError) as exc:
+        sys.stderr.write("prep_coordinator: issue body for the board not written: %s\n" % exc)
+        return {}
 
 
 def _parent_epic_facts(root, parent_facts, branches):

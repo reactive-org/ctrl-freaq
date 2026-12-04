@@ -1632,6 +1632,18 @@ class BoardFeedTests(PrepResolverSandboxTestCase):
         with tempfile.TemporaryDirectory() as other:
             self.assertEqual(target["body_sha256"], prep_resolver.board_feed.body_facts(other, body)["body_sha256"])
 
+    def test_an_unwritable_issue_body_leaves_the_body_keys_out_and_the_prep_ok(self):
+        # `<scratch>/target` as a file: the spill cannot make its folder. Display-only, so the prep still emits its facts.
+        (Path(self.scratch) / "target").write_text("not a folder\n", encoding="utf-8")
+        result = self._run(self._args(), "prep_resolver_row_no_prior_pr",
+                           cwd=str(self._mk_ambient(self.ambient_default)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        envelope = _parse_one_envelope(result.stdout)
+        self.assertEqual(envelope["status"], "ok")
+        self.assertFalse({"body_bytes", "body_mode", "body_path", "body_sha256"} & set(envelope["target"]))
+        self.assertEqual(envelope["target"]["number"], 100)
+        self.assertIn("prep_resolver: issue body for the board not written:", result.stderr)
+
     def test_fresh_mode_has_a_phase_view_with_nothing_shipped_and_no_waiting_baseline(self):
         envelope = self._envelope(fixture_case="prep_resolver_plan_with_phases")
         view = envelope["phase_view"]

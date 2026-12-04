@@ -1845,8 +1845,13 @@ def build_facts(issue_number, repo, root=".", scratch_dir=None, refresh=False, c
         + catalogue_notices + thread_notices + rigor_notices,
     }
     # The issue body for the board's orientation paragraph (#272): always spilled under `<scratch>/target`, with
-    # `body_sha256` of the same bytes the coordinator's prep hashes, on every row.
-    facts["target"].update(board_feed.body_facts(scratch_dir, issue_body))
+    # `body_sha256` of the same bytes the coordinator's prep hashes, on every row. Presentational only, so a failed
+    # spill (an `OSError`, or a `ValueError` encoding a body with an unpaired surrogate) leaves the keys out with one
+    # stderr line, never failing the prep: with no `body_sha256` the board sends no body to its model.
+    try:
+        facts["target"].update(board_feed.body_facts(scratch_dir, issue_body))
+    except (OSError, ValueError) as exc:
+        sys.stderr.write("prep_resolver: issue body for the board not written: %s\n" % exc)
     facts["phase_view"] = phase_view
     facts["phase_waiting"] = phase_waiting
     if prior_pr_rejected:
