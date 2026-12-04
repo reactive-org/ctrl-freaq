@@ -96,7 +96,7 @@ import design_record  # noqa: E402  (`allowed_capture_url`, `CAPTURE_MAX_BYTES`:
 import parse  # noqa: E402
 import rigor  # noqa: E402
 import sensitive_paths  # noqa: E402
-from pipelib import process, trust  # noqa: E402
+from pipelib import atomic, process, trust  # noqa: E402
 from pipelib.limits import ATTACH_IMAGE_TYPES, ATTACH_MAX  # noqa: E402
 from pipelib.envelope import EXIT_OK, EXIT_USAGE_ERROR, emit_ok  # noqa: E402
 
@@ -164,6 +164,12 @@ THREAD_CAP = 8
 REVIEW_THREADS_UNAVAILABLE = "REVIEW_THREADS_UNAVAILABLE"
 REVIEW_THREADS_TRUNCATED = "REVIEW_THREADS_TRUNCATED"
 THREAD_PERMISSION_UNAVAILABLE = "THREAD_PERMISSION_UNAVAILABLE"
+
+# The phase review's waiting count, for the read-only board mod (#272): `pause` writes it to
+# `<its --scratch>/waiting.json` on every run that passed its input checks. Presentational only — no skill or
+# script reads it — so a failed write is this notice and one stderr line, never a failure.
+WAITING_FILE = "waiting.json"
+NOTICE_PHASE_WAITING_UNWRITTEN = "PHASE_WAITING_UNWRITTEN"
 
 # Connection sizes the one GraphQL document reads. Threads paginate; a thread's comments, the PR's
 # comments and its reviews are read as their latest N, and more than N is a truncation notice.
@@ -3535,6 +3541,18 @@ def phase_waiting(threads, new, phase, retired=()):
     return len(existing) + len(counted)
 
 
+def phase_waiting_counts(threads, shipped_phases):
+    """The waiting threads per shipped phase (#272, `prep_resolver`'s `phase_waiting` fact, the board's baseline):
+    ``[{"phase", "waiting"}]`` in ascending phase order, one entry per phase in ``shipped_phases`` (the checked main
+    tracker rows), counting the threads stamped with that phase (:func:`in_phase`) that wait on a person
+    (:func:`is_waiting`). Unlike :func:`phase_waiting` — the count `pause` takes before its own review posts — it reads
+    the threads as they stand and adds nothing. Pure."""
+    shipped = sorted({p for p in shipped_phases or [] if _is_int(p) and p >= 1})
+    return [{"phase": phase,
+             "waiting": sum(1 for t in threads or [] if isinstance(t, dict) and in_phase(t, phase) and is_waiting(t))}
+            for phase in shipped]
+
+
 def phase_changes(threads, shipped_phases):
     """The earlier phases a person asked to change (#257, `facts.phase_changes`): ``[{"phase", "threads": [{"f",
     "url", "path"}]}]`` in ascending phase order, one entry per phase in ``shipped_phases`` (the checked main tracker
@@ -4093,10 +4111,40 @@ def _pr_range(root, base_ref, head):
     return merge_base, paths, error
 
 
-def run_pause(root, repo, pr, head, base_ref, phase, assess_path, pr_body_path, scratch, reasons_trusted,
-              security_sites=None, plan_threads=None, rigor_level="full", design_verdict=None, design_sites=None,
-              design_target=None, design_states=None, design_only=False, design_build=None,
-              design_explanations=None, design_classification=None, highlights=None):
+def write_waiting(scratch, phase, head, waiting, truncated):
+    """Write ``<scratch>/waiting.json`` (:data:`WAITING_FILE`, #272) — ``{"phase", "head", "waiting",
+    "waiting_truncated"}``, the values `pause`'s payload reports — atomically, creating ``scratch`` when it does not
+    exist yet (a run whose thread read failed may not have made it). Returns ``None``, or
+    :data:`NOTICE_PHASE_WAITING_UNWRITTEN` after one stderr line when the write fails. Never raises."""
+    try:
+        folder = Path(scratch)
+        folder.mkdir(parents=True, exist_ok=True)
+        text = json.dumps({"phase": phase, "head": head, "waiting": waiting,
+                           "waiting_truncated": bool(truncated)}, ensure_ascii=False) + "\n"
+        atomic.write_text(folder / WAITING_FILE, text, ".waiting-")
+    except (OSError, ValueError) as exc:
+        sys.stderr.write("review_threads: waiting count not written: %s\n" % exc)
+        return NOTICE_PHASE_WAITING_UNWRITTEN
+    return None
+
+
+def run_pause(root, repo, pr, head, base_ref, phase, assess_path, pr_body_path, scratch, reasons_trusted, **kwargs):
+    """The `pause` subcommand (:func:`_run_pause`), then its waiting count written to ``<scratch>/waiting.json``
+    (:func:`write_waiting`, #272) on every return — an input error exits before either. The payload is
+    :func:`_run_pause`'s, unchanged; a failed write only adds :data:`NOTICE_PHASE_WAITING_UNWRITTEN`."""
+    payload, notices = _run_pause(root, repo, pr, head, base_ref, phase, assess_path, pr_body_path, scratch,
+                                  reasons_trusted, **kwargs)
+    unwritten = write_waiting(scratch, payload.get("phase"), head, payload.get("waiting"),
+                              payload.get("waiting_truncated"))
+    if unwritten:
+        notices.append(unwritten)
+    return payload, notices
+
+
+def _run_pause(root, repo, pr, head, base_ref, phase, assess_path, pr_body_path, scratch, reasons_trusted,
+               security_sites=None, plan_threads=None, rigor_level="full", design_verdict=None, design_sites=None,
+               design_target=None, design_states=None, design_only=False, design_build=None,
+               design_explanations=None, design_classification=None, highlights=None):
     """The `pause` subcommand (#170, `skills/resolver/references/phase-continuation.md` §2.2): the review a
     resolver phase review posts (the subcommand keeps its name, a contract token, #257). The threads are read here,
     at the pushed ``head`` — the resolver's prep read them before the push, and a fresh first phase had no PR then. The signals are the phase's own (S5.2's

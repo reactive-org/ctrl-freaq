@@ -22,6 +22,7 @@ Coverage matrix (S9 DoD):
   MARKER_AMBIGUOUS (duplicate plan-marker comments), PHASES_MALFORMED, DOD_MALFORMED.
 """
 
+import io
 import json
 import os
 import shutil
@@ -30,6 +31,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / "scripts"
@@ -1569,6 +1571,176 @@ class PhaseChangesFactTests(PrepResolverSandboxTestCase):
         self.assertEqual(prep_resolver.build_phase_changes(threads, {"rows": [dict(rows[0], checked=False)]}), ([], []))
         self.assertEqual(prep_resolver.build_phase_changes(threads, {"rows": [dict(rows[0], sub_label="a")]}), ([], []))
         self.assertEqual(prep_resolver.build_phase_changes({"present": False}, {"rows": rows}), ([], []))
+
+
+class BoardFeedTests(PrepResolverSandboxTestCase):
+    """#272: the resolver prep's board feed — every `ok` envelope is also `<scratch>/envelope.json`, byte for byte;
+    a run that ends in a decision leaves no file; a failed write is a notice, never a failure — and the
+    presentational facts the overview pane reads: `target.body_*`, `phase_view`, `phase_waiting`."""
+
+    ambient_default = "100-fix-the-widget"
+    CASE = Path(__file__).resolve().parent / "fixtures" / "prep_resolver_phase_changes"
+
+    def _feed(self):
+        return Path(self.scratch) / prep_resolver.board_feed.FEED_FILE
+
+    def _args(self, issue="100"):
+        return [issue, "octo/widgets", "--root", str(self.root), "--scratch-dir", self.scratch]
+
+    def test_the_feed_file_equals_stdout(self):
+        result = self._run(self._args(), "prep_resolver_row_no_prior_pr",
+                           cwd=str(self._mk_ambient(self.ambient_default)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(_parse_one_envelope(result.stdout)["status"], "ok")
+        self.assertEqual(self._feed().read_text(encoding="utf-8"), result.stdout)
+
+    def test_a_decision_run_unlinks_a_stale_feed_and_writes_none(self):
+        self._feed().write_text('{"status": "ok"}\n', encoding="utf-8")
+        result = self._run(self._args("89"), "prep_resolver_target_is_pr")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(_parse_one_envelope(result.stdout)["status"], "needs_decision")
+        self.assertFalse(self._feed().exists())
+
+    def test_an_unwritten_feed_is_a_notice_and_a_stderr_line(self):
+        out, err = io.StringIO(), io.StringIO()
+        facts = {"repo": "octo/widgets", "notices": ["SOMETHING_ELSE"]}
+        with mock.patch.object(prep_resolver, "build_facts", return_value=facts), \
+                mock.patch.object(prep_resolver, "write_envelope", side_effect=OSError("disk full")), \
+                mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+            rc = prep_resolver.main(["100", "octo/widgets", "--scratch-dir", self.scratch])
+        self.assertEqual(rc, 0)
+        envelope = _parse_one_envelope(out.getvalue())
+        self.assertEqual(envelope["status"], "ok")
+        self.assertEqual(envelope["notices"], ["SOMETHING_ELSE", prep_resolver.board_feed.NOTICE_BOARD_FEED_UNWRITTEN])
+        self.assertIn("prep_resolver: board feed not written: disk full", err.getvalue())
+
+    def test_the_default_feed_is_in_the_default_scratch_dir(self):
+        self.assertEqual(prep_resolver.default_scratch("{N}"), "/tmp/gh-resolver-{N}")
+        written = []
+        with mock.patch.object(prep_resolver, "build_facts", return_value={"notices": []}), \
+                mock.patch.object(prep_resolver, "write_envelope", side_effect=lambda env, path: written.append(path)), \
+                mock.patch.object(prep_resolver.Path, "unlink"), mock.patch("sys.stdout", io.StringIO()):
+            prep_resolver.main(["100", "octo/widgets"])
+        self.assertEqual(written, ["/tmp/gh-resolver-100/envelope.json"])
+
+    def test_the_target_body_is_spilled_with_the_coordinators_hash(self):
+        envelope = self._envelope()
+        target = envelope["target"]
+        self.assertEqual(target["body_mode"], "path")
+        body = Path(target["body_path"]).read_text(encoding="utf-8")
+        self.assertEqual(body, envelope["sections"]["issue_body"])
+        with tempfile.TemporaryDirectory() as other:
+            self.assertEqual(target["body_sha256"], prep_resolver.board_feed.body_facts(other, body)["body_sha256"])
+
+    def test_fresh_mode_has_a_phase_view_with_nothing_shipped_and_no_waiting_baseline(self):
+        envelope = self._envelope(fixture_case="prep_resolver_plan_with_phases")
+        view = envelope["phase_view"]
+        self.assertIsNotNone(view, "the positive control: a plan with phases draws a view")
+        detail = json.loads(Path(view["path"]).read_text(encoding="utf-8"))
+        self.assertEqual(detail["issue"], 100)
+        self.assertEqual(detail["pr_state"], "none")
+        self.assertEqual(view["shipped"], 0)
+        self.assertEqual(detail["phases"][0]["status"], "next")
+        self.assertIsNone(envelope["phase_waiting"])
+
+    def _draft_case(self):
+        """The phase-changes case with its PR a draft and F1's (phase 1's highlight) reply removed, so it waits."""
+        case = Path(self.scratch) / "case-draft"
+        shutil.copytree(self.CASE, case)
+        open_prs = json.loads((case / "open_prs.json").read_text(encoding="utf-8"))
+        for pr in open_prs:
+            pr["isDraft"] = True
+        (case / "open_prs.json").write_text(json.dumps(open_prs), encoding="utf-8")
+        threads = json.loads((case / "review_threads_phase_changes.json").read_text(encoding="utf-8"))
+        # Stamped at a real commit, so its hunk reads unchanged (a fixture sha would read `superseded`).
+        head = _git(["rev-parse", "origin/main"], self.root).strip()
+        for node in threads["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]:
+            if node["path"] == "src/login.py":
+                node["recent"]["nodes"] = node["recent"]["nodes"][:1]
+                node["recent"]["totalCount"] = 1
+                for key in ("root", "recent"):
+                    for comment in node[key]["nodes"]:
+                        comment["body"] = comment["body"].replace("c" * 40, head)
+                        if comment.get("originalCommit"):
+                            comment["originalCommit"]["oid"] = head
+        (case / "review_threads_phase_changes.json").write_text(json.dumps(threads), encoding="utf-8")
+        return case
+
+    def test_a_continued_draft_pr_ships_its_ticked_phases_and_counts_their_waiting_threads(self):
+        envelope = self._envelope(fixtures_dir=self._draft_case())
+        self.assertEqual(envelope["vector"]["mode"], "continue")
+        detail = json.loads(Path(envelope["phase_view"]["path"]).read_text(encoding="utf-8"))
+        self.assertEqual(detail["pr_state"], "draft")
+        self.assertEqual([p["status"] for p in detail["phases"]], ["shipped"] * 5 + ["next"])
+        self.assertEqual(detail["phases"][0]["commit"], "abc1111")
+        self.assertEqual((envelope["phase_view"]["shipped"], envelope["phase_view"]["next_phase"]), (5, 6))
+        # F1 (phase 1, unreviewed) waits; F2 (phase 6) is on an unshipped phase; F3 carries no phase.
+        self.assertEqual(envelope["phase_waiting"], {"truncated": False, "phases": [
+            {"phase": 1, "waiting": 1}, {"phase": 2, "waiting": 0}, {"phase": 3, "waiting": 0},
+            {"phase": 4, "waiting": 0}, {"phase": 5, "waiting": 0}]})
+
+    def test_a_ready_continued_pr_ships_every_phase(self):
+        envelope = self._envelope(fixture_case="prep_resolver_phase_changes")
+        detail = json.loads(Path(envelope["phase_view"]["path"]).read_text(encoding="utf-8"))
+        self.assertEqual(detail["pr_state"], "ready")
+        self.assertEqual({p["status"] for p in detail["phases"]}, {"shipped"})
+        # Every waiting count is 0: each phase-stamped thread is `changes-requested`, not waiting on a person.
+        self.assertEqual([p["waiting"] for p in envelope["phase_waiting"]["phases"]], [0, 0, 0, 0, 0])
+
+    def test_refresh_keeps_the_phase_view_but_has_no_waiting_baseline(self):
+        envelope = self._envelope(fixture_case="prep_resolver_plan_with_phases", extra_args=["--refresh"], ambient=None)
+        self.assertIsNotNone(envelope["phase_view"])
+        self.assertIsNone(envelope["phase_waiting"])
+        self.assertIsNone(envelope["rigor"])
+
+    def test_a_comment_only_row_has_no_phase_view(self):
+        envelope = self._envelope(fixture_case="prep_resolver_oq_blocked_open")
+        self.assertTrue(envelope["vector"]["comment_only"])
+        self.assertIn("phase_view", envelope)
+        self.assertIsNone(envelope["phase_view"])
+        self.assertEqual(envelope["target"]["body_mode"], "path", "the body fact is on every row")
+
+
+class PhaseViewUnitTests(unittest.TestCase):
+    """#272: `build_phase_view` / `build_phase_waiting` — which rows draw a view, and the waiting baseline."""
+
+    PLAN = ("## Phases\n\n1. **Phase 1 — one**\n   - kind: code-shipping\n   - ships: PR commits\n"
+            "   - closes-dod: 1\n   - deliverable: d\n   - depends-on: (none)\n")
+    BODY = "## Definition of done\n- [ ] First\n"
+
+    def _view(self, scratch, **overrides):
+        args = dict(scratch_dir=scratch, number=7, issue_type="standard", mode=prep_resolver.MODE_FRESH,
+                    comment_only=False, plan_body=self.PLAN, issue_body=self.BODY, prior_pr_fact=None, tracker=None)
+        args.update(overrides)
+        return prep_resolver.build_phase_view(**args)
+
+    def test_only_a_building_row_with_phases_draws_a_view(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            self.assertIsNotNone(self._view(scratch), "the positive control")
+            self.assertIsNone(self._view(scratch, issue_type="epic"))
+            self.assertIsNone(self._view(scratch, mode=prep_resolver.MODE_GATED))
+            self.assertIsNone(self._view(scratch, comment_only=True))
+            self.assertIsNone(self._view(scratch, plan_body=None))
+            self.assertIsNone(self._view(scratch, plan_body="## Approach\nno phases\n"))
+
+    def test_an_unreadable_staged_pr_body_is_no_view_and_a_stderr_line(self):
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as scratch, mock.patch("sys.stderr", err):
+            view = self._view(scratch, mode=prep_resolver.MODE_CONTINUE, prior_pr_fact={"number": 5, "isDraft": True},
+                              tracker={"body_path": str(Path(scratch) / "missing.md")})
+        self.assertIsNone(view)
+        self.assertIn("prep_resolver: phase view not written:", err.getvalue())
+
+    def test_the_waiting_baseline_needs_an_available_read(self):
+        rows = {"rows": [{"phase": 1, "checked": True, "sub_label": None},
+                         {"phase": 1, "checked": True, "sub_label": "a"},
+                         {"phase": 2, "checked": False, "sub_label": None}]}
+        thread = {"phase": 1, "state": "unreviewed"}
+        self.assertIsNone(prep_resolver.build_phase_waiting({"present": False}, rows))
+        self.assertIsNone(prep_resolver.build_phase_waiting({"present": True, "available": False}, rows))
+        self.assertEqual(prep_resolver.build_phase_waiting(
+            {"present": True, "available": True, "truncated": True, "threads": [thread]}, rows),
+            {"truncated": True, "phases": [{"phase": 1, "waiting": 1}]})
 
 
 class TrackerFactTests(PrepResolverSandboxTestCase):

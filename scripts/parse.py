@@ -1276,8 +1276,8 @@ def parse_phases(body_text):
                 # Same always-present convention: `None` (absent — read as a highlight) or the
                 # literal `"highlight"` / `"continue"` — a legacy `pause` reports `"highlight"` (#257),
                 # and never the category, which rides its own key so every reader of this value
-                # (prep_coordinator's `next_checkpoint` and `_phase_after`, whose `PHASE_AFTERS` the
-                # board mod repeats) was unchanged by #219.
+                # (prep_coordinator's `next_checkpoint` and board_feed's `phase_after`, whose `PHASE_AFTERS`
+                # the board mod repeats) was unchanged by #219.
                 "checkpoint": checkpoint,
                 # `None` (no category: absent, `continue`, or a bare `highlight` or pre-#219 `pause`) or one of
                 # `PHASE_CHECKPOINT_CATEGORIES`.
