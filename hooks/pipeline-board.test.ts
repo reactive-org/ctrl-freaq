@@ -1688,6 +1688,10 @@ async function resolverFiles(
   files[RES_FEED] = JSON.stringify(e)
   return files
 }
+// Waits, a bounded number of macrotask turns, for a background model call's store write to land.
+async function settled(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 200 && !done(); i++) await new Promise(resolve => setTimeout(resolve, 5))
+}
 const resolverOrientation = { 'orientation:octo/widgets#100': { sha: RESOLVER.target.body_sha256, text: 'Spin the widget.' } }
 
 test('47: a resolver prep opens the resolver layout: header with rigor, PR line, orientation and the active phase expanded', async ($, on) => {
@@ -1947,8 +1951,7 @@ test('58: plan text or an issue body that does not match its hash never reaches 
   await $.tool.call({ tool: 'Bash', command: RES_PREP })
   const ui = await $.ui.mount(pane('terminal'))
   await ui.unmount()
-  // Let the background calls land.
-  await new Promise(resolve => setTimeout(resolve, 20))
+  await settled(() => store.has('orientation:octo/widgets#100') && store.has('phase:octo/widgets#100:100'))
   expect(prompts).toEqual([])
   expect(store.get('orientation:octo/widgets#100')).toMatchObject({ sha: RESOLVER.target.body_sha256, failed: true })
   expect(store.get('phase:octo/widgets#100:100')).toMatchObject({ key: `v2:${PLAN_SHA}:2`, failed: true })
@@ -1966,7 +1969,7 @@ test('58b: an issue body whose bytes match body_sha256 is sent, for the resolver
   await $.tool.call({ tool: 'Bash', command: RES_PREP })
   const ui = await $.ui.mount(pane('terminal'))
   await ui.unmount()
-  await new Promise(resolve => setTimeout(resolve, 20))
+  await settled(() => store.has('orientation:octo/widgets#100'))
   expect(prompts.some(p => p.includes(RES_BODY))).toBe(true)
   expect(store.get('orientation:octo/widgets#100')).toMatchObject({ sha: RESOLVER.target.body_sha256, text: 'Spin it.' })
 })
@@ -2057,4 +2060,19 @@ test('62: the guard reads a resolver feed for its issue only, and the last feed 
   ui = await $.ui.mount(pane('terminal'))
   expect(await texts(ui)).toContain('PR #58 · draft')
   await ui.unmount()
+})
+
+test('63: a command that only names the resolver prep, or a prep whose feed fails its guard, keeps the session\'s feed and state', async ($, on) => {
+  mapStore(on, resolverOrientation)
+  const files = await resolverFiles(RESOLVER, { [RES_LEDGER]: ledger([2, 'start'], [2, 'round']) })
+  const seen = feedWorld(on, files)
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  await $.tool.call({ tool: 'Bash', command: contextRun('round') })
+  expect(seen.status[seen.status.length - 1]).toBe('#100 · phase 2/3 · round 1')
+  // A read of the script itself: its digit parses as an issue, whose scratch holds no feed.
+  await $.tool.call({ tool: 'Bash', command: 'sed -n 1,20p /x/scripts/prep_resolver.py 2>&1' })
+  files[RES_LEDGER] = ledger([2, 'start'], [2, 'round'], [2, 'round'])
+  await $.tool.call({ tool: 'Bash', command: contextRun('round') })
+  // The ledger stays trusted and the feed is still #100's.
+  expect(seen.status[seen.status.length - 1]).toBe('#100 · phase 2/3 · round 2')
 })

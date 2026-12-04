@@ -228,13 +228,23 @@ const openOnce = async ($: EngineInterface, key: string): Promise<void> => {
 /**
  * One resolver read (#272): the feed at `path`, its phase detail file, and — beside the feed — the ledger once a
  * context run was seen and each seen phase's waiting file. A feed that fails its guard keeps the last view; a
- * ledger or waiting file that cannot be read or fails its guard is skipped, never drawn.
+ * ledger or waiting file that cannot be read or fails its guard is skipped, never drawn. A prep at a new path
+ * (`switching`) becomes the session's resolver feed only once its feed reads and passes the guard, and only then
+ * starts the session state over, so a command that merely names the script (a `sed` on it) changes nothing.
  */
-async function readResolver($: EngineInterface, path: string, issue: number | undefined): Promise<void> {
+async function readResolver($: EngineInterface, path: string, issue: number | undefined, switching = false): Promise<void> {
   const feed: unknown = JSON.parse(await $.fs.read(path))
   if (!isResolverFeed(feed, issue)) {
     $.ui.log(`pipeline-board: ${path} holds no ok resolver envelope for this issue; the board keeps its last state`, { to: 'debug' })
     return
+  }
+  if (switching) {
+    // Another scratch dir: its ledger and waiting files are not this session's until seen again.
+    resolverFeed = path
+    resolverIssue = issue
+    ledgerTrusted = false
+    pauseSeen.clear()
+    carried = null
   }
   const n = feed.target.number
   if (carried?.issue !== n) carried = { issue: n, rigor: null, baseline: null, workspace: null }
@@ -300,14 +310,8 @@ function resolverRun($: EngineInterface, command: string, run: () => Promise<unk
           $.ui.log('pipeline-board: no feed path in that resolver prep command; the board keeps its last state', { to: 'debug' })
           return ran
         }
-        if (path !== resolverFeed) {
-          // Another scratch dir: its ledger and waiting files are not this session's until seen again.
-          ledgerTrusted = false
-          pauseSeen.clear()
-          carried = null
-        }
-        resolverFeed = path
-        resolverIssue = issue
+        await readResolver($, path, issue, path !== resolverFeed || issue !== resolverIssue)
+        return ran
       } else if (resolverFeed === null) {
         return ran
       } else if (trigger === 'context') {
