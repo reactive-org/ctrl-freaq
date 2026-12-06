@@ -6,9 +6,18 @@ import {
   bandText,
   boardModel,
   clipText,
+  commandIssue,
   emptyLog,
   expandedPhase,
   feedPath,
+  isResolverFeed,
+  ledgerNow,
+  parseLedger,
+  pauseCommandPhase,
+  resolverModel,
+  resolverTrigger,
+  staleCacheEntry,
+  withShipped,
   isPhaseFile,
   normalisePhaseFile,
   observe,
@@ -23,9 +32,10 @@ import {
   sightingOf,
   statusText,
 } from './board-model.ts'
-import type { BoardLog, Envelope, PhaseFile, Sighting } from './board-model.ts'
+import type { BoardLog, Envelope, PhaseFile, ResolverFeed, Sighting } from './board-model.ts'
 import epicFixture from './fixtures/prep-epic.ts'
 import issueFixture from './fixtures/prep-issue.ts'
+import resolverFixture from './fixtures/prep-resolver.ts'
 import { metroWave } from './metro-wave.ts'
 
 const PLUGIN = 'ctrl-freaq'
@@ -1640,4 +1650,483 @@ test('46: a paragraph cached under the old prompt is stale: it is not drawn, and
     await ui.unmount()
   }
   expect(asked).toBe(1)
+})
+
+// #272: the resolver layout — a resolver session's own feed, the context ledger and the waiting files beside it.
+const RESOLVER = resolverFixture as unknown as ResolverFeed
+const RES_DIR = '/tmp/gh-resolver-100/'
+const RES_FEED = `${RES_DIR}envelope.json`
+const RES_PHASES = `${RES_DIR}phases/100.json`
+const RES_PLAN = `${RES_DIR}phases/100-plan.md`
+const RES_LEDGER = `${RES_DIR}context-usage.jsonl`
+const RES_BODY = 'Make the widget spin.'
+const RES_PREP = '/x/scripts/prep_resolver.py 100 octo/widgets'
+const RES_REFRESH = '/x/scripts/prep_resolver.py 100 octo/widgets --refresh'
+const contextRun = (point: string, phase = 2) =>
+  `/x/scripts/phase_review.py context --scratch "/tmp/gh-resolver-100" --phase ${phase} --point ${point} --used 10 --window 100`
+const pauseRun = (phase: number) =>
+  `/x/scripts/review_threads.py pause /repo octo/widgets 58 --phase ${phase} --scratch "/tmp/gh-resolver-100/pause-${phase}"`
+const reading = (phase: number, point: string) => JSON.stringify({ phase, point, used: 10, window: 100, auto_compact_pct: 97 })
+const ledger = (...lines: [number, string][]) => lines.map(([phase, point]) => reading(phase, point)).join('\n') + '\n'
+const waitingFile = (phase: number, waiting: number | null, truncated = false) =>
+  JSON.stringify({ phase, head: 'a'.repeat(40), waiting, waiting_truncated: truncated })
+const RES_FILE = { ...ISSUE_FILE, plan_path: RES_PLAN }
+// The resolver feed with its `phase_view.sha256` the detail file's real hash, beside its detail file, plan text and body.
+async function resolverFiles(
+  feed: unknown = RESOLVER,
+  extra: Record<string, string> = {},
+  file: unknown = RES_FILE,
+): Promise<Record<string, string>> {
+  const files: Record<string, string> = {
+    [RES_PHASES]: JSON.stringify(file),
+    [RES_PLAN]: PLAN_TEXT,
+    [RESOLVER.target.body_path!]: RES_BODY,
+    ...extra,
+  }
+  const e = clone(feed) as ResolverFeed
+  if (e.phase_view && e.phase_view.path in files) e.phase_view.sha256 = await sha256Hex(files[e.phase_view.path])
+  files[RES_FEED] = JSON.stringify(e)
+  return files
+}
+// Waits, a bounded number of macrotask turns, for a background model call's store write to land.
+async function settled(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 200 && !done(); i++) await new Promise(resolve => setTimeout(resolve, 5))
+}
+const resolverOrientation = { 'orientation:octo/widgets#100': { sha: RESOLVER.target.body_sha256, text: 'Spin the widget.' } }
+
+test('47: a resolver prep opens the resolver layout: header with rigor, PR line, orientation and the active phase expanded', async ($, on) => {
+  const store = mapStore(on, resolverOrientation)
+  const seen = feedWorld(on, await resolverFiles())
+  on('model.complete', () => ({ value: { isAnswered: true, text: 'Phase 2 adds the store.', usage: {} } }))
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  expect(seen.opened).toEqual(['ctrl-freaq-overview'])
+  expect(seen.openArgs[0]).toMatchObject({ id: 'ctrl-freaq-overview', title: 'ctrl-freaq-overview · #100', closeOnEscape: true })
+  // No ledger read yet: the phase in hand is the view's next phase, and no round.
+  expect(seen.status).toEqual(['#100 · phase 2/3'])
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount(pane(surface))
+    const drawn = await texts(ui)
+    expect(drawn).toContain('#100 Fix the widget · rigor full')
+    expect(drawn).toContain('PR #58 · draft')
+    expect(drawn).toContain('Generated: Spin the widget.')
+    expect(drawn).toContain('Now: phase 2 of 3')
+    expect(drawn).toContain('Active phase: 2 of 3 — store')
+    expect(drawn).toContain('✓ phase 1 — parser')
+    expect(drawn).toContain('phase 1: 2 threads waiting · /ctrl-freaq:review #100 --phase 1 · in /repo/.worktrees/100-fix-the-widget')
+    expect((await ui.findAll({ type: 'Link' })).map(l => l.props.href)).toContain('https://github.com/octo/widgets/pull/58')
+    expect(await ui.find({ type: 'Button', key: 'hide' })).toBeDefined()
+    await ui.unmount()
+  }
+  // The resolver path keeps no board log; its paragraph entry is stamped for the prune.
+  expect([...store.keys()].filter(k => k.startsWith('board:'))).toEqual([])
+  expect(store.get('phase:octo/widgets#100:100')).toMatchObject({ key: `v2:${PLAN_SHA}:2`, text: 'Phase 2 adds the store.' })
+  expect(typeof (store.get('phase:octo/widgets#100:100') as { at?: string }).at).toBe('string')
+})
+
+test('48: Hide keeps a later resolver prep from reopening the pane, and /ctrl-freaq-overview toggles it', async ($, on) => {
+  mapStore(on, resolverOrientation)
+  const seen = feedWorld(on, await resolverFiles())
+  const panes = { listed: true, isPlaced: true, isShown: true }
+  panesWorld(on, panes)
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  const ui = await $.ui.mount(pane('desktop'))
+  await ui.press({ key: 'hide' })
+  await ui.unmount()
+  expect(seen.closed).toEqual(['ctrl-freaq-overview:plugin'])
+  panes.listed = false
+  seen.opened.length = 0
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  await $.tool.call({ tool: 'Bash', command: contextRun('start') })
+  expect(seen.opened).toEqual([])
+  let ran = await $.command.run({ command: 'ctrl-freaq-overview', args: '' })
+  expect(ran.text).toBe('Pipeline overview opened.')
+  expect(seen.openArgs[seen.openArgs.length - 1]).toMatchObject({ title: 'ctrl-freaq-overview · #100', focus: true })
+  panes.listed = true
+  ran = await $.command.run({ command: 'ctrl-freaq-overview', args: '' })
+  expect(ran.text).toBe('Pipeline overview hidden.')
+})
+
+test('49: Now and the status line follow the ledger only after a context run: a ledger present at prep time is ignored', async ($, on) => {
+  mapStore(on, resolverOrientation)
+  // The previous session's ledger, still beside the feed when this session's prep runs.
+  const files = await resolverFiles(RESOLVER, { [RES_LEDGER]: ledger([1, 'start'], [1, 'round'], [1, 'round'], [1, 'round']) })
+  const seen = feedWorld(on, files)
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  expect(seen.status).toEqual(['#100 · phase 2/3'])
+  // This session's first reading starts the ledger afresh, then a round.
+  files[RES_LEDGER] = ledger([2, 'start'])
+  await $.tool.call({ tool: 'Bash', command: contextRun('start') })
+  files[RES_LEDGER] = ledger([2, 'start'], [2, 'round'])
+  await $.tool.call({ tool: 'Bash', command: contextRun('round') })
+  expect(seen.status).toEqual(['#100 · phase 2/3', '#100 · phase 2/3', '#100 · phase 2/3 · round 1'])
+  const ui = await $.ui.mount(pane('terminal'))
+  expect(await texts(ui)).toContain('Now: phase 2 of 3 · round 1')
+  await ui.unmount()
+})
+
+test('50: with no ledger at all, Now and the status line come from the view, with no round and nothing shipped until the next prep', async ($, on) => {
+  mapStore(on, resolverOrientation)
+  const seen = feedWorld(on, await resolverFiles())
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  await $.tool.call({ tool: 'Bash', command: contextRun('end') })
+  expect(seen.status).toEqual(['#100 · phase 2/3', '#100 · phase 2/3'])
+  const ui = await $.ui.mount(pane('terminal'))
+  const drawn = await texts(ui)
+  expect(drawn).toContain('Now: phase 2 of 3')
+  expect(drawn).toContain('● phase 2 — store')
+  await ui.unmount()
+})
+
+test('51: rounds reset at each start and are omitted with none; the status line drops each missing part', async () => {
+  const now = ledgerNow(parseLedger(ledger([1, 'start'], [1, 'round'], [1, 'round'], [1, 'end'], [2, 'start'], [2, 'round'])))
+  expect(now).toEqual({ phase: 2, round: 1, ended: [1] })
+  expect(ledgerNow(parseLedger(ledger([2, 'start']))).round).toBeNull()
+  expect(ledgerNow([])).toEqual({ phase: null, round: null, ended: [] })
+  const base = { file: null, waits: new Map(), rigor: null, baseline: null, workspace: null }
+  // No view and no ledger reading: one phase, shipped once its end lands.
+  const plain = { ...clone(RESOLVER), phase_view: null, phases: [] }
+  expect(resolverModel({ ...base, feed: plain, ledger: null }).status).toBe('#100 · phase 1/1')
+  expect(resolverModel({ ...base, feed: plain, ledger: { phase: 1, round: 3, ended: [] } }).status).toBe('#100 · phase 1/1 · round 3')
+  const shipped = resolverModel({ ...base, feed: { ...plain, prior_pr: { ...RESOLVER.prior_pr!, isDraft: false } }, ledger: null })
+  expect(shipped.status).toBe('#100')
+  expect(shipped.now).toBeNull()
+  expect(shipped.pr.text).toBe('PR #58 · ready')
+  // A comment-only run has no phase part at all.
+  const comment = { ...plain, vector: { ...RESOLVER.vector, comment_only: true } }
+  expect(resolverModel({ ...base, feed: comment, ledger: { phase: null, round: 2, ended: [] } }).status).toBe('#100 · round 2')
+  // A ledger line that does not parse, or lacks a known point or an integer used, is skipped.
+  expect(parseLedger(`${reading(1, 'start')}\n{torn\n${JSON.stringify({ phase: 1, point: 'nap', used: 1 })}\n` +
+    `${JSON.stringify({ phase: 1, point: 'round' })}\n${reading(1, 'round')}`)).toEqual([
+    { phase: 1, point: 'start' }, { phase: 1, point: 'round' }])
+})
+
+test('52: an end reading on the last phase draws every phase shipped, with no prep after it', async ($, on) => {
+  mapStore(on, resolverOrientation)
+  const file = phaseFile(100, 'draft', [{ status: 'shipped', commit: 'abc1234def' }, { status: 'shipped', commit: 'def5678abc' }, { status: 'next' }])
+  const feed = { ...clone(RESOLVER), phase_view: { ...RESOLVER.phase_view!, shipped: 2, next_phase: 3 } }
+  const files = await resolverFiles(feed, {}, { ...file, plan_path: RES_PLAN })
+  const seen = feedWorld(on, files)
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  files[RES_LEDGER] = ledger([3, 'start'], [3, 'round'], [3, 'end'])
+  await $.tool.call({ tool: 'Bash', command: contextRun('end', 3) })
+  // The round count is the latest start's, the finished phase's included.
+  expect(seen.status[seen.status.length - 1]).toBe('#100 · phase 3/3 · round 1')
+  const ui = await $.ui.mount(pane('terminal'))
+  const drawn = await texts(ui)
+  expect(drawn).toContain('✓ phase 3 — ui')
+  expect(drawn.filter(t => /^(Active|Next) phase/.test(t))).toEqual([])
+  await ui.unmount()
+  expect(withShipped(file as PhaseFile, []).phases[2].status).toBe('next')
+})
+
+test('53: a pause run makes its phase\'s waiting file override the feed\'s count; unseen, zero, null and malformed draw nothing of their own', async ($, on) => {
+  mapStore(on, resolverOrientation)
+  const feed = { ...clone(RESOLVER), phase_waiting: { truncated: false, phases: [{ phase: 1, waiting: 2 }, { phase: 2, waiting: 0 }] } }
+  const files = await resolverFiles(feed, {
+    [`${RES_DIR}pause-2/waiting.json`]: waitingFile(2, 3, true),
+    // Never run this session: ignored, though it sits beside the feed.
+    [`${RES_DIR}pause-1/waiting.json`]: waitingFile(1, 9),
+  })
+  feedWorld(on, files)
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  await $.tool.call({ tool: 'Bash', command: pauseRun(2) })
+  let ui = await $.ui.mount(pane('terminal'))
+  let waiting = (await texts(ui)).filter(t => t.includes('waiting'))
+  expect(waiting).toEqual([
+    'phase 1: 2 threads waiting · /ctrl-freaq:review #100 --phase 1 · in /repo/.worktrees/100-fix-the-widget',
+    'phase 2: 3+ threads waiting · /ctrl-freaq:review #100 --phase 2 · in /repo/.worktrees/100-fix-the-widget',
+  ])
+  await ui.unmount()
+  // A count of 0 or null draws no line; a file for another phase, or one that is not JSON, is skipped.
+  files[`${RES_DIR}pause-2/waiting.json`] = waitingFile(2, 0)
+  await $.tool.call({ tool: 'Bash', command: pauseRun(2) })
+  ui = await $.ui.mount(pane('terminal'))
+  waiting = (await texts(ui)).filter(t => t.includes('waiting'))
+  expect(waiting.length).toBe(1)
+  await ui.unmount()
+  for (const bad of [waitingFile(2, null), waitingFile(3, 4), '{torn', JSON.stringify({ phase: 2, waiting: -1, waiting_truncated: false })]) {
+    files[`${RES_DIR}pause-2/waiting.json`] = bad
+    await $.tool.call({ tool: 'Bash', command: pauseRun(2) })
+    ui = await $.ui.mount(pane('terminal'))
+    expect((await texts(ui)).filter(t => t.startsWith('phase 2:'))).toEqual([])
+    await ui.unmount()
+  }
+  // One thread reads singular.
+  const one = resolverModel({ feed: RESOLVER, file: null, ledger: null, waits: new Map([[1, { phase: 1, waiting: 1, waiting_truncated: false }]]), rigor: null, baseline: null, workspace: null })
+  expect(one.waiting).toEqual(['phase 1: 1 thread waiting · /ctrl-freaq:review #100 --phase 1'])
+})
+
+test('54: a --refresh feed with no rigor, waiting baseline or worktree keeps this session\'s last values', async ($, on) => {
+  mapStore(on, resolverOrientation)
+  const files = await resolverFiles()
+  feedWorld(on, files)
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  files[RES_FEED] = JSON.stringify({ ...JSON.parse(files[RES_FEED]), rigor: null, phase_waiting: null, workspace: undefined })
+  await $.tool.call({ tool: 'Bash', command: RES_REFRESH })
+  const ui = await $.ui.mount(pane('terminal'))
+  const drawn = await texts(ui)
+  expect(drawn).toContain('#100 Fix the widget · rigor full')
+  expect(drawn).toContain('phase 1: 2 threads waiting · /ctrl-freaq:review #100 --phase 1 · in /repo/.worktrees/100-fix-the-widget')
+  await ui.unmount()
+})
+
+test('55: the epic, comment-only, gated, no-phases and unwritten-phases routes each draw their lines', async ($, on) => {
+  mapStore(on, resolverOrientation)
+  const routes: [unknown, string[]][] = [
+    [{ ...clone(RESOLVER), vector: { type: 'epic', mode: 'continue', comment_only: false }, phase_view: null, phase_waiting: null,
+      epic: { integration_pr: { number: 300, url: 'https://github.com/octo/widgets/pull/300', is_draft: true } },
+      target: { ...RESOLVER.target, sub_issues_summary: { completed: 1, total: 4 } } },
+     ['Integration', 'PR #300 (draft)', 'stories: 1 of 4 closed']],
+    [{ ...clone(RESOLVER), vector: { type: 'epic', mode: 'fresh', comment_only: false }, phase_view: null, prior_pr: null,
+      epic: { integration_pr: null } }, ['Integration', 'no integration PR yet']],
+    [{ ...clone(RESOLVER), vector: { type: 'standard', mode: 'fresh', comment_only: true }, phase_view: null },
+     ['  comment-only — this run posts a comment and ships no code']],
+    [{ ...clone(RESOLVER), vector: { type: 'standard', mode: 'gated', comment_only: false, gate: { reason: 'open-pr-other-active' } }, phase_view: null },
+     ['  gated: open-pr-other-active']],
+    [{ ...clone(RESOLVER), phase_view: null, phases: [] }, ['  phases: 0 of 1 shipped · next: phase 1']],
+    [{ ...clone(RESOLVER), phase_view: null }, ['  phases: 3 planned · the phase list was not written']],
+  ]
+  const files: Record<string, string> = { [RESOLVER.target.body_path!]: RES_BODY }
+  feedWorld(on, files)
+  for (const [feed, lines] of routes) {
+    files[RES_FEED] = JSON.stringify(feed)
+    await $.tool.call({ tool: 'Bash', command: RES_PREP })
+    const ui = await $.ui.mount(pane('terminal'))
+    const drawn = await texts(ui)
+    for (const line of lines) expect(drawn).toContain(line)
+    expect(drawn.filter(t => /phase \d — /.test(t))).toEqual([])
+    await ui.unmount()
+  }
+})
+
+test('56: in a resolver session the band draws its one summary line on Desktop, never an Svg, and /ctrl-freaq-board hides it', async ($, on) => {
+  mapStore(on, resolverOrientation)
+  feedWorld(on, await resolverFiles())
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const ui = await $.ui.mount(band(surface))
+    expect(await ui.find({ type: 'Svg' })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: 'ctrl-freaq-board · #100 · phase 2/3' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: BENEATH })).toBeDefined()
+    await ui.unmount()
+  }
+  await $.command.run({ command: 'ctrl-freaq-board', args: '' })
+  const ui = await $.ui.mount(band('desktop'))
+  expect(await ui.find({ type: 'Text', text: /ctrl-freaq-board/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('57: a resolver detail file not beside the feed, or not matching its hash, draws the counts line and asks no model', async ($, on) => {
+  mapStore(on, resolverOrientation)
+  let asked = 0
+  on('model.complete', () => {
+    asked++
+    return { value: { isAnswered: true, text: 'x', usage: {} } }
+  })
+  const away = { ...clone(RESOLVER), phase_view: { ...RESOLVER.phase_view!, path: '/tmp/elsewhere/phases/100.json' } }
+  const files = await resolverFiles(away, { '/tmp/elsewhere/phases/100.json': JSON.stringify(RES_FILE) })
+  feedWorld(on, files)
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  let ui = await $.ui.mount(pane('terminal'))
+  expect(await texts(ui)).toContain('  phases: 1 of 3 shipped · next: phase 2')
+  await ui.unmount()
+  // Rewritten after the prep hashed it.
+  const hashed = await resolverFiles()
+  Object.assign(files, hashed, { [RES_PHASES]: JSON.stringify({ ...RES_FILE, pr_state: 'ready' }) })
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  ui = await $.ui.mount(pane('terminal'))
+  expect(await texts(ui)).toContain('  phases: 1 of 3 shipped · next: phase 2')
+  await ui.unmount()
+  expect(asked).toBe(0)
+})
+
+test('58: plan text or an issue body that does not match its hash never reaches the model', async ($, on) => {
+  const store = mapStore(on)
+  const prompts: string[] = []
+  on('model.complete', (_$, e) => {
+    prompts.push(e.prompt)
+    return { value: { isAnswered: true, text: 'x', usage: {} } }
+  })
+  feedWorld(on, await resolverFiles(RESOLVER, { [RES_PLAN]: 'tampered plan', [RESOLVER.target.body_path!]: 'tampered body' }))
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  const ui = await $.ui.mount(pane('terminal'))
+  await ui.unmount()
+  await settled(() => store.has('orientation:octo/widgets#100') && store.has('phase:octo/widgets#100:100'))
+  expect(prompts).toEqual([])
+  expect(store.get('orientation:octo/widgets#100')).toMatchObject({ sha: RESOLVER.target.body_sha256, failed: true })
+  expect(store.get('phase:octo/widgets#100:100')).toMatchObject({ key: `v2:${PLAN_SHA}:2`, failed: true })
+  // Test 58b is the positive control: the bytes the prep hashed do reach the model.
+})
+
+test('58b: an issue body whose bytes match body_sha256 is sent, for the resolver feed as for the coordinator\'s', async ($, on) => {
+  const store = mapStore(on)
+  const prompts: string[] = []
+  on('model.complete', (_$, e) => {
+    prompts.push(e.prompt)
+    return { value: { isAnswered: true, text: 'Spin it.', usage: {} } }
+  })
+  feedWorld(on, await resolverFiles())
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  const ui = await $.ui.mount(pane('terminal'))
+  await ui.unmount()
+  await settled(() => store.has('orientation:octo/widgets#100'))
+  expect(prompts.some(p => p.includes(RES_BODY))).toBe(true)
+  expect(store.get('orientation:octo/widgets#100')).toMatchObject({ sha: RESOLVER.target.body_sha256, text: 'Spin it.' })
+})
+
+test('59: session start prunes an orientation or phase entry no board log owns once its at is missing or 90 days old', async ($, on) => {
+  const day = 86400000
+  const old = new Date(Date.now() - 91 * day).toISOString()
+  const recent = new Date(Date.now() - day).toISOString()
+  const store = mapStore(on, {
+    'board:octo/widgets#150': emptyLog(),
+    'orientation:octo/widgets#150': { sha: 'x', text: 'live coordinator board, no at' },
+    'phase:octo/widgets#150:153': { key: 'k', text: 'live' },
+    'orientation:octo/widgets#100': { sha: 'x', text: 'resolver, recent', at: recent },
+    'phase:octo/widgets#100:100': { key: 'k', text: 'resolver, old', at: old },
+    'orientation:octo/widgets#101': { sha: 'x', text: 'no board, no at' },
+  })
+  on('command.register', (_$, e) => ({ value: { command: e.name } }))
+  on('session.start', (_$, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect([...store.keys()].sort()).toEqual([
+    'board:octo/widgets#150', 'orientation:octo/widgets#100', 'orientation:octo/widgets#150', 'phase:octo/widgets#150:153'])
+  const now = Date.now()
+  expect(staleCacheEntry('sighting:x', {}, new Set(), now)).toBe(false)
+  expect(staleCacheEntry('phase:octo/widgets#100:100', { at: 'not a date' }, new Set(), now)).toBe(true)
+  expect(staleCacheEntry('phase:octo/widgets#100:100', { at: old }, new Set(['octo/widgets#100']), now)).toBe(false)
+})
+
+test('60: the overview command\'s description names no one session', async ($, on) => {
+  const registered: { name: string; description: string }[] = []
+  on('command.register', (_$, e) => {
+    registered.push({ name: e.name, description: e.description })
+    return { value: { command: e.name } }
+  })
+  mapStore(on)
+  on('session.start', (_$, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect(registered.find(r => r.name === 'ctrl-freaq-overview')?.description).toBe('Show or hide the pipeline overview pane')
+})
+
+test('61: the resolver triggers match on the command text, and the context and pause runs do nothing before a resolver feed', async ($, on) => {
+  expect(resolverTrigger(RES_PREP)).toBe('prep')
+  expect(resolverTrigger(contextRun('start'))).toBe('context')
+  expect(resolverTrigger("'/x/scripts/phase_review.py' context --scratch /tmp/x")).toBe('context')
+  expect(resolverTrigger(pauseRun(2))).toBe('pause')
+  expect(resolverTrigger('/x/scripts/phase_review.py links --pr-url u a.py')).toBeNull()
+  expect(resolverTrigger('/x/scripts/review_threads.py flags /repo')).toBeNull()
+  expect(resolverTrigger('/x/scripts/review_threads.py pauses')).toBeNull()
+  expect(pauseCommandPhase(pauseRun(4))).toBe(4)
+  expect(pauseCommandPhase('/x/review_threads.py pause --phase=5')).toBe(5)
+  expect(pauseCommandPhase('/x/review_threads.py pause --scratch /tmp/x')).toBeUndefined()
+  expect(feedPath(RES_PREP, 'prep_resolver.py')).toBe(RES_FEED)
+  expect(feedPath(`${RES_PREP} --scratch-dir /tmp/r`, 'prep_resolver.py')).toBe('/tmp/r/envelope.json')
+  expect(commandIssue(RES_PREP, 'prep_resolver.py')).toBe(100)
+  expect(feedPath(RES_PREP)).toBeUndefined()
+  // Before any resolver prep, a context or pause run calls nothing on the host.
+  const calls: string[] = []
+  for (const name of ['store.get', 'store.set', 'store.keys', 'fs.read', 'ui.open', 'ui.status', 'ui.log', 'ui.invalidate'] as const) {
+    on(name, () => {
+      calls.push(name)
+      return { value: undefined }
+    })
+  }
+  on('tool.call', () => ({ result: { stdout: '', stderr: '', interrupted: false } }))
+  await $.tool.call({ tool: 'Bash', command: contextRun('start') })
+  await $.tool.call({ tool: 'Bash', command: pauseRun(1) })
+  await $.tool.call({ tool: 'Bash', command: '/x/scripts/phase_review.py links --pr-url u a.py' })
+  expect(calls).toEqual([])
+})
+
+test('62: the guard reads a resolver feed for its issue only, and the last feed read is the one drawn', async ($, on) => {
+  expect(isResolverFeed(RESOLVER, 100)).toBe(true)
+  expect(isResolverFeed(RESOLVER, 101)).toBe(false)
+  expect(isResolverFeed(ISSUE, 100)).toBe(false)
+  // The coordinator's envelope carries a `vector` too, with no `mode`, beside its `stage`.
+  expect(isResolverFeed({ ...clone(ISSUE), vector: { type: 'standard' } }, 100)).toBe(false)
+  expect(isResolverFeed({ ...clone(RESOLVER), stage: 'resolving' }, 100)).toBe(false)
+  expect(isResolverFeed({ ...clone(RESOLVER), phase_view: { path: 1 } }, 100)).toBe(false)
+  expect(isResolverFeed({ ...clone(RESOLVER), phase_waiting: { truncated: false, phases: [{ phase: 1, waiting: -1 }] } }, 100)).toBe(false)
+  mapStore(on, { ...resolverOrientation, ...cachedOrientation(ISSUE) })
+  const seen = feedWorld(on, { ...(await resolverFiles()), ...(await issueFiles()) })
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  await $.tool.call({ tool: 'Bash', command: ISSUE_PIPE })
+  expect(seen.status).toEqual(['#100 · phase 2/3', 'coordinator · #100 · resolving · phase 2 of 3'])
+  let ui = await $.ui.mount(pane('terminal'))
+  expect((await ui.findAll({ type: 'Text', text: /^#\d+ .*[●✓○] plan/ })).length).toBe(1)
+  await ui.unmount()
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  ui = await $.ui.mount(pane('terminal'))
+  expect(await texts(ui)).toContain('PR #58 · draft')
+  await ui.unmount()
+})
+
+test('63: a command that only names the resolver prep keeps the session\'s feed and state, whatever feed its words could name', async ($, on) => {
+  mapStore(on, resolverOrientation)
+  const other = { ...clone(RESOLVER), target: { ...RESOLVER.target, number: 2 } }
+  const files = await resolverFiles(RESOLVER, {
+    [RES_LEDGER]: ledger([2, 'start'], [2, 'round']),
+    // An ok feed for #2, which `2>&1` must never be read as naming.
+    '/tmp/gh-resolver-2/envelope.json': JSON.stringify(other),
+  })
+  const seen = feedWorld(on, files)
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  await $.tool.call({ tool: 'Bash', command: contextRun('round') })
+  expect(seen.status[seen.status.length - 1]).toBe('#100 · phase 2/3 · round 1')
+  // A read of the script itself: `2>&1` is a redirect, so it names no issue and reads nothing.
+  await $.tool.call({ tool: 'Bash', command: 'sed -n 1,20p /x/scripts/prep_resolver.py 2>&1' })
+  // A mention that does name an issue switches only when that issue's scratch holds an ok resolver feed: none, then a non-ok one.
+  await $.tool.call({ tool: 'Bash', command: 'echo /x/scripts/prep_resolver.py 7' })
+  files['/tmp/gh-resolver-7/envelope.json'] = JSON.stringify({ status: 'needs_decision' })
+  await $.tool.call({ tool: 'Bash', command: 'echo /x/scripts/prep_resolver.py 7' })
+  files[RES_LEDGER] = ledger([2, 'start'], [2, 'round'], [2, 'round'])
+  await $.tool.call({ tool: 'Bash', command: contextRun('round') })
+  // The ledger stays trusted and the feed is still #100's.
+  expect(seen.status[seen.status.length - 1]).toBe('#100 · phase 2/3 · round 2')
+  expect(commandIssue('sed -n 1,20p /x/prep_resolver.py 2>&1', 'prep_resolver.py')).toBeUndefined()
+  expect(commandIssue('/x/prep_coordinator.py 150 octo/widgets 2>&1')).toBe(150)
+  expect(pauseCommandPhase('/x/review_threads.py pause --phase 2>&1')).toBeUndefined()
+  expect(pauseCommandPhase('/x/review_threads.py pause --phase=5')).toBe(5)
+})
+
+test('64: a full prep\'s own waiting count replaces a pause seen before it; a --refresh feed, which counts none, keeps the pause\'s', async ($, on) => {
+  mapStore(on, resolverOrientation)
+  const feed = { ...clone(RESOLVER), phase_waiting: { truncated: false, phases: [{ phase: 1, waiting: 2 }, { phase: 2, waiting: 3 }] } }
+  const files = await resolverFiles(feed, { [`${RES_DIR}pause-2/waiting.json`]: waitingFile(2, 5) })
+  feedWorld(on, files)
+  const line2 = async () => {
+    const ui = await $.ui.mount(pane('terminal'))
+    const found = (await texts(ui)).filter(t => t.startsWith('phase 2:'))
+    await ui.unmount()
+    return found
+  }
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  await $.tool.call({ tool: 'Bash', command: pauseRun(2) })
+  expect((await line2())[0]).toMatch(/^phase 2: 5 threads waiting/)
+  // A --refresh feed reports no count: the pause's stays newer.
+  files[RES_FEED] = JSON.stringify({ ...JSON.parse(files[RES_FEED]), phase_waiting: null })
+  await $.tool.call({ tool: 'Bash', command: RES_REFRESH })
+  expect((await line2())[0]).toMatch(/^phase 2: 5 threads waiting/)
+  // A full prep that counts phase 2 again wins, though the stale pause file is still beside the feed.
+  files[RES_FEED] = JSON.stringify({ ...JSON.parse(files[RES_FEED]), phase_waiting: { truncated: false, phases: [{ phase: 1, waiting: 2 }, { phase: 2, waiting: 1 }] } })
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  expect((await line2())[0]).toMatch(/^phase 2: 1 thread waiting/)
+})
+
+test('65: a waiting file with no count, or one that is malformed or unreadable, leaves the feed\'s positive count standing', async ($, on) => {
+  mapStore(on, resolverOrientation)
+  const feed = { ...clone(RESOLVER), phase_waiting: { truncated: false, phases: [{ phase: 1, waiting: 2 }, { phase: 2, waiting: 4 }] } }
+  const files = await resolverFiles(feed)
+  feedWorld(on, files)
+  await $.tool.call({ tool: 'Bash', command: RES_PREP })
+  for (const bad of [waitingFile(2, null), '{torn', undefined]) {
+    if (bad === undefined) delete files[`${RES_DIR}pause-2/waiting.json`]
+    else files[`${RES_DIR}pause-2/waiting.json`] = bad
+    await $.tool.call({ tool: 'Bash', command: pauseRun(2) })
+    const ui = await $.ui.mount(pane('terminal'))
+    expect((await texts(ui)).filter(t => t.startsWith('phase 2:'))).toEqual([
+      'phase 2: 4 threads waiting · /ctrl-freaq:review #100 --phase 2 · in /repo/.worktrees/100-fix-the-widget'])
+    await ui.unmount()
+  }
 })

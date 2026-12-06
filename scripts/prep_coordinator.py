@@ -63,13 +63,18 @@ workspace tools do); 2 on a usage error; any other non-zero is a hard `gh`/`git`
 """
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import board_history  # noqa: E402  (the board's `history` fact, #156)
+from board_feed import (  # noqa: E402  (the board's feed file, phase detail and body fact, shared with prep_resolver, #272)
+    FEED_FILE, NOTICE_BOARD_FEED_UNWRITTEN, PHASE_ACTIONLESS_KINDS, PHASE_AFTER_CONTINUE, PHASE_AFTER_END,
+    PHASE_AFTER_HIGHLIGHT, PHASE_AFTERS, PHASE_DIR, PHASE_NEXT, PHASE_PENDING, PHASE_PR_DRAFT, PHASE_PR_MERGED,
+    PHASE_PR_NONE, PHASE_PR_READY, PHASE_PR_STATES, PHASE_SHIPPED, PHASE_STATUSES, body_facts, phase_rows,
+    write_phase_view,
+)
 import branching  # noqa: E402
 import concurrency  # noqa: E402
 import delivery_log  # noqa: E402
@@ -83,7 +88,7 @@ import prep_workspace_open  # noqa: E402
 import rigor  # noqa: E402  (the rigor level, #198)
 import story_set  # noqa: E402
 import workspace  # noqa: E402
-from pipelib import atomic, hashing, spill, trust  # noqa: E402
+from pipelib import atomic, trust  # noqa: E402  (`atomic`: board_feed's writes go through it)
 from pipelib.decisions import AUTH_REQUIRED  # noqa: E402
 from pipelib.envelope import (  # noqa: E402
     EXIT_OK, build_needs_decision, build_ok, emit, write_envelope,
@@ -130,9 +135,6 @@ NEXT_NONE = "none"
 PLAYBOOK_EPIC = "epic.md"
 PLAYBOOK_SINGLE = "single.md"
 
-# The board feed (#116): the last envelope this prep emitted, in its scratch dir.
-FEED_FILE = "envelope.json"
-NOTICE_BOARD_FEED_UNWRITTEN = "BOARD_FEED_UNWRITTEN"
 # The board history cache (#157): closed stories' lines, beside the feed in the scratch dir.
 HISTORY_CACHE_FILE = "history-cache.json"
 
@@ -140,26 +142,6 @@ HISTORY_CACHE_FILE = "history-cache.json"
 # draws its first page. Notices, never decisions — the coordinator itself reads none of this.
 NOTICE_BOARD_HISTORY_UNAVAILABLE = "BOARD_HISTORY_UNAVAILABLE"
 NOTICE_BOARD_HISTORY_TRUNCATED = "BOARD_HISTORY_TRUNCATED"
-
-# The board's phase view (#215): one detail file and one plan-text file per issue, under
-# `<scratch>/phases/`, and the closed status set a phase in the detail file carries. The board mod's
-# `PhaseStatus` type repeats it (pinned by `BoardLiteralTests`).
-PHASE_DIR = "phases"
-PHASE_SHIPPED = "shipped"
-PHASE_NEXT = "next"
-PHASE_PENDING = "pending"
-PHASE_STATUSES = (PHASE_SHIPPED, PHASE_NEXT, PHASE_PENDING)
-# What the resolver does once a phase ships: highlight it for review and keep building (#257 — `pause`
-# before it, which the board mod's `normalisePhaseFile` still reads from an older detail file), continue,
-# or end the session.
-PHASE_AFTER_HIGHLIGHT = "highlight"
-PHASE_AFTER_CONTINUE = "continue"
-PHASE_AFTER_END = "end"
-PHASE_AFTERS = (PHASE_AFTER_HIGHLIGHT, PHASE_AFTER_CONTINUE, PHASE_AFTER_END)
-PHASE_ACTIONLESS_KINDS = ("operator", "decision-only")
-# The detail file's `pr_state`: no PR the pipeline continues, a draft, a ready PR, a merged one.
-PHASE_PR_NONE, PHASE_PR_DRAFT, PHASE_PR_READY, PHASE_PR_MERGED = "none", "draft", "ready", "merged"
-PHASE_PR_STATES = (PHASE_PR_NONE, PHASE_PR_DRAFT, PHASE_PR_READY, PHASE_PR_MERGED)
 
 
 class _DiscardStream:
@@ -642,128 +624,10 @@ def _phase_facts(plan_text, pr_body):
     }
 
 
-def _phase_after(phase, by_number, last_code):
-    """What the resolver does once ``phase`` ships (``skills/resolver/references/phase-continuation.md``
-    §1, the operator-phase hard stop): ``end`` for the last code-shipping phase, every operator /
-    decision-only phase, and a code-shipping phase whose next phase by number is one; otherwise its
-    ``checkpoint`` — ``highlight`` (the parser reports a legacy ``pause`` as ``highlight``, #257) or
-    ``continue`` — an absent key read as ``highlight`` (plan-schema.md "The `checkpoint:` phase key").
-    "Next by number" is the plan's rule (#215) and approximates the resolver's own, the first unshipped
-    phase whose ``depends-on`` is satisfied: the two differ only when the dependency order skips a number,
-    and the value is display-only."""
-    number = phase.get("number")
-    if phase.get("kind") in PHASE_ACTIONLESS_KINDS or number == last_code:
-        return PHASE_AFTER_END
-    following = by_number.get(number + 1) if isinstance(number, int) else None
-    if following is not None and following.get("kind") in PHASE_ACTIONLESS_KINDS:
-        return PHASE_AFTER_END
-    return phase.get("checkpoint") or PHASE_AFTER_HIGHLIGHT
-
-
-def _int_list(value):
-    """A parsed ``closes-dod`` / ``depends-on`` value as a list of ints: ``(none)`` is ``[]``."""
-    return [item for item in value if isinstance(item, int)] if isinstance(value, list) else []
-
-
-def phase_rows(plan_text, issue_body, pr, pr_body):
-    """The board's per-phase detail for one issue (#215): ``{"pr_state", "phases"}``, each phase
-    ``{number, title, kind, deliverable, depends_on, checkpoint, closes_dod, status, after, commit,
-    annotation}``; ``None`` when the plan has no ``## Phases`` or a malformed one. Pure.
-
-    What shipped: ``pr`` null (no PR the pipeline continues, a gated unit included) → nothing; a
-    draft PR → the checked main rows of its ``## Phase tracker``, the selection :func:`_phase_facts`
-    makes, each with its row's ``commit_sha`` and ``annotation``; a ready or merged PR → every
-    phase, with no commit or annotation (no body is fetched for one). The first phase not shipped is
-    ``next``, the rest ``pending``. ``closes_dod[].text`` is the issue's DoD bullet text, ``None``
-    for an index past the list or a malformed DoD."""
-    try:
-        phases = parse.parse_phases(plan_text or "")
-    except parse._PhasesMalformed:  # noqa: SLF001
-        return None
-    if not phases:
-        return None
-    try:
-        dod = {bullet["index"]: bullet["text"] for bullet in parse.parse_dod_bullets(issue_body or "")}
-    except parse._DodMalformed:  # noqa: SLF001
-        dod = {}
-    # `ticked`: the draft PR's checked main tracker rows by phase; `all_shipped`: a ready or merged PR.
-    ticked, all_shipped = {}, False
-    if pr is None:
-        pr_state = PHASE_PR_NONE
-    elif pr.get("merged"):
-        pr_state, all_shipped = PHASE_PR_MERGED, True
-    elif pr.get("draft"):
-        pr_state = PHASE_PR_DRAFT
-        tracker = parse.scan_phase_tracker(pr_body or "")
-        ticked = {row["phase"]: row for row in tracker.get("rows") or []
-                  if row.get("checked") and not row.get("sub_label")}
-    else:
-        pr_state, all_shipped = PHASE_PR_READY, True
-    by_number = {phase.get("number"): phase for phase in phases}
-    code = [phase.get("number") for phase in phases if phase.get("kind") not in PHASE_ACTIONLESS_KINDS]
-    last_code = max(code) if code else None
-    entries, next_set = [], False
-    for phase in phases:
-        number = phase.get("number")
-        row = ticked.get(number)
-        if all_shipped or row is not None:
-            status = PHASE_SHIPPED
-        elif not next_set:
-            status, next_set = PHASE_NEXT, True
-        else:
-            status = PHASE_PENDING
-        entries.append({
-            "number": number,
-            "title": phase.get("title"),
-            "kind": phase.get("kind"),
-            "deliverable": phase.get("deliverable"),
-            "depends_on": _int_list(phase.get("depends_on")),
-            "checkpoint": phase.get("checkpoint"),
-            "closes_dod": [{"index": index, "text": dod.get(index)} for index in _int_list(phase.get("closes_dod"))],
-            "status": status,
-            "after": _phase_after(phase, by_number, last_code),
-            "commit": (row or {}).get("commit_sha"),
-            "annotation": (row or {}).get("annotation"),
-        })
-    return {"pr_state": pr_state, "phases": entries}
-
-
 def _phase_view(g, number, plan_text, issue_body, pr, pr_body):
-    """The envelope's ``phase_view`` for one issue (#215): writes the plan text to
-    ``<scratch>/phases/<N>-plan.md`` and the detail document (:func:`phase_rows` plus ``issue``,
-    ``plan_path`` and ``plan_sha256``) to ``<scratch>/phases/<N>.json``, atomically, and returns
-    ``{path, sha256, total, shipped, next_phase}`` — the envelope carries only the path, the detail
-    file's hash and counts, never a title or DoD text. ``None`` with no readable ``## Phases``
-    (before touching the scratch dir) or when either write fails, a Unicode encode error included (one
-    stderr line, as the feed and history-cache writes do). Never raises, a notice or a decision."""
-    rows = phase_rows(plan_text, issue_body, pr, pr_body)
-    if rows is None:
-        return None
-    try:
-        folder = Path(g.scratch_dir) / PHASE_DIR
-        folder.mkdir(parents=True, exist_ok=True)
-        plan_path = folder / ("%s-plan.md" % number)
-        detail_path = folder / ("%s.json" % number)
-        # `\n` line endings only: the board hashes the text it reads back against `plan_sha256`, so a
-        # host read that translates a GitHub body's `\r\n` must not change what it hashes.
-        plan_body = (plan_text or "").replace("\r\n", "\n").replace("\r", "\n")
-        plan_bytes = plan_body.encode("utf-8")
-        atomic.write_text(plan_path, plan_body, ".phase-plan-")
-        detail = {"issue": number, "plan_path": str(plan_path), "plan_sha256": hashing.sha256_hex(plan_bytes)}
-        detail.update(rows)
-        text = json.dumps(detail, indent=2, ensure_ascii=False) + "\n"
-        atomic.write_text(detail_path, text, ".phase-detail-")
-    except (OSError, ValueError) as exc:  # ValueError: a Unicode encode error on unpaired surrogates
-        sys.stderr.write("prep_coordinator: phase view not written: %s\n" % exc)
-        return None
-    pending = [phase["number"] for phase in rows["phases"] if phase["status"] != PHASE_SHIPPED]
-    return {
-        "path": str(detail_path),
-        "sha256": hashing.sha256_hex(text.encode("utf-8")),
-        "total": len(rows["phases"]),
-        "shipped": len(rows["phases"]) - len(pending),
-        "next_phase": pending[0] if pending else None,
-    }
+    """The envelope's ``phase_view`` for one issue (#215): :func:`board_feed.write_phase_view` in this run's
+    scratch dir — ``{path, sha256, total, shipped, next_phase}``, or ``None``."""
+    return write_phase_view(g.scratch_dir, number, plan_text, issue_body, pr, pr_body, "prep_coordinator")
 
 
 def _add_notice(g, notice):
@@ -1015,13 +879,16 @@ def gather_state(g, issue_number):
 
 
 def _body_facts(g, envelope):
-    """The target's issue body for the board view's orientation paragraph: always spilled under
-    ``<scratch>/target`` (the coordinator re-runs prep every turn and never reads the body, so it
-    never sits inline in its context), plus ``body_sha256`` of the same bytes."""
-    data = _text(envelope, "issue_body").encode("utf-8")
-    facts = spill.spill_bytes(data, "body", str(Path(g.scratch_dir) / "target"), force_path=True)
-    facts["body_sha256"] = hashing.sha256_hex(data)
-    return facts
+    """The target's issue body for the board view's orientation paragraph (:func:`board_feed.body_facts`):
+    always spilled under ``<scratch>/target`` — the coordinator re-runs prep every turn and never reads the
+    body, so it never sits inline in its context — plus ``body_sha256`` of the same bytes. ``{}`` after one stderr
+    line when the body cannot be read or spilled (an ``OSError``, or a ``ValueError`` on an undecodable or unencodable
+    body): presentational only, so it never fails the prep, and with no ``body_sha256`` the board sends no body."""
+    try:
+        return body_facts(g.scratch_dir, _text(envelope, "issue_body"))
+    except (OSError, ValueError) as exc:
+        sys.stderr.write("prep_coordinator: issue body for the board not written: %s\n" % exc)
+        return {}
 
 
 def _parent_epic_facts(root, parent_facts, branches):

@@ -107,6 +107,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import board_feed  # noqa: E402  (the board mod's feed file, phase detail and body fact, #272)
 import config_block  # noqa: E402  (import after sys.path setup, by necessity; in-process composition)
 import design_record  # noqa: E402  (the design record, the plan's citation and the build check, #206)
 import doc_catalogue  # noqa: E402  (the consuming repo's declared grounding docs)
@@ -127,7 +128,9 @@ from pipelib.decisions import (  # noqa: E402
     PLAN_MISSING,
     needs_decision,
 )
-from pipelib.envelope import EXIT_OK, EXIT_USAGE_ERROR, emit_needs_decision, emit_ok  # noqa: E402
+from pipelib.envelope import (  # noqa: E402
+    EXIT_OK, EXIT_USAGE_ERROR, build_ok, emit, emit_needs_decision, write_envelope,
+)
 from pipelib.spill import read_section  # noqa: E402
 from pipelib.thread import load_thread  # noqa: E402
 
@@ -183,6 +186,16 @@ PRIOR_PR_ROW_NONE = branching.PRIOR_PR_ROW_NONE
 MODE_CONTINUE = branching.MODE_CONTINUE
 MODE_GATED = branching.MODE_GATED
 MODE_FRESH = branching.MODE_FRESH
+
+# The scratch dir a run without ``--scratch-dir`` uses (CLAUDE.md's ``/tmp/gh-<skill>-<N>/`` convention) — one
+# place, so ``build_facts`` and the board feed in ``main`` cannot drift apart, and the board mod's default feed path
+# is pinned against it (#272).
+DEFAULT_SCRATCH = "/tmp/gh-resolver-%s"
+
+
+def default_scratch(issue):
+    """The scratch dir for ``issue`` when no ``--scratch-dir`` is given."""
+    return DEFAULT_SCRATCH % issue
 
 _CONTINUE_ROWS = branching.CONTINUE_ROWS
 _GATED_ROWS = branching.GATED_ROWS
@@ -1036,11 +1049,63 @@ def build_phase_changes(threads_fact, tracker):
     if not threads_fact.get("available"):
         return [], ["%s: the review threads could not be read, so no earlier phase's change request is known; "
                     "facts.phase_changes is empty, not clear" % PHASE_CHANGES_UNREAD]
-    shipped = [
+    return review_threads.phase_changes(threads_fact.get("threads") or [], _shipped_rows(tracker)), []
+
+
+def _shipped_rows(tracker):
+    """The tracker's checked main rows' phase numbers: what has shipped on the continued PR."""
+    return [
         row["phase"] for row in (tracker or {}).get("rows") or []
         if row.get("checked") and row.get("sub_label") is None and isinstance(row.get("phase"), int)
     ]
-    return review_threads.phase_changes(threads_fact.get("threads") or [], shipped), []
+
+
+def _builds_phases(issue_type, mode, comment_only):
+    """Whether this row builds phases, so the board draws them (#272): not an epic target (its stories build), not a
+    gated row (another author's PR waits on a card) and not a comment-only one (it posts an answer)."""
+    return issue_type != "epic" and mode != MODE_GATED and not comment_only
+
+
+def build_phase_view(scratch_dir, number, issue_type, mode, comment_only, plan_body, issue_body, prior_pr_fact,
+                     tracker):
+    """``facts.phase_view`` (#272): the board's per-phase detail for this issue, written under
+    ``<scratch>/phases/`` by :func:`board_feed.write_phase_view` — ``{path, sha256, total, shipped, next_phase}`` —
+    from the assembled plan and the issue body. The PR is the continued one, ``{number, draft, merged: false}`` with
+    a draft's fetched body (the tracker's staged ``body_path``), so its checked tracker rows ship; a ready one ships
+    every phase and its body is not read (the coordinator's precedent); with no continued PR nothing has shipped.
+    ``None`` on a row that builds no phases (:func:`_builds_phases`), with no readable ``## Phases``, and when a draft's
+    body or the write fails (one stderr line). Never raises, a notice or a decision."""
+    if not _builds_phases(issue_type, mode, comment_only) or not plan_body:
+        return None
+    pr, pr_body = None, None
+    if mode == MODE_CONTINUE and prior_pr_fact and prior_pr_fact.get("number"):
+        pr = {"number": prior_pr_fact["number"], "draft": bool(prior_pr_fact.get("isDraft")), "merged": False}
+        body_path = (tracker or {}).get("body_path") if pr["draft"] else None
+        if body_path:
+            try:
+                pr_body = Path(body_path).read_text(encoding="utf-8")
+            except (OSError, ValueError) as exc:  # ValueError: an undecodable staged body
+                sys.stderr.write("prep_resolver: phase view not written: %s\n" % exc)
+                return None
+    return board_feed.write_phase_view(scratch_dir, number, plan_body, issue_body, pr, pr_body, "prep_resolver")
+
+
+def build_phase_waiting(threads_fact, tracker, issue_type, mode, comment_only):
+    """``facts.phase_waiting`` (#272): ``{truncated, phases: [{phase, waiting}]}`` — per shipped phase (the tracker's
+    checked main rows), the threads stamped with it that wait on a person (``review_threads.phase_waiting_counts``),
+    from the threads the prep already read; ``truncated`` when that read was cut short, so each count is a floor. The
+    board's baseline beside each phase review's ``waiting.json``. ``None`` on a row that builds no phases (an epic
+    target, a gated row, a comment-only one: :func:`_builds_phases`), when no thread read ran (fresh mode, --refresh,
+    no PR in scope, no asserted workspace), or when it failed. It depends on the tracker and the threads, not the
+    detail file, so it can stand beside a ``None`` ``phase_view`` (no readable ``## Phases``, or a failed write). Pure."""
+    if not _builds_phases(issue_type, mode, comment_only):
+        return None
+    if not (threads_fact or {}).get("present") or not threads_fact.get("available"):
+        return None
+    return {
+        "truncated": bool(threads_fact.get("truncated")),
+        "phases": review_threads.phase_waiting_counts(threads_fact.get("threads") or [], _shipped_rows(tracker)),
+    }
 
 
 def last_shipped_phase(rows, workspace_path):
@@ -1168,7 +1233,7 @@ def build_facts(issue_number, repo, root=".", scratch_dir=None, refresh=False, c
     root = str(workspace._resolve_main_root(root))
     root_branch = workspace.default_branch(root)
     if scratch_dir is None:
-        scratch_dir = "/tmp/gh-resolver-%s" % issue_number
+        scratch_dir = default_scratch(issue_number)
     Path(scratch_dir).mkdir(parents=True, exist_ok=True)
 
     # 1) The target issue — one round-trip gh_gather.run() call: body/thread/plan-marker/native
@@ -1672,6 +1737,15 @@ def build_facts(issue_number, repo, root=".", scratch_dir=None, refresh=False, c
     # 9d) The earlier phases a person asked to change (#257): the changes round spine S4 runs before any later phase.
     phase_changes, phase_changes_notices = build_phase_changes(review_threads_fact, tracker)
     thread_notices = list(thread_notices) + phase_changes_notices
+    # 9e) The board mod's view of this issue (#272), presentational only — no resolver prompt reads either fact:
+    #     the per-phase detail file (`board_feed.write_phase_view`, the coordinator's own builder) and the waiting
+    #     threads per shipped phase, from the threads already read. Neither costs a `gh` call, and both are `None` on a
+    #     row that builds no phases (an epic target, a gated row, a comment-only one).
+    phase_view = build_phase_view(
+        scratch_dir, issue_envelope["number"], issue_type, mode, comment_only, plan_body, issue_body,
+        prior_pr_fact, tracker,
+    )
+    phase_waiting = build_phase_waiting(review_threads_fact, tracker, issue_type, mode, comment_only)
 
     # 10) Distiller input bundle — staged PATHS only (never above-threshold inline bytes; this
     #     step's DoD box). Reuses gh_gather's own spill files rather than re-writing copies.
@@ -1782,6 +1856,16 @@ def build_facts(issue_number, repo, root=".", scratch_dir=None, refresh=False, c
         "notices": marker_notices + list(config_notices) + link_notices + epic_notices + tracker_notices
         + catalogue_notices + thread_notices + rigor_notices,
     }
+    # The issue body for the board's orientation paragraph (#272): always spilled under `<scratch>/target`, with
+    # `body_sha256` of the same bytes the coordinator's prep hashes, on every row. Presentational only, so a failed
+    # spill (an `OSError`, or a `ValueError` encoding a body with an unpaired surrogate) leaves the keys out with one
+    # stderr line, never failing the prep: with no `body_sha256` the board sends no body to its model.
+    try:
+        facts["target"].update(board_feed.body_facts(scratch_dir, issue_body))
+    except (OSError, ValueError) as exc:
+        sys.stderr.write("prep_resolver: issue body for the board not written: %s\n" % exc)
+    facts["phase_view"] = phase_view
+    facts["phase_waiting"] = phase_waiting
     if prior_pr_rejected:
         facts["prior_pr_rejected"] = prior_pr_rejected
     if issue_type == "epic":
@@ -1910,7 +1994,7 @@ def main(argv):
     parser.add_argument(
         "--scratch-dir",
         default=None,
-        help="scratch dir for spilled sections (default: /tmp/gh-resolver-<issue>)",
+        help="scratch dir for spilled sections (default: %s)" % (DEFAULT_SCRATCH % "<issue>"),
     )
     parser.add_argument(
         "--refresh",
@@ -1926,7 +2010,18 @@ def main(argv):
         "prep_evaluator.py's / gh_pr_gather.py's identical --cwd knob",
     )
     args = parser.parse_args(argv)
+    if not args.issue.isdigit():
+        parser.error("issue must be a number")
 
+    # The board feed (#272, the coordinator's #116 feed for a resolver session): unlinked before `build_facts`, so a
+    # run that ends in a decision or a hard failure leaves no file for the board to read as this run's facts (it
+    # keeps showing the last run it read). Best effort, as a cache: a usage error exits before this, an unlink that
+    # fails is ignored, and only an `ok` envelope is written, just before stdout.
+    feed = Path(args.scratch_dir or default_scratch(args.issue)) / board_feed.FEED_FILE
+    try:
+        feed.unlink(missing_ok=True)
+    except OSError:
+        pass
     facts = build_facts(
         args.issue,
         args.repo,
@@ -1938,7 +2033,13 @@ def main(argv):
     if facts is None:
         return EXIT_OK
     notices = facts.pop("notices", [])
-    emit_ok(payload=facts, notices=notices)
+    envelope = build_ok(payload=facts, notices=notices)
+    try:
+        write_envelope(envelope, str(feed))
+    except OSError as exc:
+        envelope["notices"].append(board_feed.NOTICE_BOARD_FEED_UNWRITTEN)
+        sys.stderr.write("prep_resolver: board feed not written: %s\n" % exc)
+    emit(envelope)
     return EXIT_OK
 
 

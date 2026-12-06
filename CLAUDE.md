@@ -40,7 +40,7 @@ artifact and no package manager. The "source" is:
   captures side by side, #237, #270 — filled from `scripts/templates/` in one substitution pass; import-only, composed by `prep_review.py`), `rigor.py` (the rigor level `full` / `medium` / `light` and its step table,
   `facts.rigor` — import-only, composed by the planner, resolver, evaluator and coordinator preps, #198), `review_guidance.py` (the consuming repo's owner-written
   `<!-- issue-resolver-review-guidance -->` block, its reviewer flags neutralised — composed by
-  `prep_resolver.py` for the reviewer's `<context>` and by `prep_setup.py`), `blast_radius.py` (the review level per loop pass — the resolver's, and the evaluator's S4.6 signals), `phase_review.py` (the resolver's context-usage rule and its phase-end line's per-file links, #155), `review_threads.py` (the PR's review threads: the read the three preps compose — the evaluator's, the resolver's and `prep_review.py`'s — the evaluator's `flags`, the resolver's phase-review `pause`, #170, its highlight threads and `phase_changes`, #257, and the thread-cited security dismissal check, #145), `concurrency.py` (an epic plan's concurrency declaration read into per-story gates — import-only, composed by `prep_coordinator.py`), `board_history.py` (the board's `history` fact: one batched `gh api graphql` read per coordinator prep and the pure builders that order its points, the `workspace-opened` point read from the branch's local reflog, and the scratch-dir `history-cache.json` that serves closed stories' lines so a repeat prep queries only open stories and their PRs, read back only when the current user owns the file and its directory and every point's `source` is in the closed `SOURCES` set and its `at` in GitHub's shape (SEC-1 on PR #175: the scratch dir is a fixed `/tmp` path) — import-only, composed by `prep_coordinator.py`, #156, #157), and `scripts/pipelib/` (envelope, the atomic text-file write both `write_envelope` and `board_history.save_cache` go through (#183), spill, decision codes, platform limits, hashing, the locked-down subprocess
+  `prep_resolver.py` for the reviewer's `<context>` and by `prep_setup.py`), `blast_radius.py` (the review level per loop pass — the resolver's, and the evaluator's S4.6 signals), `phase_review.py` (the resolver's context-usage rule and its phase-end line's per-file links, #155), `review_threads.py` (the PR's review threads: the read the three preps compose — the evaluator's, the resolver's and `prep_review.py`'s — the evaluator's `flags`, the resolver's phase-review `pause`, #170, with the waiting count it leaves in its `--scratch` dir as `waiting.json` for the board mod, #272, its highlight threads and `phase_changes`, #257, and the thread-cited security dismissal check, #145), `concurrency.py` (an epic plan's concurrency declaration read into per-story gates — import-only, composed by `prep_coordinator.py`), `board_history.py` (the board's `history` fact: one batched `gh api graphql` read per coordinator prep and the pure builders that order its points, the `workspace-opened` point read from the branch's local reflog, and the scratch-dir `history-cache.json` that serves closed stories' lines so a repeat prep queries only open stories and their PRs, read back only when the current user owns the file and its directory and every point's `source` is in the closed `SOURCES` set and its `at` in GitHub's shape (SEC-1 on PR #175: the scratch dir is a fixed `/tmp` path) — import-only, composed by `prep_coordinator.py`, #156, #157), `board_feed.py` (what a prep writes for the board mod: the feed file name and its `BOARD_FEED_UNWRITTEN` notice, the per-issue phase detail file and plan text under `<scratch>/phases/`, and the issue-body fact the orientation paragraph hashes — import-only, one copy composed by `prep_coordinator.py` and `prep_resolver.py`, #272), and `scripts/pipelib/` (envelope, the atomic text-file write both `write_envelope` and `board_history.save_cache` go through (#183), spill, decision codes, platform limits, hashing, the locked-down subprocess
   runner, the hook runner, the thread read-back, and `trust` — the one `OWNER` / `MEMBER` / `COLLABORATOR`
   author rule shared by the loop-comment readers, the resolver's resume seed and the security-dismissal
   check, #139, by every reader of a pipeline marked comment — plan, plan part, shipped-phase record,
@@ -50,7 +50,7 @@ artifact and no package manager. The "source" is:
   `admin` / `maintain` / `write` permission rule for a review-thread resolution, #145).
 - **An optional read-only board mod** — `hooks/` (`hooks.json`, `pipeline-board.ts`, the pure
   `board-model.ts` and `metro-wave.ts`, `pipeline-board.test.ts`, `metro-wave.test.ts`, `fixtures/`;
-  #116, #156, #157): a TypeScript Claude Code hooks module that reads the coordinator prep's
+  #116, #156, #157, #272): a TypeScript Claude Code hooks module that reads the coordinator prep's
   `<scratch>/envelope.json` after each prep call and draws two surfaces and a status line. The
   `ctrl-freaq-overview` pane is the #116 text board on every surface and style; under each issue's row
   it lists that issue's plan phases from the detail file its `phase_view` names, read again on a feed
@@ -69,8 +69,21 @@ artifact and no package manager. The "source" is:
   there. A sighting is pruned after `SIGHTING_TTL_DAYS` (90) at session start, while the history cache
   keeps closed stories' lines with no expiry, so an older stage start draws as a wait. The terminal's band, `boardStyle: text`, a null `history` and a drawing over the `Svg` source
   limit draw a one-line summary there; VS Code and mobile have no band. `/ctrl-freaq-overview` and
-  `/ctrl-freaq-board` show and hide each. It is presentational only — no skill or script reads its
-  state, and it never sources a stage or a gate.
+  `/ctrl-freaq-board` show and hide each. In a resolver session (#272) the same pane draws one issue's
+  resolver layout from the resolver prep's own `<scratch>/envelope.json`: a `#<N> <title> · rigor <level>`
+  header, the PR line, the orientation paragraph, a `Now: phase <K> of <M> · round <r>` line, the phase list
+  drawn as the coordinator's (or the epic, comment-only, gated or no-`## Phases` route's lines), and a line per
+  shipped phase whose phase review left threads waiting, with its `/ctrl-freaq:review #<N> --phase <P>` command
+  and folder; the status line reads `#<N> · phase <K>/<M> · round <r>`, and the band draws only its one-line
+  summary. It re-reads after each `prep_resolver.py`, `phase_review.py context` and `review_threads.py pause` run:
+  the context ledger beside the feed counts only after this session's first context run (prep runs before it,
+  so until then the ledger is the last session's), an `end` reading marks its phase shipped, and a phase's
+  `pause-<P>/waiting.json` overrides the feed's `phase_waiting` count only after this session saw that phase's
+  `pause` run since the last full prep that counted it, and only when the file carries a count. The pane shows the last feed read, coordinator or resolver. Only text whose SHA-256 matches the
+  feed's `body_sha256` or the detail file's `plan_sha256` reaches the model, for either feed; the ledger and
+  waiting files are shape-guarded and drawn as numbers only. A resolver-only board keeps no `board:` log, so its
+  orientation and phase-paragraph entries carry `at` and are pruned at session start after `CACHE_TTL_DAYS` (90).
+  It is presentational only — no skill or script reads its state, and it never sources a stage or a gate.
 - **An offline test harness** — `tests/` (stdlib `unittest`, a fixture-replaying `gh` shim, a git
   sandbox); `python3 tests/run.py` is the one command.
 - **Shared contracts** — `skills/_shared/*.md`.
@@ -86,9 +99,11 @@ Runtime dependencies: `python3` (≥ 3.9, **stdlib only** — no third-party pac
 step), `git` (≥ 2.38), and `gh` (≥ 2.40, authenticated — `gh auth status`; `--attach` needs ≥ 2.99
 and is gated). Nothing else for the skills and scripts, which stay stdlib-only. The optional board
 mod needs Claude Code ≥ 2.1.308 to run and to test (the Desktop band above the chat input); no skill or script depends on it. Its
-state outside GitHub — its `$.store` stage log, orientation cache, phase-paragraph cache and stage-session sightings, and the
+state outside GitHub — its `$.store` stage log, orientation cache, phase-paragraph cache and stage-session sightings, the
 coordinator prep's `<scratch>/envelope.json` feed, `<scratch>/history-cache.json` and the per-issue
-phase files in `<scratch>/phases/` (#215) — is presentational only. Scripts
+phase files in `<scratch>/phases/` (#215), and the resolver prep's `<scratch>/envelope.json` feed and
+`<scratch>/phases/` files, the resolver's context ledger `<scratch>/context-usage.jsonl` and each phase review's
+`<scratch>/pause-<N>/waiting.json` as the board reads them (#272) — is presentational only. Scripts
 are executables (`#!/usr/bin/env python3`) invoked by absolute path via
 `${CLAUDE_PLUGIN_ROOT}/scripts/...`.
 
@@ -329,8 +344,8 @@ per [architecture.md §7](docs/architecture.md)'s mapping table).
   dependencies are unavailable and prose links are the fallback).
 - **Spill routing** (~25 KB). Any verbatim section (body, thread, marker comment, diff) is inline
   when small and written to the session scratch dir when large; each reports `*_bytes` +
-  `*_mode: inline|path` (+ `*_path`). Diffs, line-comment sets and the coordinator prep's `target`
-  body (the board mod reads it from disk) are always `path`. Threshold:
+  `*_mode: inline|path` (+ `*_path`). Diffs, line-comment sets and the coordinator and resolver preps'
+  `target` body (the board mod reads it from disk) are always `path`. Threshold:
   `GH_PIPELINE_INLINE_THRESHOLD_BYTES` (legacy `GH_OPS_INLINE_THRESHOLD_BYTES` still honored).
   This is what keeps a 130 KB diff out of the session's context.
 - **Judgment sub-agents** ([architecture.md §8](docs/architecture.md)) isolate reasoning that would
