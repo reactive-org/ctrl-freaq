@@ -3022,6 +3022,108 @@ class PauseTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 2)
         read.assert_not_called()
 
+    def _waiting(self):
+        return json.loads((self.scratch / "s" / rt.WAITING_FILE).read_text(encoding="utf-8"))
+
+    def test_a_pause_writes_its_waiting_count_beside_its_spec(self):
+        """#272: `<--scratch>/waiting.json` carries the payload's own values, for the overview pane."""
+        with self._read():
+            out, notices = self._pause()
+        self.assertGreater(out["waiting"], 0)
+        self.assertEqual(self._waiting(), {"phase": 2, "head": self.head, "waiting": out["waiting"],
+                                           "waiting_truncated": False})
+        self.assertNotIn(rt.NOTICE_PHASE_WAITING_UNWRITTEN, notices)
+
+    def test_a_truncated_count_is_written_as_a_floor(self):
+        with self._read() as read:
+            payload, notices = read.return_value
+            read.return_value = (dict(payload, truncated=True), notices)
+            out, _ = self._pause()
+        self.assertTrue(out["waiting_truncated"])
+        self.assertEqual(self._waiting()["waiting_truncated"], True)
+
+    def test_a_failed_thread_read_writes_a_null_count_into_a_new_scratch_dir(self):
+        self.assertFalse((self.scratch / "s").exists())
+        with self._read(available=False):
+            out, notices = self._pause()
+        self.assertIsNone(out["waiting"])
+        self.assertEqual(self._waiting(), {"phase": 2, "head": self.head, "waiting": None,
+                                           "waiting_truncated": False})
+        self.assertNotIn(rt.NOTICE_PHASE_WAITING_UNWRITTEN, notices)
+
+    def test_an_unreadable_pr_range_writes_a_null_count(self):
+        with self._read():
+            out, _ = rt.run_pause(str(self.clone.path), "o/r", 5, self.head, "no-such-branch", 2,
+                                  str(self.assess), str(self.body), str(self.scratch / "s"), True)
+        self.assertIsNone(out["spec_path"])
+        self.assertEqual(self._waiting()["waiting"], None)
+
+    def _stale_count(self):
+        """An earlier pass's count in the reused `pause-<N>` dir, which a run that does not return must not leave."""
+        (self.scratch / "s").mkdir(parents=True, exist_ok=True)
+        stale = self.scratch / "s" / rt.WAITING_FILE
+        stale.write_text(json.dumps({"phase": 2, "head": "e" * 40, "waiting": 9, "waiting_truncated": False}),
+                         encoding="utf-8")
+        return stale
+
+    def test_an_input_error_leaves_no_count(self):
+        stale = self._stale_count()
+        with self._read(), self.assertRaises(SystemExit):
+            rt.run_pause(str(self.clone.path), "o/r", 5, self.head, "main", 2, str(self.assess),
+                         str(self.scratch / "missing.md"), str(self.scratch / "s"), True)
+        self.assertFalse(stale.exists())
+
+    def test_an_exit_after_the_thread_read_leaves_no_count(self):
+        stale = self._stale_count()
+        payload = dict(rt._empty_payload(self.head), available=True,
+                       threads_path=str(self.scratch / "no-such-threads.json"))
+        with mock.patch.object(rt, "read_threads", return_value=(payload, [])), \
+                mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as raised:
+            self._pause()
+        self.assertEqual(raised.exception.code, 2)
+        self.assertFalse(stale.exists())
+
+    def test_an_unwritten_count_is_a_notice_and_a_stderr_line_and_exit_zero(self):
+        real = rt.atomic.write_text
+
+        def refuse_waiting(path, text, prefix):
+            if Path(path).name == rt.WAITING_FILE:
+                raise OSError("disk full")
+            return real(path, text, prefix)
+
+        stale = self._stale_count()
+        out, err = io.StringIO(), io.StringIO()
+        with self._read(), mock.patch.object(rt.atomic, "write_text", side_effect=refuse_waiting), \
+                mock.patch("sys.stdout", out), mock.patch("sys.stderr", err), \
+                self.assertRaises(SystemExit) as raised:
+            rt.main(["pause", str(self.clone.path), "--repo", "o/r", "--pr", "5", "--head", self.head,
+                     "--base-ref", "main", "--phase", "2", "--assess", str(self.assess), "--pr-body",
+                     str(self.body), "--scratch", str(self.scratch / "s"), "--reasons-trusted", "true"])
+        self.assertEqual(raised.exception.code, 0)
+        envelope = json.loads(out.getvalue())
+        self.assertEqual(envelope["status"], "ok")
+        self.assertIn(rt.NOTICE_PHASE_WAITING_UNWRITTEN, envelope["notices"])
+        self.assertGreater(envelope["waiting"], 0, "the payload is unchanged")
+        self.assertIn("review_threads: waiting count not written: disk full", err.getvalue())
+        self.assertFalse(stale.exists(), "a failed write leaves no earlier pass's count")
+
+    def test_phase_waiting_counts_counts_each_shipped_phases_waiting_threads(self):
+        """#272: the prep's baseline — `in_phase` and `is_waiting`, per shipped phase, adding nothing."""
+        threads = [
+            dict(_pthread(1, "a.py", None, ["plan:a.py"]), phase=1),
+            dict(_pthread(2, "b.py", None, ["plan:b.py"]), phase=1),
+            dict(_pthread(3, "c.py", None, ["plan:c.py"], state="accepted"), phase=1),
+            dict(_pthread(4, "d.py", None, ["plan:d.py"]), phase=1, replaced=True),
+            dict(_pthread(5, "e.py", None, ["plan:e.py"]), phase=1, retired=True),
+            dict(_pthread(6, "f.py", None, ["plan:f.py"]), phase=3),
+            dict(_pthread(7, "g.py", None, ["plan:g.py"], state="operator-thread"), phase=2, pending_reply=True),
+            dict(_pthread(8, "h.py", None, ["plan:h.py"])),
+        ]
+        self.assertEqual(rt.phase_waiting_counts(threads, [2, 1, 1, 0, "x"]),
+                         [{"phase": 1, "waiting": 2}, {"phase": 2, "waiting": 1}])
+        self.assertEqual(rt.phase_waiting_counts(threads, []), [])
+        self.assertEqual(rt.phase_waiting_counts(None, [1]), [{"phase": 1, "waiting": 0}])
+
     def test_the_cli_refuses_a_phase_that_is_not_positive(self):
         for bad in ("0", "x", "-1"):
             with self.assertRaises(SystemExit) as raised:
