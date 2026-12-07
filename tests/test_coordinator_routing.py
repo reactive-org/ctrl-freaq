@@ -357,6 +357,16 @@ class ReviewSessionTests(unittest.TestCase):
                       "is held for a later turn", self.spine)
         self.assertIn("Nor does it hold a later stage: when the resolver ends, §4 offers the next step whether or not "
                       "the review has run", self.spine)
+        # A resolver that ends with the resolver next again restarts on one button that also starts its issue's
+        # unstarted highlight reviews; the coordinator never advises holding the resolver for one.
+        section4 = self.spine[self.spine.index("## 4. Offer the next step"):self.spine.index("## 5. Start the stage")]
+        self.assertIn("wherever this turn's button carries `/ctrl-freaq:resolver #<N>` (a `session` start, or a story "
+                      "entry's `next` at `stories`), it carries, right after that start, a start for each review a "
+                      "`highlight:` update for #<N> raised this run that has not started (§6)", section4)
+        self.assertIn("A story's resolver start brings its reviews (`session`).", section4)
+        self.assertIn("Recommend no order between them and never advise holding the resolver for a review", section4)
+        self.assertIn("When that next step is the resolver again, its button also starts every such review not yet "
+                      "started (§4).", self.spine)
         # A re-cut earlier phase's re-review rides the same button.
         self.assertIn("the same button also starting each re-review of an earlier phase the update's text names with its "
                       "own `--phase` command", self.spine)

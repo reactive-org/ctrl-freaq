@@ -179,7 +179,9 @@ instead. A resolver's `highlight:` milestone update (#257: it highlighted a phas
 with Claude** answer on an evaluator's `Threads` card, which sends a `review requested:` update, each become the same
 one-click start for a review session (#172) in `routes.review`, that stage's worktree: the standalone review tool,
 never a stage, so `STAGES` and `derive_stage` are unchanged. A highlight's button is non-blocking — the resolver never
-waits for it, each update gets its own and none is held (`review owed:` retired with the Review card) — while the
+waits for it, each update gets its own and none is held (`review owed:` retired with the Review card), and when the
+resolver ends with the resolver its next step again, that restart's button carries every highlight review of the issue
+not yet started, never advising the operator to hold the resolver for one (coordinate-spine §4) — while the
 evaluator's review runs beside its waiting card and holds that issue's next stage. Either counts for the close guard
 and the archive point, and gets its own brief (`stage-brief.md` "The review brief"). A planner handoff that names `/ctrl-freaq:designer` is a re-route the
 relay carries, like the researcher's: the coordinator starts the designer in `routes.designer` (#205) — the
