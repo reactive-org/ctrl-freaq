@@ -606,7 +606,9 @@ replies in review threads and follow-up issues through the drafter.
   instead. When a resolver highlights a phase and keeps building, its `highlight:` update (#257) becomes a
   non-blocking one-click start for that phase's review session in the issue's worktree: each update gets its own
   button, none is held, and one the operator skips loses nothing, since the phase's threads still gate the
-  evaluator. When an evaluator's `Threads` card answer **Review with Claude** sends a `review requested:` update, it
+  evaluator. When the resolver ends and its next step is the resolver again, one button restarts it and starts each
+  of the issue's highlight reviews not yet started beside it; the coordinator never advises holding the resolver for
+  a review. When an evaluator's `Threads` card answer **Review with Claude** sends a `review requested:` update, it
   offers the same one-click start (#172), and starts no stage for that issue while that review runs. Either is the
   standalone review tool, not a stage, so its stage set is unchanged; it runs beside the resolver or the waiting
   evaluator, and the coordinator never answers a stage's card. It opens, syncs and closes work workspaces through the workspace tools' own logic as
