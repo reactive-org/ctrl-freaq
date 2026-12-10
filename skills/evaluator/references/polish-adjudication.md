@@ -58,7 +58,7 @@ every `unparsed` line is one. Otherwise, first, every entry still marked `apply`
 but left unfixed (an **Accept current** on its stall card, an abort). Still present at head → propose
 `apply` again and put it back in front of the operator at §2, marked
 `confirmed on a prior run, left unfixed` — or `taken unasked at finalisation, left unfixed` when its note leads
-`auto:`: skipping it would silently drop the operator's decision, and
+`auto:`: skipping it would silently drop the decision recorded (the operator's, or finalisation's taken proposal), and
 forcing it with no card would leave no way to release it once priorities change — the operator may
 re-apply, file it instead, or drop it. Gone at head → `drop` with the note
 `resolved otherwise at <short-sha>`. Next, every `file` entry — decided on an earlier run whose verdict

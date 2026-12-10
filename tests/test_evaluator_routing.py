@@ -522,7 +522,7 @@ class PolishAdjudicationTests(unittest.TestCase):
         self.assertIn("**Never merge re-plan groups**", self.triage)
 
     def test_the_dropped_list_shows_without_a_card_and_revives_with_one_group(self):
-        self.assertIn("**When nothing is left to decide**, print the dropped list alone whenever it has entries",
+        self.assertIn("**When the triage has no entry to propose**, print the dropped list alone whenever it has entries",
                       self.triage)
         # #275: a caller that took every proposal still prints the whole digest, then its announcement.
         self.assertIn("**When every proposal is taken** (§5), the digest prints in full, followed by the caller's "

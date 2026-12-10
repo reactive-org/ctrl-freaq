@@ -116,7 +116,7 @@ its ids. The digest closes with **Dropped, no shown cost** — one line per entr
 so the operator can revive one (§5): finalisation lists every `drop` whose note leads `no shown cost:`,
 in the ledger or held for this pass's S5.2 write; the evaluator lists the `open` ones §2 dropped this run.
 
-**When nothing is left to decide**, print the dropped list alone whenever it has entries — the operator
+**When the triage has no entry to propose**, print the dropped list alone whenever it has entries — the operator
 still sees what was dropped; no card follows, and the drops stand. **When every proposal is taken** (§5),
 the digest prints in full, followed by the caller's announcement, and no card follows.
 
@@ -207,7 +207,8 @@ its reference.
   or `narrowed:` correction, a `file` entry's `group:`. Never led `operator:` — no one answered.
 
 When an answer differs from the proposal, the note leads with `operator: <answer>` and keeps the
-proposer's reason after it. Every answer is the operator's decision, and every taken proposal the caller's,
+proposer's reason after it. Any answer to an entry whose note leads `auto:` — matching its proposal or not —
+drops that lead: the entry is the operator's answer now, and no reader re-checks it as one no one saw. Every answer is the operator's decision, and every taken proposal the caller's,
 so a later triage never asks about a decided entry again, with three exceptions the evaluator owns: an
 `apply` the resolver left unfixed, which it re-proposes so the operator can release it; a `premise false`
 drop whose claim it finds holds at head (`premise disputed`), the lead read past `auto: `; and, at

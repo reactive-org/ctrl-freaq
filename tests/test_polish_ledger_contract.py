@@ -117,6 +117,12 @@ class AutoLeadContractTests(unittest.TestCase):
         self.assertIn("a `premise false` drop whose claim it finds holds at head (`premise disputed`), the lead read "
                       "past `auto: `", triage)
         self.assertIn("**Taken unasked** → each entry's proposal, its note led `auto: `", triage)
+        # Round-2 review: a card answer that confirms an `auto:` proposal must drop the lead, or the evaluator
+        # re-checks the operator's own answer on every run.
+        self.assertIn("Any answer to an entry whose note leads `auto:` — matching its proposal or not — drops that "
+                      "lead", triage)
+        self.assertIn("Any operator answer to an `auto:` entry — on either skill's card, matching its proposal or "
+                      "not — drops the lead", _flat(CONTRACT))
 
     def test_auto_never_precedes_the_counted_leads(self):
         for path in (CONTRACT, SKILLS / "_shared" / "polish-triage.md"):
