@@ -62,12 +62,12 @@ answered there, so skip it. Every other item — a design item the page does not
    `Thread` card, without the operator asking — on the first ask and on every re-ask: a `kind: code` excerpt's file
    printed verbatim, as it stands, never inside a fence of its own (a wrapping fence turns its labels, links and inner
    fences into literal text). Prep rendered it (#277): per change a label naming the file and its lines, the code
-   fenced in the file's language — the added code alone, **Before** and **After** blocks for changed code, a
-   **Removed** block for removed code, a small edit as a diff — and a link to that change's diff in the Files view.
-   A `kind: none` excerpt is one line naming its `reason` (`binary`, `no-hunk`: the PR leaves the
-   file unchanged in its range, `unread`); a multi-file item shows each member in turn: a `kind: code` member's file
-   verbatim (its labels name the file), a `kind: none` member its path then that line, an `elided` member its path
-   only. Never paste a whole file. A design summary item (#241) has no excerpt: its subject is its explanations, not code. A design item prints its excerpt first, then its captures.
+   fenced in the file's language — the added code alone (unchanged lines between two additions stay in it,
+   unmarked), **Before** and **After** blocks for changed code, a **Removed** block for removed code (likewise), a
+   small edit as a diff — and a link to that change's diff in the Files view. A `kind: none` excerpt is one line
+   naming its `reason` (`binary`, `no-hunk`: the PR leaves the file unchanged in its range, `unread`); a multi-file
+   item shows each member in turn: a `kind: code` member's file verbatim (its labels name the file), a `kind: none`
+   member its path then that line, an `elided` member its path only. Never paste a whole file. A design summary item (#241) has no excerpt: its subject is its explanations, not code. A design item prints its excerpt first, then its captures.
    **An off-page design item's captures** (#237; `on_page` false, so §2b did not take it), when its `captures` is not `null`, show with steps 1–3, after the item's excerpt and before the `Thread` card, whose options are a non-security item's: print each side's `link` (`record` the approved design's, `build` the build's) and name each side whose `staged_path` is `null` with its `error`. A `link` is a GitHub URL, or `null` for a `local` capture (named by its `ref`, a path on the machine that captured it) and a `none` one; a design item whose `captures` is `null` (a root posted before #237, or with no comparison) shows only what its root text gives.
 5. **The `Thread` card** — a consent card that recommends nothing
    ([`../../_shared/asking-the-user.md`](../../_shared/asking-the-user.md) "Consent vs judgment"): the

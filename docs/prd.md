@@ -674,7 +674,8 @@ replies in review threads and follow-up issues through the drafter.
   builds: the thread on GitHub and its change in the Files view, line-anchored where the thread's lines are in
   the diff. A script-cut code excerpt — at most 40 code lines, never a whole file — prints with every item, after
   its links and before its card, as labelled, syntax-highlighted blocks in the file's language (#277): added code on
-  its own, Before and After blocks for changed code, removed code on its own, and a small edit as a diff, each block
+  its own, Before and After blocks for changed code, removed code on its own (unchanged lines between two changes
+  stay in such a block, unmarked), and a small edit as a diff, each block
   labelled with its file and lines and linked to that change's diff in the Files view; the card no longer offers "more", and text typed in it is discussion. The item ends with a consent card whose question is the compact core. The
   **What to decide** and **Impact** lines (#245; a root posted before it carries **For users**, still read) are the thread's own, taken verbatim
   from the template every pipeline thread carries (#181), and derived only for a thread without them; a

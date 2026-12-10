@@ -338,6 +338,16 @@ class RenderBlocksTests(unittest.TestCase):
         self.assertNotIn("\r", text)
         self.assertNotIn("No newline", text)
 
+    def test_a_crlf_files_line_endings_are_not_code(self):
+        # A CRLF file's diff lines each end with `\r`: it is the line ending, never a `␍` on every line, and a blank
+        # CRLF line still reads as blank, so the shared indentation is stripped.
+        crlf = _diff("@@ -1,1 +1,4 @@\n ctx\r\n+    if x:\r\n+\r\n+        y()\r\n")
+        text = self.render(crlf)
+        self.assertNotIn("\u240d", text)
+        self.assertEqual(_code(text, 0)[1], ["if x:", "", "    y()"])
+        # An embedded `\r` still renders as the symbol (the positive control).
+        self.assertIn("a\u240db", self.render(_diff("@@ -1,1 +1,2 @@\n ctx\r\n+a\rb\r\n")))
+
     def test_a_pr_chosen_path_never_leaves_its_code_span(self):
         text = self.render(ADDED, path="a`b\n**x**.py")
         lines = text.split("\n")
@@ -786,6 +796,25 @@ class PrepReviewTests(PrepSandboxTestCase):
         by_key = {i["key"]: i for i in payload["items"]}
         self.assertEqual(by_key["F1"]["excerpt"], {"path": None, "kind": "none", "reason": "unread"})
         self.assertEqual(by_key["F2"]["excerpt"]["kind"], "code")
+
+    def test_a_line_thread_on_a_file_that_is_not_utf8_maps_nothing_and_the_prep_still_runs(self):
+        # #277: mapping a line anchor reads the file's diff too; a strict decode error there must not cost the review.
+        self._git(self.worktree, "checkout", "-q", BRANCH)
+        (self.worktree / "latin.txt").write_bytes(b"caf\xe9\nb\n")
+        self._git(self.worktree, "add", "latin.txt")
+        self._git(self.worktree, "commit", "-q", "-m", "latin")
+        rooted = self._git(self.worktree, "rev-parse", "HEAD").stdout.strip()
+        (self.worktree / "latin.txt").write_bytes(b"caf\xe9\nB\xe9\n")
+        self._git(self.worktree, "commit", "-q", "-am", "latin 2")
+        self.head = self.pr_head = self._git(self.worktree, "rev-parse", "HEAD").stdout.strip()
+        self._git(self.worktree, "push", "-q", "origin", BRANCH)
+        self.threads = [_thread("O", [_comment("is this right?", commit=rooted),
+                                      _comment(rt.stamp_reply(self.head, "yes"), created="2026-10-02T00:00:00Z")],
+                                path="latin.txt", line=2, start=2)]
+        payload, _, _ = self._build()
+        item = payload["items"][0]
+        self.assertEqual(item["excerpt"], {"path": None, "kind": "none", "reason": "unread"})
+        self.assertTrue(item["link"].endswith("#diff-" + hashlib.sha256(b"latin.txt").hexdigest()), item["link"])
 
     def test_two_threads_sharing_an_f_id_keep_their_own_staged_files(self):
         self.threads = [_thread("T1", [self._root(1, ["sensitive:src/a.txt"], rng=(10, 10))]),

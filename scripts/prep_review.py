@@ -102,8 +102,8 @@ before its card (#264): the PR's diff of the thread's file, merge base to judged
 textconv — the lines GitHub numbers), its anchor mapped from the root's commit with
 `review_threads.map_range_between`. A line anchor keeps the hunks its range intersects; a file anchor, a base-side
 human comment, an unmappable range or one outside every hunk takes the hunks from the top. Each hunk becomes one
-block: a hunk that only adds lines, its added lines (no leading or trailing context, no `+`); one that only removes
-lines, a **Removed** block; one that removes and adds beyond a small edit (`SMALL_EDIT_LINES`, two of each), a
+block: a hunk that only adds lines, its added lines (no leading or trailing context, no `+`; unchanged lines between
+two additions stay in the block, unmarked); one that only removes lines, a **Removed** block, likewise; one that removes and adds beyond a small edit (`SMALL_EDIT_LINES`, two of each), a
 **Before** and **After** pair, each keeping the hunk's context; a small edit, the hunk as a diff. Blocks are taken in
 hunk order within at most `EXCERPT_LINES` code lines, both sides of a pair counted and labels, fences, links and
 notes not: a pair that does not fit falls back to its diff form, a block that still does not fit is cut to the
@@ -375,14 +375,18 @@ def _new_span(hunk):
 
 def _body(hunk):
     """One hunk's body rows ``(tag, code, old, new)``: ``tag`` `+`, `-` or ` ` (an empty diff line is context, as
-    :func:`_parse_diff` numbers it), ``code`` the line without its marker. The `\\ No newline at end of file` marker
-    line is dropped."""
+    :func:`_parse_diff` numbers it), ``code`` the line without its marker or the one `\\r` a CRLF file's line ends
+    with (its line ending, not its code: kept, it would print as `␍` on every line and stop a blank line reading as
+    blank). The `\\ No newline at end of file` marker line is dropped."""
     rows = []
     for text, old, new in hunk["lines"]:
         if old is None and new is None:
             continue
         tag = text[:1]
-        rows.append((tag if tag in ("+", "-") else " ", text[1:], old, new))
+        code = text[1:]
+        if code.endswith("\r"):
+            code = code[:-1]
+        rows.append((tag if tag in ("+", "-") else " ", code, old, new))
     return rows
 
 
@@ -669,7 +673,11 @@ def _mapped_range(root, extra, thread, head):
     root_commit = extra.get("root_commit")
     if not root_commit:
         return None
-    return review_threads.map_range_between(root, root_commit, head, thread["path"], thread["range"])
+    try:
+        return review_threads.map_range_between(root, root_commit, head, thread["path"], thread["range"])
+    except UnicodeDecodeError:
+        # A file whose diff is not UTF-8 (the runner decodes strictly): unmappable, as `_file_diff` reads it `unread`.
+        return None
 
 
 def _root_text(comment):
