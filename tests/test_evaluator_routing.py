@@ -498,7 +498,7 @@ class PolishAdjudicationTests(unittest.TestCase):
         spine = " ".join((PLAYBOOKS_DIR / "evaluate-spine.md").read_text(encoding="utf-8").split())
         self.assertIn("A default step 1 set, else the run's verdict, is the card's recommendation: that option (on a split "
                       "card, the Approve naming the recap's strategy) goes first, marked per", spine)
-        self.assertLess(self.triage.index("## 4. Show the digest"), self.triage.index("## 5. Ask"))
+        self.assertLess(self.triage.index("## 4. Show the digest"), self.triage.index("## 5. Take or ask"))
 
     def test_the_first_question_takes_all_recommendations(self):
         self.assertIn("**Take all recommendations** — first, marked recommended", self.triage)
@@ -522,8 +522,11 @@ class PolishAdjudicationTests(unittest.TestCase):
         self.assertIn("**Never merge re-plan groups**", self.triage)
 
     def test_the_dropped_list_shows_without_a_card_and_revives_with_one_group(self):
-        self.assertIn("**When nothing is left to ask**, print the dropped list alone whenever it has entries",
+        self.assertIn("**When nothing is left to decide**, print the dropped list alone whenever it has entries",
                       self.triage)
+        # #275: a caller that took every proposal still prints the whole digest, then its announcement.
+        self.assertIn("**When every proposal is taken** (§5), the digest prints in full, followed by the caller's "
+                      "announcement, and no card follows", self.triage)
         self.assertIn("in the ledger or held for this pass's S5.2 write", self.triage)
         self.assertIn("that question's \"Other\" then takes the revivals too", self.triage)
         self.assertIn("recorded `drop` the same way, without asking", self.triage)
@@ -626,7 +629,9 @@ class PolishAdjudicationTests(unittest.TestCase):
         self.assertIn("**Re-plan** → `apply`, the note prefixed `operator: re-plan —`", self.triage)
         self.assertIn("the operator answered **Re-plan** on any entry", self.reference)
         ledger = re.sub(r"\s+", " ", (REPO_ROOT / "skills" / "_shared" / "polish-ledger.md").read_text(encoding="utf-8"))
-        self.assertIn("**The operator decides every disposition.**", ledger)
+        # #275: finalisation takes its own proposals; the ledger says who decides what, not "the operator, always".
+        self.assertNotIn("The operator decides every disposition", ledger)
+        self.assertIn("**Who decides each disposition.**", ledger)
         planner = re.sub(
             r"\s+", " ",
             (REPO_ROOT / "skills" / "planner" / "references" / "revise-reconciliation.md").read_text(encoding="utf-8"),
@@ -660,13 +665,17 @@ class PolishAdjudicationTests(unittest.TestCase):
         # 4.30.0: the resolver's finalisation asks first; the evaluator never re-asks a decided entry,
         # except an `apply` left unfixed (which it re-proposes so the operator can release it).
         self.assertIn("This step is the **backstop**", self.reference)
-        self.assertIn("is the operator's answer and is not asked about again here, except §1's unfixed "
-                      "`apply` and a `premise false` drop whose claim holds at head", self.reference)
+        # #275: finalisation's own proposals are decided too (`auto:`), and the evaluator re-asks one more kind.
+        self.assertIn("is not asked about again here, except §1's unfixed `apply`, a `premise false` drop whose claim "
+                      "holds at head (`premise disputed`), and, at `resolver+backstop`, an `auto:` drop whose reason is "
+                      "wrong at head or which meets the \"Apply criteria\" (`drop disputed`)", self.reference)
         self.assertIn("confirmed on an earlier run or at the resolver's finalisation", self.reference)
-        self.assertIn("This is the backstop: the resolver's finalisation already put every entry", self.spine)
+        self.assertIn("This is the backstop: the resolver's finalisation already decided every entry its final pass "
+                      "left — taking its own proposals unasked (`auto:`), asking only about a re-plan", self.spine)
         # PR #71 review: "never re-asked" contradicted the unfixed-`apply` re-proposal one sentence later.
-        self.assertIn("a decided entry is not re-asked unless it is an unfixed `apply` or a `premise false` drop "
-                      "whose claim holds at head", self.spine)
+        self.assertIn("a decided entry is not re-asked unless it is an unfixed `apply`, a `premise false` drop whose "
+                      "claim holds at head, or, at `resolver+backstop`, an `auto:` drop the re-check disputes "
+                      "(`drop disputed`)", self.spine)
         self.assertNotIn("a decided entry is never re-asked", self.spine)
         # The one proposal rule that differs: the evaluator keeps the Apply criteria; finalisation's bar
         # is lower, because applying there costs a fix round, not a revision session.
@@ -1870,15 +1879,28 @@ class RigorStepValueTests(unittest.TestCase):
         self.assertIn("**Which entries, by `polish_card`** (#198)", self.polish)
         self.assertIn("an `unasked` entry counts as `open`", self.polish)
         self.assertIn("An unfixed `apply` is the exception", self.polish)
-        self.assertIn("It re-checks no `file` entry and no `premise false` drop", self.polish)
+        self.assertIn("It re-checks no `file` entry, no `premise false` drop and no `auto:` drop", self.polish)
         self.assertIn("entries outside `facts.rigor_record.listed_entries`", self.polish)
         self.assertIn("that `apply` round takes one light re-review, not counted toward the limit", self.polish)
         # `none` asks no card: neither the `file` nor the `premise false` re-check runs, and the spine's "every
         # entry" is the entries this step takes.
         none = self.polish.split("- `none` —", 1)[1].split("At every value", 1)[0]
-        self.assertIn("§1 re-checks no `file` entry and no `premise false` drop", none)
+        self.assertIn("§1 re-checks no `file` entry, no `premise false` drop and no `auto:` drop", none)
         self.assertIn("The operator decides **every** entry this step takes under `facts.rigor.steps.polish_card`",
                       self.spine)
+
+    def test_the_backstop_re_checks_auto_drops(self):
+        # #275: finalisation's own drops are re-checked at `resolver+backstop` only, since no operator saw them.
+        self.assertIn("Next, at `resolver+backstop` only, every other `drop` whose note leads `auto:`", self.polish)
+        self.assertIn("re-propose it at §2, marked `drop disputed: <what holds>`", self.polish)
+        self.assertIn("`premise false at head` (read past a leading `auto: `", self.polish)
+        self.assertIn("the `auto:` drop re-check included", self.polish)
+        medium = self.polish.split("- `resolver+open-or-unfixed-apply` —", 1)[1].split("- `none` —", 1)[0]
+        self.assertIn("no `auto:` drop", medium)
+        none = self.polish.split("- `none` —", 1)[1].split("At every value", 1)[0]
+        self.assertIn("no `auto:` drop", none)
+        self.assertIn("`taken unasked at finalisation, left unfixed` when its note leads `auto:`", self.polish)
+        self.assertIn("or, at `resolver+backstop`, an `auto:` `drop`", self.spine)
 
     def test_a_rigor_block_change_forces_ask(self):
         self.assertIn("the declaration itself, the `<!-- ctrl-freaq-rigor -->` block or the `<!-- ui-prototype -->` "

@@ -1037,12 +1037,15 @@ now the same rule everything else follows rather than an exception.
   instead of fixing — polish it left on the PR's own code, polish in code the PR does not change, and
   findings with no shown cost, a non-material doc or comment finding included (recorded `drop` without asking) — per its provenance-first rubric (the loop exits on
   **defect** progress alone, so polish never keeps it running). One line per item with a stable `P<phase>.<seq>` id and a closed disposition set
-  (`open` / `applied` resolver-written; `apply` / `file` / `drop` the **operator's** answers, recorded by
-  whichever skill asked). The operator decides every entry on a `Polish` card, first at the **resolver's
+  (`open` / `applied` resolver-written; `apply` / `file` / `drop` the operator's answers, recorded by
+  whichever skill asked, or the resolver finalisation's own proposals taken unasked, the note led `auto:`
+  (#275), which a "note leads …" rule reads past). Entries are decided first at the **resolver's
   finalisation** — on the final pass, before the push, so an applied entry costs one fix round, not a
-  revision session — and the **evaluator** is the backstop: it re-checks at head every unfixed `apply`,
-  every `file`, and every `premise false` `drop` (that premise was judged by the code's author at
-  finalisation), and asks about any entry still `open` (never folded into the approval card). An `apply` it confirms →
+  revision session — which takes its recommendations and announces them, asking a `Polish` card only about
+  a re-plan and the entries an untrusted body already held; the **evaluator** is the backstop: it re-checks
+  at head every unfixed `apply`, every `file`, every `premise false` `drop` (that premise was judged by the
+  code's author at finalisation) and, at `resolver+backstop`, every other `auto:` `drop` (`drop disputed`),
+  and asks about any entry still `open` (never folded into the approval card). An `apply` it confirms →
   soft-reject to the resolver, or to the planner on a Re-plan or when applying it reverses a locked
   decision; a finalisation Re-plan re-routes the resolver's own handoff to the planner. An `apply` item is
   Addressable for the resolver whatever its tier, which is what stops a polish ping-pong. `file` entries
@@ -1053,10 +1056,11 @@ now the same rule everything else follows rather than an exception.
   story (the only way work reaches the epic branch, and the only writer of that edge). The resolver's
   epic route keeps the integration PR's own ledger and `## Follow-ups` across its body refresh (S4.2
   re-renders only the sections it owns, from `integration_pr.body_path`).
-- `polish-triage.md` — the one procedure both `Polish` cards run (the resolver's finalisation, the
+- `polish-triage.md` — the one procedure both polish triages run (the resolver's finalisation, the
   evaluator's S5.5): re-check each entry's claim at head, propose a disposition, group by **theme** (one
   proposal per group, so one answer fits it), print a **digest** showing the code at each entry's anchor,
-  ask, record the answers. `file` entries carry a filing group computed apart from the card's themes and
+  take or ask — finalisation takes its proposals and announces them, asking only about a re-plan or an
+  untrusted body's entries; the evaluator takes none — and record the dispositions. `file` entries carry a filing group computed apart from the card's themes and
   shown in the digest. Each caller supplies its entries, checkout, plan and write; the one proposal rule that differs is the **apply bar** —
   finalisation proposes `apply` for anything in scope, true at head and clearly right (applying costs a
   fix round), the evaluator only for the ledger's "Apply criteria" (applying costs a session). Never

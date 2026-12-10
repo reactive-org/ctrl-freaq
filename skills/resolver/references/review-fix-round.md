@@ -246,8 +246,8 @@ adjacent findings none of them fits.
     replaced the Cheap-fix-override bucket, which forced every ≤ ~20-line fix and fed an unbounded tail
     of polish rounds — and then a cost gate, which parked the PR's own small fixes as follow-ups.)
     "Record it for the ledger" means hold it for S5.2's `## Polish` write (step 8); the final pass's
-    finalisation puts it to the operator ([`finalisation.md`](finalisation.md)) and the evaluator
-    backstops.
+    finalisation decides it — taking its proposal, or asking a card for a re-plan
+    ([`finalisation.md`](finalisation.md) §3) — and the evaluator backstops.
 
   A defect is **loop-induced** when its cited site is a `<path>:<symbol>` an earlier round's defect fix
   changed — a site in the defect-fix record, this session's or a prior session's on this phase — or when
@@ -262,12 +262,13 @@ adjacent findings none of them fits.
     data, an authorisation gap, a secret in a log) is its own follow-up group, never grouped with
     lower-severity items, and leads the handoff's "Follow-ups filed" bullet. When its fix is one site in a
     file this PR edits, fix it here, classified adjacent.
-  - polish → record it for the ledger, unfixed; finalisation puts it to the operator.
+  - polish → record it for the ledger, unfixed; finalisation decides it ([`finalisation.md`](finalisation.md) §3).
 - **No shown cost** — a claim with no reachable path or demonstrated cost: a speculative performance or
   memoisation win, a bypass with no instance, hardening code the plan is removing, a dev-only tool with no
   failure — and the bookkeeping class: a doc or comment finding that fails the **materiality** test.
   Record it for the ledger as `drop` with the note `no shown cost: <why>` — decided, so it never
-  reaches a `Polish` card (finalisation's digest lists it, and the operator can revive it); never file
+  reaches a `Polish` card (finalisation's digest lists it, and the operator can revive it — on the card's
+  "Other" when one follows, else by a chat answer before the push or an edit of its PR-body line after it); never file
   it. It applies whatever the provenance — the PR's own code included, which the polish rule's
   no-shown-cost exception routes here. It is not Refuted: Refuted needs evidence the claim is false,
   and this one may be true and still not worth doing. A latent risk with a named trigger (a later issue, a

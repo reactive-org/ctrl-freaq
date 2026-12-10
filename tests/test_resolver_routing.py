@@ -2584,7 +2584,8 @@ class FinalisationTests(unittest.TestCase):
     def test_coupled_apply_entries_have_a_record(self):
         # PR #71 review: an Apply waiting on a coupled re-plan had no slot in the record or the loop comment.
         self.assertIn("its note gaining `waits on <re-plan id>`", self.flat)
-        self.assertIn("`apply` (a re-plan, an entry that `waits on` one, or an Accept-current revert)", self.flat)
+        self.assertIn("`apply` (a re-plan, an entry that `waits on` one, an Accept-current revert, or a late chat "
+                      "Apply)", self.flat)
         self.assertIn("re-plan <ids>; apply waiting <ids>; reverted <ids>; left open <ids>", self.flat)
 
     def test_no_positional_cross_references(self):
@@ -2595,14 +2596,76 @@ class FinalisationTests(unittest.TestCase):
         router = " ".join((SKILL_DIR / "SKILL.md").read_text(encoding="utf-8").split())
         self.assertIn("the loop-stall card, the finalisation `Polish` card", router)
         ledger = " ".join((self.SHARED / "polish-ledger.md").read_text(encoding="utf-8").split())
-        self.assertIn("| `file` | the operator's answer — resolver (finalisation) or evaluator |", ledger)
+        # #275: finalisation's own proposals are taken unasked, so the row credits both writers.
+        self.assertIn("| `file` | finalisation's own proposal, taken unasked (note led `auto:`), or the operator's "
+                      "answer — resolver (finalisation) or evaluator |", ledger)
         self.assertIn("an `apply` item fixed — at finalisation or in a revision run", ledger)
-        self.assertIn("**The operator decides every disposition.**", ledger)
+        self.assertNotIn("The operator decides every disposition", ledger)
+        self.assertIn("**Who decides each disposition.**", ledger)
+        # The router keeps the card in its gates list, narrowed to what it still asks.
+        self.assertIn("for the evaluator's review thread), which asks only about re-plan proposals, and inherited "
+                      "entries on an untrusted ledger", router)
         handoff = " ".join((self.SHARED / "handoff-format.md").read_text(encoding="utf-8").split())
         self.assertIn("or the operator answered **Re-plan** on a polish entry at the resolver's finalisation",
                       handoff)
         renderings = " ".join((REFERENCES_DIR / "handoff-renderings.md").read_text(encoding="utf-8").split())
         self.assertIn("**Finalisation in the `Why:`.**", renderings)
+        # #275: the forward `Why:` says which dispositions were taken unasked.
+        self.assertIn("says which of those dispositions it took unasked (`auto:`)", renderings)
+
+    def test_finalisation_takes_its_proposals_and_announces_them(self):
+        # #275 (operator decision 2026-12-10): the card was a rubber stamp, so finalisation takes its own
+        # recommendations at both resolver values and announces them before §4's round.
+        self.assertIn("At `resolver+backstop` and `resolver+open-or-unfixed-apply`, finalisation **takes** every "
+                      "`apply`, `file` and `drop` proposal, each recorded with its note led `auto:` (§6)", self.flat)
+        self.assertIn("After the digest, and before §4's round runs, print the **announcement**", self.flat)
+        self.assertIn("With any `apply` taken unasked (§3), any **Apply in this PR** answer", self.flat)
+        self.assertNotIn("Finalisation puts every undecided entry to the operator", self.flat)
+
+    def test_the_card_asks_only_re_plans_and_untrusted_inherited_entries(self):
+        self.assertIn("It asks a `Polish` card — the gate SKILL.md \"Gates only for genuine decisions\" names — only "
+                      "about each **re-plan** proposal (the in-scope two-intent case included) and, when "
+                      "`facts.polish.dispositions_trusted` is false, the entries §2 says the body already held", self.flat)
+        self.assertIn("With no such inherited entries, the card skips the Take-all question: one question per "
+                      "re-plan entry, at most 4 per card", self.flat)
+        self.assertIn("**Re-plan** (first, marked recommended), **Apply in this PR**, **File as follow-up** and "
+                      "**Drop**", self.flat)
+        # Untrusted: a stranger's ledger text never becomes an unseen commit; the pass's own items are still taken.
+        self.assertIn("Those entries go to the `Polish` card in its Take-all shape (§3), never taken unasked", self.flat)
+        self.assertIn("This pass's own loop items are still taken unasked.", self.flat)
+
+    def test_an_accept_current_announcement_names_the_stall(self):
+        self.assertIn("When S5.1 exited on **Accept current**, the announcement names the stall", self.flat)
+        self.assertIn("§4's revert of a polish commit a defect is traced to still applies", self.flat)
+        self.assertNotIn("say so in the first card's question, so the operator weighs", self.flat)
+
+    def test_a_chat_redirect_is_the_operators_answer(self):
+        self.assertIn("**A redirect before the push.**", self.flat)
+        self.assertIn("The entry's note leads `operator: <answer>`, keeps the proposer's reason, and drops `auto:`",
+                      self.flat)
+        self.assertIn("An entry §4's round already fixed stays `applied (commit <sha>)`", self.flat)
+
+    def test_a_redirect_opens_no_second_round(self):
+        # Once per pass: a late Apply is recorded and pushed unfixed, never a second finalisation round.
+        self.assertIn("never the next S5.1 round's input, and never an S5.1 Reset or a second finalisation (§1 "
+                      "\"Once per pass\")", self.flat)
+        self.assertIn("it is recorded `apply` with the note `operator: apply — <reason>` and pushed unfixed", self.flat)
+        chat = " ".join((REFERENCES_DIR / "phase-continuation.md").read_text(encoding="utf-8").split())
+        self.assertIn("a note naming `## Polish` ledger ids after finalisation's announcement is a disposition "
+                      "answer, handled by [`finalisation.md`](finalisation.md) §3", chat)
+        self.assertIn("except, on the final pass, a note naming polish ledger ids after finalisation's announcement, "
+                      "a disposition answer [`finalisation.md`](../references/finalisation.md) §3 handles", self.spine)
+
+    def test_the_redirect_text_says_to_replace_auto(self):
+        self.assertIn("an edit to the entry's line in the PR's `## Polish` section that changes its disposition and "
+                      "replaces `auto:` with `operator: <answer>`", self.flat)
+        self.assertIn("a chat reply naming ids and the answer before the push", self.flat)
+
+    def test_none_is_unchanged(self):
+        # #275 leaves `none` exactly as #198 wrote it.
+        self.assertIn("At `none` it runs no triage and asks no card, and §2's untrusted reading does not apply, since "
+                      "nothing is asked.", self.flat)
+        self.assertIn("`unasked` for each entry §3's `none` asked nothing about", self.flat)
 
 
 
@@ -2683,8 +2746,9 @@ class RubricProvenanceTests(unittest.TestCase):
         self.assertIn("The loop records a **no-shown-cost** finding as `drop` itself", triage)
         self.assertIn("An `open` entry whose note leads `no shown cost:` (one written before that rule) is "
                       "recorded `drop` the same way, without asking", triage)
-        # The one exception to the operator deciding every disposition, and who writes it.
-        self.assertIn("**The one exception is a no-shown-cost finding**", ledger)
+        # A no-shown-cost drop is recorded without asking and without an `auto:` lead, and who writes it.
+        self.assertIn("**A no-shown-cost finding** is recorded `drop` by the resolver without asking and without "
+                      "an `auto:` lead", ledger)
         self.assertIn("or the resolver itself, at the S5.2 push, for a no-shown-cost finding", ledger)
         self.assertIn("The evaluator does not re-check them", ledger)
         self.assertNotIn('"not cheap"', triage)

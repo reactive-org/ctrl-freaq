@@ -255,6 +255,9 @@ class DesignRuleLanguageTests(unittest.TestCase):
         for summary in ("`## Plan summary`", "Polish digest", "`## Session summary`", "verdict and merge plan",
                         "never only in running output"):
             self.assertIn(summary, brief)
+        # #275: with no Polish card to mirror, the digest rides in a milestone update with the announcement.
+        self.assertIn("its Polish digest alongside the `Polish` card when one renders — when none does, in a milestone "
+                      "update with finalisation's announcement line, both verbatim, since no card mirrors", flat)
         self.assertIn("posted verbatim in this chat as it arrives", self.spine)
         self.assertIn("${CLAUDE_PLUGIN_ROOT}/skills/_shared/asking-the-user.md", self.router)
 

@@ -282,7 +282,7 @@ not tell a round of nits from a round of new bugs.
    - **Reset** — when a light re-review, the cold read or finalisation's round reopens a settled loop with
      a defect or a dismissal to check, the next round counts as round 1: a fresh baseline, an unused grace round (the
      ceiling's count carries on).
-   - **An operator message** that arrived during the round is acted on now, after the round's commit, never by abandoning it ([`../references/phase-continuation.md`](../references/phase-continuation.md) §4.4): notes on this phase are the next round's input (a settled loop re-opens on them, Reset); notes on an earlier shipped phase are posted and held for its changes round.
+   - **An operator message** that arrived during the round is acted on now, after the round's commit, never by abandoning it ([`../references/phase-continuation.md`](../references/phase-continuation.md) §4.4): notes on this phase are the next round's input (a settled loop re-opens on them, Reset) — except, on the final pass, a note naming polish ledger ids after finalisation's announcement, a disposition answer [`finalisation.md`](../references/finalisation.md) §3 handles; notes on an earlier shipped phase are posted and held for its changes round.
    - Settled (or `budget`) and the cold read has **not** run on this phase — in this pass, nor per step 4's PR record
      at this HEAD → step 4. Settled and it **has** → S5.1 is done; go to S5.2 (a `budget` exit too).
 
