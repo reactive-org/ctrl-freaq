@@ -59,10 +59,15 @@ answered there, so skip it. Every other item — a design item the page does not
    `elided` member's too, in place of `[Change](<link>)`: `[Thread](<url>) · [<path>](<member link>) · …`. Its own
    `link` is its anchor member's, so printing it as well would link that file twice. A design summary item (#241) links its thread and its file-level `link`.
 4. **The excerpt and the captures.** The excerpt prints with every item, after step 3's links and before the
-   `Thread` card, without the operator asking — on the first ask and on every re-ask: verbatim from its file, in a
-   ` ```diff ` block. A `kind: none` excerpt is one line naming its `reason` (`binary`, `no-hunk`: the PR leaves the
-   file unchanged in its range, `unread`); a multi-file item shows each member in turn, its path then its excerpt or
-   that line, an `elided` member its path only. Never paste a whole file. A design summary item (#241) has no excerpt: its subject is its explanations, not code. A design item prints its excerpt first, then its captures.
+   `Thread` card, without the operator asking — on the first ask and on every re-ask: a `kind: code` excerpt's file
+   printed verbatim, as it stands, never inside a fence of its own (a wrapping fence turns its labels, links and inner
+   fences into literal text). Prep rendered it (#277): per change a label naming the file and its lines, the code
+   fenced in the file's language — the added code alone (unchanged lines between two additions stay in it,
+   unmarked), **Before** and **After** blocks for changed code, a **Removed** block for removed code (likewise), a
+   small edit as a diff — and a link to that change's diff in the Files view. A `kind: none` excerpt is one line
+   naming its `reason` (`binary`, `no-hunk`: the PR leaves the file unchanged in its range, `unread`); a multi-file
+   item shows each member in turn: a `kind: code` member's file verbatim (its labels name the file), a `kind: none`
+   member its path then that line, an `elided` member its path only. Never paste a whole file. A design summary item (#241) has no excerpt: its subject is its explanations, not code. A design item prints its excerpt first, then its captures.
    **An off-page design item's captures** (#237; `on_page` false, so §2b did not take it), when its `captures` is not `null`, show with steps 1–3, after the item's excerpt and before the `Thread` card, whose options are a non-security item's: print each side's `link` (`record` the approved design's, `build` the build's) and name each side whose `staged_path` is `null` with its `error`. A `link` is a GitHub URL, or `null` for a `local` capture (named by its `ref`, a path on the machine that captured it) and a `none` one; a design item whose `captures` is `null` (a root posted before #237, or with no comparison) shows only what its root text gives.
 5. **The `Thread` card** — a consent card that recommends nothing
    ([`../../_shared/asking-the-user.md`](../../_shared/asking-the-user.md) "Consent vs judgment"): the
@@ -78,10 +83,10 @@ answered there, so skip it. Every other item — a design item the page does not
    It opens with the identity line `review · #<N> · thread <key>` in a coordinator-started session ("Relayed cards"),
    and has no clear/close-call line and no "more" line: its evidence prints before it
    ([`../../_shared/asking-the-user.md`](../../_shared/asking-the-user.md) "The review tool's walk cards — the one
-   exception"). When step 4 printed at least one ` ```diff ` block (the item's own excerpt, or any member's), one line
-   right after the `Decide:` line names it: `The change is shown above.` — the supporting block the card relies on
-   (`asking-the-user.md` "The card's question", item 3). An item that printed no `diff` block (a design summary; a
-   `kind: none` excerpt; a multi-file item whose members are all `kind: none` or `elided`) carries no such line. On a
+   exception"). When step 4 printed at least one `kind: code` excerpt (the item's own, or any member's), whatever its
+   fences, one line right after the `Decide:` line names it: `The change is shown above.` — the supporting block the
+   card relies on (`asking-the-user.md` "The card's question", item 3). An item that printed no code (a design summary;
+   a `kind: none` excerpt; a multi-file item whose members are all `kind: none` or `elided`) carries no such line. On a
    design item whose captures show (step 4), a further line names them: `The approved design and the build are shown
    above.` — after the `Decide:` line and the change line, the question's last line. Steps 1–4 print in the same
    message, before it, and every re-ask (after discussion) prints them again before the card. The options are fixed per item kind and listed in this order, which is order, not a recommendation:

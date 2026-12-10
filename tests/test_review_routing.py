@@ -320,11 +320,23 @@ class ItemLayoutTests(unittest.TestCase):
         self.assertIn("4. **The excerpt and the captures.** The excerpt prints with every item, after step 3's links "
                       "and before the `Thread` card, without the operator asking — on the first ask and on every "
                       "re-ask", self.flow)
-        for rule in ("in a ` ```diff ` block", "A `kind: none` excerpt is one line naming its `reason`",
-                     "a multi-file item shows each member in turn, its path then its excerpt or that line",
-                     "an `elided` member its path only", "Never paste a whole file.",
+        # #277: the excerpt is a file prep rendered as labelled code blocks, printed as it stands, never fenced again.
+        for rule in ("a `kind: code` excerpt's file printed verbatim, as it stands, never inside a fence of its own",
+                     "the code fenced in the file's language", "**Before** and **After** blocks for changed code",
+                     "a small edit as a diff", "a link to that change's diff in the Files view",
+                     "A `kind: none` excerpt is one line naming its `reason`",
+                     "a multi-file item shows each member in turn: a `kind: code` member's file verbatim",
+                     "a `kind: none` member its path then that line",
+                     "an `elided` member its path", "Never paste a whole file.",
                      "A design item prints its excerpt first, then its captures."):
             self.assertIn(rule, self.flow)
+        self.assertNotIn("```diff", self.flow)
+        # The language comes from the script's table: no review prompt names one of its own (stack-neutral).
+        for path in sorted((REPO_ROOT / "skills" / "review").rglob("*.md")):
+            text = path.read_text(encoding="utf-8")
+            for language in ("ruby", "swift", "python", "javascript", "typescript"):
+                self.assertNotIn("```" + language, text, path)
+                self.assertNotIn("`%s`" % language, text, path)
         self.assertNotIn("prints only on", self.flow)
         self.assertIn("its excerpt, printed with every item", self.router)
         self.assertIn("show the code through the item's script-cut excerpt rather than pasting code of your own",
@@ -341,10 +353,11 @@ class ItemLayoutTests(unittest.TestCase):
         self.assertIn("what the plan said", self.flow)
         # The core names the block the card relies on (asking-the-user.md "The card's question", item 3): the
         # printed diff, keyed on a diff block actually printing, and a design item's captures as the last line.
-        self.assertIn("When step 4 printed at least one ` ```diff ` block (the item's own excerpt, or any member's), "
-                      "one line right after the `Decide:` line names it: `The change is shown above.`", self.flow)
-        self.assertIn("An item that printed no `diff` block (a design summary; a `kind: none` excerpt; a multi-file "
-                      "item whose members are all `kind: none` or `elided`) carries no such line.", self.flow)
+        self.assertIn("When step 4 printed at least one `kind: code` excerpt (the item's own, or any member's), "
+                      "whatever its fences, one line right after the `Decide:` line names it: "
+                      "`The change is shown above.`", self.flow)
+        self.assertIn("An item that printed no code (a design summary; a `kind: none` excerpt; a multi-file item whose "
+                      "members are all `kind: none` or `elided`) carries no such line.", self.flow)
         self.assertIn("names them: `The approved design and the build are shown above.` — after the `Decide:` line "
                       "and the change line, the question's last line.", self.flow)
         # Typed text is discussion, never a decision, answered from the worktree, the plan and the root text.

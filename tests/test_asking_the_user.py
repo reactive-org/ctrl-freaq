@@ -185,6 +185,10 @@ class ContractTests(unittest.TestCase):
                      "**The gist-and-link rule for a block that pastes code at an anchor**", "**\"More context\".**"):
             self.assertIn(rule, section)
         self.assertIn("`The change is shown above.`", section)
+        # #277: rule 1 names the printed code, whatever its fence, never a `diff` block.
+        self.assertIn("it names the printed code instead (`The change is shown above.`", section)
+        self.assertIn("carries no such line when no code printed.", section)
+        self.assertNotIn("`diff` block", section)
         self.assertIn("It is never mapped to a decision.", section)
         # The Design page and Notes cover cards: rules 1 and 3, never rule 2.
         self.assertIn("The review tool's `Design page` card and its `Notes cover` cards (the same playbook's §2b, #270) "

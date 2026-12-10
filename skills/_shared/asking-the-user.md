@@ -196,8 +196,9 @@ on every ask: the item's script-cut code excerpt, and a design item's captures. 
 to it:
 
 1. **The compact core's "more" line** ("The card's question", item 5). Its question carries no `Answer "more"`
-   line; it names the printed `diff` block instead (`The change is shown above.`), as item 3 asks of any block a
-   card relies on, and carries no such line when no `diff` block printed.
+   line; it names the printed code instead (`The change is shown above.`: the excerpt's labelled code blocks, in the
+   file's language or a small edit's diff), as item 3 asks of any block a card relies on, and carries no such line
+   when no code printed.
 2. **The gist-and-link rule for a block that pastes code at an anchor** ("Supporting blocks"). The item's
    script-cut excerpt of the code at its anchor prints at once, before the card, rather than as a gist and a link
    with the code held back; its links still print.

@@ -20,7 +20,11 @@ The target is the issue; the PR is the open PR whose head is the checkout's bran
                summary's hash and `explanations` the explanation ids it approves (#241, else null and []); `captures` on
                a design item whose counted root carries a captures line (#237): `{state, caption, record, build}`, the
                two captures staged (`item_captures` gives the shape), else null; `on_page` true exactly when the item's
-               `id` is in `design_page.ids` (#270)
+               `id` is in `design_page.ids` (#270); `excerpt` `{path, kind: "code", lines, truncated}` — `path` the
+               rendered `<scratch>/excerpt-<seq>-<key>.md`, `lines` its code lines (#277) — or
+               `{path: null, kind: "none", reason}`, null on a multi-file item, a design summary and a thread with no
+               path (a comment on the PR's conversation); each of `members`
+               `{path, kind, link, excerpt, elided}`, a member's file `excerpt-<seq>-<key>-m<n>.md`
     design_page  {path, ids, approve_reply_path} | null — the one design findings page (#270): `path`
                `<scratch>/compare/index.html`, `ids` the thread ids it shows in `items` order (every design item: each
                design difference, design group and design summary), `approve_reply_path`
@@ -93,14 +97,25 @@ the file's diff. Every link names its file at the judged head, each path project
 member's `link` is line-anchored only when the member is the thread's anchor path and that range qualifies; a design
 summary keeps its file-level link. `issue.url` and `pr.files_url` serve the walk's orientation.
 
-**Excerpts** (`cut_excerpt`), cut and staged for the walk, which prints each item's excerpt before its card (#264): the PR's diff of the thread's file, merge base to judged head at `-U3`
-(literal pathspec, no textconv — the lines GitHub numbers), its anchor mapped from the root's commit with
-`review_threads.map_range_between`. A line anchor keeps the hunks its range intersects and centres a
-window on it; a file anchor, a base-side human comment, an unmappable range or one outside every hunk
-takes the hunks from the top. At most `EXCERPT_LINES` lines, `@@` headers included; a hunk cut by the
-window gets a header recomputed for the lines kept. A multi-file thread (`member_paths`: a batch, a sensitive
-group, a subject with its riders, #181) gives each member up to `MEMBER_LINES` within the item's budget, and
-lists the rest `elided`.
+**Excerpts** (`cut_blocks`, `render_blocks`, #277), cut and staged for the walk, which prints each item's excerpt
+before its card (#264): the PR's diff of the thread's file, merge base to judged head at `-U3` (literal pathspec, no
+textconv — the lines GitHub numbers), its anchor mapped from the root's commit with
+`review_threads.map_range_between`. A line anchor keeps the hunks its range intersects; a file anchor, a base-side
+human comment, an unmappable range or one outside every hunk takes the hunks from the top. Each hunk becomes one
+block: a hunk that only adds lines, its added lines (no leading or trailing context, no `+`; unchanged lines between
+two additions stay in the block, unmarked); one that only removes lines, a **Removed** block, likewise; one that removes and adds beyond a small edit (`SMALL_EDIT_LINES`, two of each), a
+**Before** and **After** pair, each keeping the hunk's context; a small edit, the hunk as a diff. Blocks are taken in
+hunk order within at most `EXCERPT_LINES` code lines, both sides of a pair counted and labels, fences, links and
+notes not: a pair that does not fit falls back to its diff form, a block that still does not fit is cut to the
+lines left (centred on the anchor's new-side lines under a line anchor) with a note, and hunks left over are noted
+as not shown. The excerpt is a Markdown file the walk prints as it stands: per block a label naming the file at the
+judged head and its line range (old-file numbers for Before and Removed, new-file for the rest; no `@@` header),
+the code fenced in the file's language (`FENCE_LANGUAGES`, `text` when its suffix has no entry; a small edit in
+`diff`) with its shared indentation stripped, and a `[View the change](…)` link (`change_link` on the block's added
+lines, the After block's for a pair; a Removed block's links the file's diff). The file name and every code line
+are neutralised so no PR-chosen text leaves its code span or fence. A multi-file thread (`member_paths`: a batch, a
+sensitive group, a subject with its riders, #181) gives each member up to `MEMBER_LINES` code lines within the
+item's budget, and lists the rest `elided`.
 
 **Captures** (#237, `item_captures`): a design item's two captures are staged under `<scratch>/captures/<seq>-<key>/`,
 on the opening run only (`--refresh` fetches and stages nothing). A capture it cannot stage is a
@@ -263,6 +278,51 @@ def order_items(threads):
 # The excerpt — pure
 # ---------------------------------------------------------------------------
 
+# The fence language per file suffix (#277): lowercased `Path(path).suffix` → the fence's info string. A suffix it
+# does not hold, or none, fences as `text`; a small edit kept as a diff always fences as `diff`. It holds Swift and
+# Rails entries side by side, the stack-neutral example (CLAUDE.md "Editing conventions"): no review prompt names a
+# language of its own.
+FENCE_LANGUAGES = {
+    ".py": "python",
+    ".rb": "ruby", ".rake": "ruby", ".gemspec": "ruby",
+    ".erb": "erb",
+    ".swift": "swift",
+    ".m": "objectivec",
+    ".kt": "kotlin",
+    ".java": "java",
+    ".go": "go",
+    ".rs": "rust",
+    ".c": "c", ".h": "c",
+    ".cpp": "cpp", ".hpp": "cpp",
+    ".cs": "csharp",
+    ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript",
+    ".jsx": "jsx",
+    ".ts": "typescript",
+    ".tsx": "tsx",
+    ".json": "json",
+    ".yml": "yaml", ".yaml": "yaml",
+    ".toml": "toml",
+    ".xml": "xml",
+    ".html": "html",
+    ".css": "css",
+    ".scss": "scss",
+    ".sql": "sql",
+    ".sh": "bash", ".bash": "bash",
+    ".md": "markdown",
+}
+FENCE_FALLBACK = "text"
+# A small edit (#277): at most this many lines removed and this many added keeps the diff form.
+SMALL_EDIT_LINES = 2
+
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_LEADING_WS_RE = re.compile(r"[ \t]*")
+
+
+def fence_language(path):
+    """The fence info string for ``path``'s code (:data:`FENCE_LANGUAGES`, ``text`` when its suffix has no
+    entry). Pure."""
+    return FENCE_LANGUAGES.get(Path(path or "").suffix.lower(), FENCE_FALLBACK)
+
 
 def _parse_diff(diff_text):
     """The hunks of one file's unified diff: ``[{suffix, old, new, lines: [(text, old_pos, new_pos)]}]``.
@@ -313,35 +373,104 @@ def _new_span(hunk):
     return first - 1, first
 
 
-def _header(group):
-    """A `@@` header for a run of one hunk's body lines, numbered for exactly those lines."""
-    numbered = [(text, old, new) for text, old, new in group if old is not None]
-    old_count = sum(1 for text, _, _ in numbered if text[:1] in (" ", "", "-"))
-    new_count = sum(1 for text, _, _ in numbered if text[:1] in (" ", "", "+"))
-    old_start = numbered[0][1] if numbered else 1
-    new_start = numbered[0][2] if numbered else 1
-    if old_count == 0:
-        old_start -= 1
-    if new_count == 0:
-        new_start -= 1
+def _body(hunk):
+    """One hunk's body rows ``(tag, code, old, new)``: ``tag`` `+`, `-` or ` ` (an empty diff line is context, as
+    :func:`_parse_diff` numbers it), ``code`` the line without its marker or the one `\\r` a CRLF file's line ends
+    with (its line ending, not its code: kept, it would print as `␍` on every line and stop a blank line reading as
+    blank). The `\\ No newline at end of file` marker line is dropped."""
+    rows = []
+    for text, old, new in hunk["lines"]:
+        if old is None and new is None:
+            continue
+        tag = text[:1]
+        code = text[1:]
+        if code.endswith("\r"):
+            code = code[:-1]
+        rows.append((tag if tag in ("+", "-") else " ", code, old, new))
+    return rows
 
-    def side(start, count):
-        return "%d" % start if count == 1 else "%d,%d" % (start, count)
 
-    return "@@ -%s +%s @@" % (side(old_start, old_count), side(new_start, new_count))
+def _classify(rows):
+    """``{form, rows}`` for one hunk's body (#277), or ``None`` for a hunk with no `+` or `-` line: only `+` →
+    `added`, from the first `+` to the last; only `-` → `removed`, likewise; both, with at most
+    :data:`SMALL_EDIT_LINES` of each → `diff`, the whole body; both, beyond that → `pair`, the whole body (its
+    Before is the context and `-` rows, its After the context and `+` rows)."""
+    plus = [i for i, row in enumerate(rows) if row[0] == "+"]
+    minus = [i for i, row in enumerate(rows) if row[0] == "-"]
+    if plus and not minus:
+        return {"form": "added", "rows": rows[plus[0]:plus[-1] + 1]}
+    if minus and not plus:
+        return {"form": "removed", "rows": rows[minus[0]:minus[-1] + 1]}
+    if not plus:
+        return None
+    if len(plus) <= SMALL_EDIT_LINES and len(minus) <= SMALL_EDIT_LINES:
+        return {"form": "diff", "rows": rows}
+    return {"form": "pair", "rows": rows}
 
 
-def cut_excerpt(diff_text, rng, subject, cap):
-    """``(lines, truncated)``: at most ``cap`` lines of one file's diff, `@@` headers included.
+def _size(block):
+    """The code lines ``block`` shows: a pair counts both of its sides."""
+    rows = block["rows"]
+    if block["form"] == "pair":
+        return sum(1 for row in rows if row[0] != "+") + sum(1 for row in rows if row[0] != "-")
+    return len(rows)
 
-    ``rng`` is the anchor mapped to the judged head (``[start, end]``, or ``None``); ``subject`` is
-    ``"line"`` or ``"file"``. A line anchor whose range intersects a hunk keeps only those hunks and centres
-    the window on the range; anything else keeps every hunk from the top. A hunk cut by the window gets a
-    header recomputed for the lines kept, so its numbers stay true. ``truncated`` says a kept hunk lost a
-    line. Pure."""
+
+def _span(values):
+    values = [value for value in values if value is not None]
+    return (min(values), max(values)) if values else None
+
+
+def _public(block, cut=None):
+    """The block fact ``{form, lines, old, new, added, cut}`` from ``block``'s rows: ``old`` / ``new`` the first and
+    last line numbers it shows on each side (``None`` where it shows none), ``added`` the new-side span of its `+`
+    rows (``None`` with none), ``lines`` its code without markers (a `diff` block's with them; a pair's
+    ``{"before", "after"}``)."""
+    form, rows = block["form"], block["rows"]
+    old_rows = [row for row in rows if row[0] != "+"]
+    new_rows = [row for row in rows if row[0] != "-"]
+    if form == "pair":
+        lines = {"before": [row[1] for row in old_rows], "after": [row[1] for row in new_rows]}
+    elif form == "diff":
+        lines = [row[0] + row[1] for row in rows]
+    else:
+        lines = [row[1] for row in rows]
+    return {
+        "form": form,
+        "lines": lines,
+        "old": None if form == "added" else _span(row[2] for row in old_rows),
+        "new": None if form == "removed" else _span(row[3] for row in new_rows),
+        "added": _span(row[3] for row in rows if row[0] == "+"),
+        "cut": cut,
+    }
+
+
+def _window(rows, width, rng):
+    """At most ``width`` of ``rows``: centred on the new-side rows inside ``rng`` when it is given and any lies in
+    it, else from the top."""
+    if len(rows) <= width:
+        return rows
+    begin = 0
+    if rng is not None:
+        start, end = rng
+        inside = [i for i, row in enumerate(rows) if row[0] != "-" and row[3] is not None and start <= row[3] <= end]
+        if inside:
+            centre = (inside[0] + inside[-1]) // 2
+            begin = max(0, min(centre - width // 2, len(rows) - width))
+    return rows[begin:begin + width]
+
+
+def cut_blocks(diff_text, rng, subject, cap):
+    """``(blocks, truncated, omitted)``: one file's diff as code blocks (#277), at most ``cap`` code lines.
+
+    ``rng`` is the anchor mapped to the judged head (``[start, end]``, or ``None``); ``subject`` is ``"line"`` or
+    ``"file"``. A line anchor whose range intersects a hunk keeps only those hunks; anything else keeps every hunk
+    from the top. Each hunk is one block (:func:`_classify`), taken greedily in hunk order: whole when its code lines
+    fit the lines left; else a pair as its `diff` form when that fits; else cut to the lines left (a pair in its
+    `diff` form), its window centred on the anchor's new-side lines under a line anchor (never a `removed` block's),
+    else from its top, with ``cut`` ``(shown, total)`` and its numbers those of the lines kept. Once no line is left,
+    each remaining hunk is ``omitted`` whole. ``truncated`` says a block was cut or a hunk omitted. Pure."""
     hunks = _parse_diff(diff_text)
-    if not hunks:
-        return [], False
     anchored = subject == "line" and rng is not None
     if anchored:
         start, end = rng
@@ -350,33 +479,136 @@ def cut_excerpt(diff_text, rng, subject, cap):
             hunks = hit
         else:
             anchored = False
-    body = [(index, line) for index, hunk in enumerate(hunks) for line in hunk["lines"]]
-    full = len(body) + len(hunks)
-    if full <= cap:
-        width, begin = len(body), 0
-    else:
-        width = max(cap - 1, 0)
-        centre = 0
-        if anchored:
-            start, end = rng
-            inside = [i for i, (_, (text, _, new)) in enumerate(body)
-                      if new is not None and start <= new <= end]
-            centre = (inside[0] + inside[-1]) // 2 if inside else 0
-        while True:
-            begin = max(0, min(centre - width // 2, len(body) - width)) if anchored else 0
-            groups = len({index for index, _ in body[begin:begin + width]})
-            if width + groups <= cap or width == 0:
-                break
-            width -= 1
-    window = body[begin:begin + width]
-    out = []
-    for index in sorted({i for i, _ in window}):
-        group = [line for i, line in window if i == index]
-        hunk = hunks[index]
-        header = _header(group)
-        out.append(header + hunk["suffix"])
-        out.extend(text for text, _, _ in group)
-    return out, len(window) < len(body)
+    blocks, left, omitted, cut_any = [], cap, 0, False
+    for hunk in hunks:
+        rows = _body(hunk)
+        block = _classify(rows)
+        if block is None:
+            continue
+        if left <= 0:
+            omitted += 1
+            continue
+        if _size(block) <= left:
+            blocks.append(_public(block))
+            left -= _size(block)
+            continue
+        if block["form"] == "pair":
+            block = {"form": "diff", "rows": rows}
+            if _size(block) <= left:
+                blocks.append(_public(block))
+                left -= _size(block)
+                continue
+        kept = _window(block["rows"], left, rng if anchored and block["form"] != "removed" else None)
+        blocks.append(_public({"form": block["form"], "rows": kept}, cut=(len(kept), len(block["rows"]))))
+        left, cut_any = 0, True
+    return blocks, cut_any or omitted > 0, omitted
+
+
+def block_lines(block):
+    """The code lines ``block`` shows, both sides of a pair counted: what the excerpt's budget and ``lines`` count."""
+    if block["form"] == "pair":
+        return len(block["lines"]["before"]) + len(block["lines"]["after"])
+    return len(block["lines"])
+
+
+def _shared_indent(lines):
+    """The longest leading-whitespace prefix (spaces and tabs, character-exact) every non-blank line shares."""
+    prefixes = [_LEADING_WS_RE.match(line).group(0) for line in lines if line.strip(" \t")]
+    if not prefixes:
+        return ""
+    shared = prefixes[0]
+    for prefix in prefixes[1:]:
+        while not prefix.startswith(shared):
+            shared = shared[:-1]
+    return shared
+
+
+def _dedent(lines, prefix):
+    return [line[len(prefix):] if line.startswith(prefix) else line.lstrip(" \t") for line in lines]
+
+
+def _code_line(line):
+    """A code line as the rendered file holds it: a lone `\\r` becomes `␍` (U+240D), since CommonMark reads it as a
+    line ending and the next "line" could close the fence."""
+    return line.replace("\r", "\u240d")
+
+
+def _fence(lines):
+    """A backtick fence one longer than the longest backtick run in ``lines``, at least three (the rule
+    `carry_forward._fence_for` applies to a verbatim block)."""
+    runs = [len(run) for line in lines for run in re.findall(r"`+", line)]
+    return "`" * max(3, (max(runs) + 1) if runs else 3)
+
+
+def _fenced(lines, language):
+    lines = [_code_line(line) for line in lines]
+    fence = _fence(lines)
+    return [fence + language] + lines + [fence]
+
+
+def _path_span(path):
+    """``path`` as a code span it cannot leave (SEC-1 on PR #247: a diff path is PR-author-chosen): every C0
+    control character and DEL replaced by U+FFFD, inside a backtick run one longer than the longest in it, padded
+    with a space when it starts or ends with a backtick."""
+    text = _CONTROL_RE.sub("\ufffd", path or "")
+    runs = [len(run) for run in re.findall(r"`+", text)]
+    ticks = "`" * ((max(runs) + 1) if runs else 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return ticks + pad + text + pad + ticks
+
+
+def _numbers(span, old):
+    first, last = span
+    word = "old line" if old else "line"
+    if first == last:
+        return "%s %d" % (word, first)
+    return "%ss %d\u2013%d" % (word, first, last)
+
+
+def _label(word, path, span, old):
+    head = "**%s** · " % word if word else ""
+    return "%s%s · %s" % (head, _path_span(path), _numbers(span, old))
+
+
+def render_blocks(blocks, omitted, path, pr_url, files):
+    """The excerpt file's Markdown (#277): per block a label naming ``path`` (the file at the judged head) and the
+    lines it shows, its code fenced in ``path``'s language (:func:`fence_language`; a `diff` block's in `diff`) with
+    its shared indentation stripped, a `[View the change](<url>)` line (:func:`change_link` on the block's ``added``
+    span, the After block's for a pair; a `removed` block's names no span, so it links the file's diff), and a cut
+    note, in a paragraph of its own, when the block was cut; after the last block, a note when hunks were ``omitted``. A pair's Before and After
+    strip the indentation both sides share, so a re-indent between them stays visible; a `diff` block strips after
+    its marker column. No `@@` header prints. Blocks are separated by a blank line. Pure."""
+    language = fence_language(path)
+    parts = []
+    for block in blocks:
+        form = block["form"]
+        link = "[View the change](%s)" % change_link(pr_url, path, block["added"], files)
+        if form == "pair":
+            before, after = block["lines"]["before"], block["lines"]["after"]
+            shared = _shared_indent(before + after)
+            out = ([_label("Before", path, block["old"], True)] + _fenced(_dedent(before, shared), language) + [""]
+                   + [_label("After", path, block["new"], False)] + _fenced(_dedent(after, shared), language))
+        elif form == "diff":
+            markers = [line[:1] for line in block["lines"]]
+            codes = [line[1:] for line in block["lines"]]
+            code = [marker + line for marker, line in zip(markers, _dedent(codes, _shared_indent(codes)))]
+            # A cut that kept only removed lines shows no new-side line, so it numbers the old side.
+            span, old = (block["new"], False) if block["new"] is not None else (block["old"], True)
+            out = [_label(None, path, span, old)] + _fenced(code, "diff")
+        else:
+            lines = block["lines"]
+            removed = form == "removed"
+            span = block["old"] if removed else block["new"]
+            out = ([_label("Removed" if removed else "Added", path, span, removed)]
+                   + _fenced(_dedent(lines, _shared_indent(lines)), language))
+        out.append(link)
+        if block["cut"] is not None:
+            # A paragraph of its own: on the link's next line CommonMark would join the two into one.
+            out.extend(["", "*Cut to fit: %d of %d lines shown.*" % block["cut"]])
+        parts.append("\n".join(out))
+    if omitted:
+        parts.append("*%d more change(s) in this file not shown.*" % omitted)
+    return "\n\n".join(parts)
 
 
 # ---------------------------------------------------------------------------
@@ -406,10 +638,14 @@ def _file_diff(root, merge_base, head, path):
     return None, "binary" if binary else "no-hunk"
 
 
-def _excerpt(root, pr_range, head, path, rng, subject, cap, out_path, diffs):
-    """One file's excerpt fact, the kept lines written to ``out_path``; with ``out_path`` ``None`` only its
-    kind is read (an elided batch member), and nothing is written. ``diffs`` caches each path's diff for the
-    run, since several threads often sit on one file."""
+def _excerpt(root, pr_range, head, path, rng, subject, cap, out_path, diffs, pr_url=None, files=None,
+             head_path=None):
+    """One file's excerpt fact (#277), its rendered blocks (:func:`cut_blocks`, :func:`render_blocks`) written to
+    ``out_path``; with ``out_path`` ``None`` only its kind is read (an elided batch member), and nothing is written.
+    ``path`` is the name the diff is read under; ``head_path`` (default ``path``) the file's name at the judged head,
+    which every label and link names. ``files`` is `review_threads._diff_files`' map, or ``None``, which links each
+    block to the file's diff. ``lines`` counts the code lines shown, both sides of a pair included. ``diffs`` caches
+    each path's diff for the run, since several threads often sit on one file."""
     merge_base, error = pr_range
     if error is not None:
         return {"path": None, "kind": "none", "reason": "unread"}
@@ -419,10 +655,12 @@ def _excerpt(root, pr_range, head, path, rng, subject, cap, out_path, diffs):
     if text is None:
         return {"path": None, "kind": "none", "reason": reason}
     if out_path is None:
-        return {"path": None, "kind": "diff"}
-    lines, truncated = cut_excerpt(text, rng, subject, cap)
-    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return {"path": str(out_path), "lines": len(lines), "truncated": truncated, "kind": "diff"}
+        return {"path": None, "kind": "code"}
+    blocks, truncated, omitted = cut_blocks(text, rng, subject, cap)
+    rendered = render_blocks(blocks, omitted, head_path or path, pr_url, files)
+    out_path.write_text(rendered + "\n", encoding="utf-8")
+    return {"path": str(out_path), "lines": sum(block_lines(b) for b in blocks), "truncated": truncated,
+            "kind": "code"}
 
 
 def _mapped_range(root, extra, thread, head):
@@ -435,7 +673,11 @@ def _mapped_range(root, extra, thread, head):
     root_commit = extra.get("root_commit")
     if not root_commit:
         return None
-    return review_threads.map_range_between(root, root_commit, head, thread["path"], thread["range"])
+    try:
+        return review_threads.map_range_between(root, root_commit, head, thread["path"], thread["range"])
+    except UnicodeDecodeError:
+        # A file whose diff is not UTF-8 (the runner decodes strictly): unmappable, as `_file_diff` reads it `unread`.
+        return None
 
 
 def _root_text(comment):
@@ -693,13 +935,19 @@ def build_items(threads, stored, root, head, pr_range, pr_url, scratch, repo=Non
     diffs = {}
     # Head names for a thread's raw key paths (#181): one rename listing, merge base to judged head.
     aliases = review_threads.rename_aliases(root, pr_range[0], head) if pr_range and pr_range[0] else {}
-    # The PR's `-U0` new-side hunks (#245): read once, and only when a line thread needs them for its change link.
+    # The PR's `-U0` new-side hunks (#245): read once per run, and only when an item cuts code (each block's link,
+    # #277) or a line thread needs them for its change link.
     hunk_cache = {}
 
     def pushed_files():
         if "files" not in hunk_cache:
             ok = pr_range and pr_range[0] and pr_range[1] is None
-            hunk_cache["files"] = review_threads._diff_files(root, pr_range[0], head) if ok else None
+            try:
+                hunk_cache["files"] = review_threads._diff_files(root, pr_range[0], head) if ok else None
+            except UnicodeDecodeError:
+                # A file whose diff is not UTF-8 (the runner decodes strictly) must not cost the whole review:
+                # every link then names its file's diff, as with no map (`_file_diff` reads that file `unread`).
+                hunk_cache["files"] = None
         return hunk_cache["files"]
     for seq, thread in enumerate(ordered, start=1):
         entry = extras.get(id(thread), {})
@@ -720,18 +968,21 @@ def build_items(threads, stored, root, head, pr_range, pr_url, scratch, repo=Non
         # The thread's range at the judged head: its excerpt's centre and its change link's lines (#245). A design
         # summary's subject is its explanations, not code, so it keeps its file-level link.
         rng = _mapped_range(root, entry, thread, head) if path and not thread.get("summary") else None
-        files = pushed_files() if rng is not None else None
+        # Every item that cuts code needs the hunk map, for each block's link (#277); the item's own link uses it
+        # only with a mapped range.
+        files = pushed_files() if multi or (path and not thread.get("summary")) else None
         anchor_path = aliases.get(path, path) if path else None
         if multi:
             budget = EXCERPT_LINES
             for n, member in enumerate(multi, start=1):
                 link = change_link(pr_url, member, rng if member == anchor_path else None, files)
-                out_path = scratch / ("excerpt-%s-m%d.diff" % (stem, n)) if budget >= MEMBER_LINES else None
-                fact = _excerpt(root, pr_range, head, member, None, "file", MEMBER_LINES, out_path, diffs)
-                if fact["kind"] == "diff" and out_path is None:
-                    members.append({"path": member, "kind": "diff", "link": link, "excerpt": None, "elided": True})
+                out_path = scratch / ("excerpt-%s-m%d.md" % (stem, n)) if budget >= MEMBER_LINES else None
+                fact = _excerpt(root, pr_range, head, member, None, "file", MEMBER_LINES, out_path, diffs,
+                                pr_url=pr_url, files=files)
+                if fact["kind"] == "code" and out_path is None:
+                    members.append({"path": member, "kind": "code", "link": link, "excerpt": None, "elided": True})
                     continue
-                if fact["kind"] == "diff":
+                if fact["kind"] == "code":
                     budget -= fact["lines"]
                 members.append({"path": member, "kind": fact["kind"], "link": link, "excerpt": fact,
                                 "elided": False})
@@ -739,7 +990,8 @@ def build_items(threads, stored, root, head, pr_range, pr_url, scratch, repo=Non
             # #241: a design summary's subject is its explanations, not code: it shows no excerpt, and its item lists
             # the explanation ids its keys name (`explanations`), whose text its root carries.
             excerpt = _excerpt(root, pr_range, head, path, rng, "line" if rng is not None else "file",
-                               EXCERPT_LINES, scratch / ("excerpt-%s.diff" % stem), diffs)
+                               EXCERPT_LINES, scratch / ("excerpt-%s.md" % stem), diffs, pr_url=pr_url, files=files,
+                               head_path=anchor_path)
         captures, capture_notices = item_captures(thread, comments[0] if comments else None, repo, root, head, pr_url,
                                                   key, stem, scratch, stage=stage_captures, runner=runner,
                                                   opener=opener)
