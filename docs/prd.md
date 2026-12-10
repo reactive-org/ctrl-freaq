@@ -672,8 +672,10 @@ replies in review threads and follow-up issues through the drafter.
   wait and which deserve the most attention — and a one-line-per-item agenda. Each item gets a heading with its
   id, path and position, a one-paragraph summary, its bold **Decide** and **Impact** lines, and two links prep
   builds: the thread on GitHub and its change in the Files view, line-anchored where the thread's lines are in
-  the diff. A script-cut code excerpt — at most 40 lines, never a whole file — prints with every item, after its
-  links and before its card; the card no longer offers "more", and text typed in it is discussion. The item ends with a consent card whose question is the compact core. The
+  the diff. A script-cut code excerpt — at most 40 code lines, never a whole file — prints with every item, after
+  its links and before its card, as labelled, syntax-highlighted blocks in the file's language (#277): added code on
+  its own, Before and After blocks for changed code, removed code on its own, and a small edit as a diff, each block
+  labelled with its file and lines and linked to that change's diff in the Files view; the card no longer offers "more", and text typed in it is discussion. The item ends with a consent card whose question is the compact core. The
   **What to decide** and **Impact** lines (#245; a root posted before it carries **For users**, still read) are the thread's own, taken verbatim
   from the template every pipeline thread carries (#181), and derived only for a thread without them; a
   thread covering several files (a batch, a sensitive group, a file with the tests that ride on it) links

@@ -1,7 +1,7 @@
 """Tests for `scripts/prep_review.py` (#171): the threads still waiting on a person, their order, the
 script-cut excerpt, and the prep end to end.
 
-The pure core (`is_waiting`, `rank`, `order_items`, `cut_excerpt`) is tested on hand-built inputs. The prep
+The pure core (`is_waiting`, `rank`, `order_items`, `cut_blocks`, `render_blocks`) is tested on hand-built inputs. The prep
 runs in-process against a real sandbox repo with a work worktree on the issue's branch. `gh pr list` and
 the review-thread read go through the `gh` shim with a runtime manifest. The issue gather and the PR view
 are stubbed: their own suites cover their `gh` calls, and the prep only reads their returned facts.
@@ -39,29 +39,6 @@ PR_URL = "https://github.com/o/r/pull/5"
 def _t(state, f=None, o=None, flags=(), replaced=False, pending_reply=False):
     return {"state": state, "f": f, "o": o, "flags": list(flags), "replaced": replaced,
             "pending_reply": pending_reply, "origin": "operator" if f is None else "pipeline"}
-
-
-def _headers_consistent(test, lines):
-    """Every `@@` header in an excerpt numbers exactly the lines under it."""
-    header, old, new = None, 0, 0
-
-    def check():
-        if header is not None:
-            m = re.match(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@", header)
-            test.assertIsNotNone(m, header)
-            test.assertEqual((int(m.group(1) or 1), int(m.group(2) or 1)), (old, new), header)
-
-    for line in lines:
-        if line.startswith("@@"):
-            check()
-            header, old, new = line, 0, 0
-        elif line[:1] == " ":
-            old, new = old + 1, new + 1
-        elif line[:1] == "-":
-            old += 1
-        elif line[:1] == "+":
-            new += 1
-    check()
 
 
 class ChangeLinkTests(unittest.TestCase):
@@ -153,10 +130,21 @@ def _diff(*hunks):
     return "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n" + "".join(hunks)
 
 
+def _hunk(old, new, *lines):
+    """A hunk header numbered for ``lines`` (each with its marker), then the lines."""
+    old_count = sum(1 for line in lines if line[:1] in (" ", "-"))
+    new_count = sum(1 for line in lines if line[:1] in (" ", "+"))
+    return "@@ -%d,%d +%d,%d @@\n" % (old, old_count, new, new_count) + "".join(line + "\n" for line in lines)
+
+
 TWO_HUNKS = _diff(
     "@@ -1,4 +1,4 @@ def top():\n l1\n-l2\n+L2\n l3\n l4\n",
     "@@ -20,3 +20,3 @@\n l20\n-l21\n+L21\n l22\n",
 )
+ADDED = _diff(_hunk(4, 4, " c4", " c5", "+    a1", "+    a2", " c6", "+    a3", " c7", " c8"))
+REMOVED = _diff(_hunk(4, 4, " c4", "-    r1", "-    r2", " c6"))
+PAIR_HUNK = _hunk(10, 10, " ctx10", "-o1", "-o2", "-o3", "+n1", "+n2", "+n3", " ctx14")
+PAIR = _diff(PAIR_HUNK)
 
 
 def _long_hunk():
@@ -165,56 +153,200 @@ def _long_hunk():
     return _diff("".join(body))
 
 
-class CutExcerptTests(unittest.TestCase):
-    def test_a_line_anchor_keeps_only_the_intersecting_hunk_with_its_header(self):
-        lines, truncated = pr.cut_excerpt(TWO_HUNKS, [21, 21], "line", 40)
-        self.assertEqual(lines, ["@@ -20,3 +20,3 @@", " l20", "-l21", "+L21", " l22"])
-        self.assertFalse(truncated)
-        lines, _ = pr.cut_excerpt(TWO_HUNKS, [2, 2], "line", 40)
-        self.assertEqual(lines[0], "@@ -1,4 +1,4 @@ def top():")
-        self.assertNotIn("+L21", lines)
+def _files(*hunks):
+    """A `review_threads._diff_files` map for `a.py` with these new-side `(start, count)` hunks."""
+    return {"a.py": {"hunks": list(hunks)}}
+
+
+def _code(text, start):
+    """The lines of ``text``'s fenced block that opens at or after line ``start`` (fence lines excluded)."""
+    lines = text.split("\n")
+    open_at = next(i for i in range(start, len(lines)) if lines[i].startswith("```"))
+    fence = re.match(r"`+", lines[open_at]).group(0)
+    close_at = next(i for i in range(open_at + 1, len(lines)) if lines[i] == fence)
+    return lines[open_at], lines[open_at + 1:close_at]
+
+
+class CutBlocksTests(unittest.TestCase):
+    def test_an_added_only_hunk_is_one_block_without_its_outer_context(self):
+        blocks, truncated, omitted = pr.cut_blocks(ADDED, None, "file", 40)
+        self.assertEqual((truncated, omitted), (False, 0))
+        self.assertEqual(blocks, [{"form": "added", "lines": ["    a1", "    a2", "c6", "    a3"],
+                                   "old": None, "new": (6, 9), "added": (6, 9), "cut": None}])
+
+    def test_a_mixed_hunk_beyond_a_small_edit_is_a_before_and_after_pair_keeping_its_context(self):
+        blocks, _, _ = pr.cut_blocks(PAIR, None, "file", 40)
+        self.assertEqual(blocks, [{"form": "pair", "lines": {"before": ["ctx10", "o1", "o2", "o3", "ctx14"],
+                                                             "after": ["ctx10", "n1", "n2", "n3", "ctx14"]},
+                                   "old": (10, 14), "new": (10, 14), "added": (11, 13), "cut": None}])
+        self.assertEqual(pr.block_lines(blocks[0]), 10)
+
+    def test_a_removed_only_hunk_is_one_removed_block_on_old_numbers(self):
+        blocks, _, _ = pr.cut_blocks(REMOVED, None, "file", 40)
+        self.assertEqual(blocks, [{"form": "removed", "lines": ["    r1", "    r2"], "old": (5, 6), "new": None,
+                                   "added": None, "cut": None}])
+
+    def test_a_small_edit_keeps_the_diff_form_with_its_context_and_markers(self):
+        blocks, _, _ = pr.cut_blocks(TWO_HUNKS, [21, 21], "line", 40)
+        self.assertEqual(blocks, [{"form": "diff", "lines": [" l20", "-l21", "+L21", " l22"], "old": (20, 22),
+                                   "new": (20, 22), "added": (21, 21), "cut": None}])
+        two = _diff(_hunk(1, 1, " a", "-b", "-c", "+B", "+C", " d"))
+        self.assertEqual(pr.cut_blocks(two, None, "file", 40)[0][0]["form"], "diff")
+        three = _diff(_hunk(1, 1, " a", "-b", "-c", "+B", "+C", "+D", " d"))
+        self.assertEqual(pr.cut_blocks(three, None, "file", 40)[0][0]["form"], "pair")
 
     def test_a_file_anchor_or_a_range_outside_every_hunk_takes_the_hunks_from_the_top(self):
-        whole = ["@@ -1,4 +1,4 @@ def top():", " l1", "-l2", "+L2", " l3", " l4",
-                 "@@ -20,3 +20,3 @@", " l20", "-l21", "+L21", " l22"]
-        self.assertEqual(pr.cut_excerpt(TWO_HUNKS, None, "file", 40), (whole, False))
-        self.assertEqual(pr.cut_excerpt(TWO_HUNKS, [50, 52], "line", 40), (whole, False))
-        lines, truncated = pr.cut_excerpt(TWO_HUNKS, None, "file", 8)
-        # The second hunk lost lines, so its header is recomputed for the one line kept.
-        self.assertEqual(lines, whole[:6] + ["@@ -20 +20 @@", " l20"])
+        whole = pr.cut_blocks(TWO_HUNKS, None, "file", 40)
+        self.assertEqual([b["new"] for b in whole[0]], [(1, 4), (20, 22)])
+        self.assertEqual(pr.cut_blocks(TWO_HUNKS, [50, 52], "line", 40), whole)
+        self.assertEqual([b["new"] for b in pr.cut_blocks(TWO_HUNKS, [2, 2], "line", 40)[0]], [(1, 4)])
+
+    def test_a_pair_that_does_not_fit_falls_back_to_its_diff_form(self):
+        # The pair is 10 code lines, its diff form 8.
+        blocks, truncated, _ = pr.cut_blocks(PAIR, None, "file", 9)
+        self.assertEqual(blocks[0]["form"], "diff")
+        self.assertEqual(blocks[0]["lines"], [" ctx10", "-o1", "-o2", "-o3", "+n1", "+n2", "+n3", " ctx14"])
+        self.assertEqual((blocks[0]["cut"], truncated), (None, False))
+
+    def test_a_block_that_does_not_fit_even_as_a_diff_is_cut_to_the_lines_left(self):
+        blocks, truncated, omitted = pr.cut_blocks(PAIR, None, "file", 3)
+        self.assertEqual(blocks, [{"form": "diff", "lines": [" ctx10", "-o1", "-o2"], "old": (10, 12),
+                                   "new": (10, 10), "added": None, "cut": (3, 8)}])
+        self.assertEqual((truncated, omitted), (True, 0))
+
+    def test_a_long_hunk_under_a_line_anchor_is_centred_on_it(self):
+        blocks, truncated, _ = pr.cut_blocks(_long_hunk(), [30, 30], "line", 40)
         self.assertTrue(truncated)
-        _headers_consistent(self, lines)
+        block = blocks[0]
+        self.assertEqual((block["form"], block["cut"]), ("diff", (40, 61)))
+        self.assertEqual(len(block["lines"]), 40)
+        self.assertLess(abs(block["lines"].index("+y30") - 20), 3)
+        # The label numbers the kept lines only.
+        first = int(block["lines"][0][2:])
+        self.assertEqual(block["new"][0], first)
+        self.assertEqual(block["added"], (30, 30))
 
-    def test_a_long_hunk_is_cut_to_the_cap_centred_on_the_range(self):
-        lines, truncated = pr.cut_excerpt(_long_hunk(), [30, 30], "line", 40)
-        self.assertEqual(len(lines), 40)
-        self.assertTrue(truncated)
-        self.assertTrue(lines[0].startswith("@@ "))
-        middle = lines.index("+y30")
-        self.assertLess(abs(middle - 20), 3)
-        self.assertNotIn(" c1", lines)
-        self.assertNotIn(" c60", lines)
-        _headers_consistent(self, lines)
-        # The recomputed header names the first kept line, never the hunk's own start.
-        first = int(re.match(r"^@@ -(\d+)", lines[0]).group(1))
-        self.assertEqual(" c%d" % first, lines[1])
+    def test_the_budget_counts_code_lines_only_and_notes_the_hunks_left_out(self):
+        text = _diff(*(_hunk(n * 20, n * 20, " a", "-b", "+B", " c") for n in range(1, 13)))
+        blocks, truncated, omitted = pr.cut_blocks(text, None, "file", 40)
+        # Ten whole 4-line blocks spend exactly 40 code lines; labels, fences and links are not counted.
+        self.assertEqual((len(blocks), sum(pr.block_lines(b) for b in blocks)), (10, 40))
+        self.assertEqual((truncated, omitted), (True, 2))
+        # A pair counts both of its sides: 10 code lines leave 30.
+        added = _hunk(40, 40, *("+y%d" % i for i in range(40)))
+        blocks, truncated, omitted = pr.cut_blocks(_diff(PAIR_HUNK, added), None, "file", 40)
+        self.assertEqual([pr.block_lines(b) for b in blocks], [10, 30])
+        self.assertEqual((blocks[1]["cut"], blocks[1]["new"], truncated, omitted), ((30, 40), (40, 69), True, 0))
 
-    def test_a_window_spanning_two_hunks_keeps_a_header_for_each(self):
-        lines, _ = pr.cut_excerpt(TWO_HUNKS, None, "file", 9)
-        self.assertEqual(sum(1 for line in lines if line.startswith("@@")), 2)
-        self.assertLessEqual(len(lines), 9)
-        _headers_consistent(self, lines)
-
-    def test_a_form_feed_or_lone_cr_in_a_line_never_splits_it(self):
-        text = _diff("@@ -1,4 +1,4 @@\n a\x0cb\n c\rd\n-x\n+y\n e\n")
-        lines, truncated = pr.cut_excerpt(text, [3, 3], "line", 40)
-        self.assertEqual(lines, ["@@ -1,4 +1,4 @@", " a\x0cb", " c\rd", "-x", "+y", " e"])
+    def test_a_no_newline_marker_is_dropped_and_odd_characters_stay_inside_their_line(self):
+        text = _diff("@@ -1,2 +1,3 @@\n a\x0cb\n c\rd\n+e\n\\ No newline at end of file\n")
+        blocks, truncated, _ = pr.cut_blocks(text, None, "file", 40)
+        self.assertEqual(blocks[0]["lines"], ["e"])
+        self.assertEqual(blocks[0]["new"], (3, 3))
         self.assertFalse(truncated)
-        _headers_consistent(self, lines)
 
-    def test_no_hunk_is_an_empty_excerpt(self):
-        self.assertEqual(pr.cut_excerpt("diff --git a/x b/x\nold mode 100644\nnew mode 100755\n", None, "file", 40),
-                         ([], False))
+    def test_no_hunk_is_no_block(self):
+        self.assertEqual(pr.cut_blocks("diff --git a/x b/x\nold mode 100644\nnew mode 100755\n", None, "file", 40),
+                         ([], False, 0))
+
+
+class RenderBlocksTests(unittest.TestCase):
+    def render(self, diff_text, path="a.py", files=None, cap=40, rng=None):
+        blocks, _, omitted = pr.cut_blocks(diff_text, rng, "line" if rng else "file", cap)
+        return pr.render_blocks(blocks, omitted, path, PR_URL, files)
+
+    def test_an_added_block_is_labelled_fenced_in_its_language_and_linked(self):
+        text = self.render(ADDED)
+        self.assertEqual(text.split("\n"), [
+            "**Added** · `a.py` · lines 6–9", "```python", "    a1", "    a2", "c6", "    a3", "```",
+            "[View the change](%s)" % rt.diff_link(PR_URL, "a.py")])
+        # With every line indented, the shared indentation is stripped.
+        indented = _diff(_hunk(1, 1, "+    x = 1", "+        y = 2"))
+        self.assertEqual(_code(self.render(indented), 0)[1], ["x = 1", "    y = 2"])
+
+    def test_a_pair_prints_before_then_after_with_one_link_after_the_after_block(self):
+        text = self.render(PAIR, files=_files((11, 3)))
+        self.assertEqual(text.split("\n"), [
+            "**Before** · `a.py` · old lines 10–14", "```python", "ctx10", "o1", "o2", "o3", "ctx14", "```", "",
+            "**After** · `a.py` · lines 10–14", "```python", "ctx10", "n1", "n2", "n3", "ctx14", "```",
+            "[View the change](%s)" % rt.diff_link(PR_URL, "a.py", 11, 13)])
+
+    def test_a_removed_block_is_labelled_on_old_numbers_and_links_the_files_diff(self):
+        text = self.render(REMOVED, files=_files((5, 1)))
+        self.assertEqual(text.split("\n"), [
+            "**Removed** · `a.py` · old lines 5–6", "```python", "r1", "r2", "```",
+            "[View the change](%s)" % rt.diff_link(PR_URL, "a.py")])
+
+    def test_a_small_edit_is_an_unworded_diff_block_on_new_numbers_with_no_hunk_header(self):
+        text = self.render(TWO_HUNKS, rng=[21, 21], files=_files((2, 1), (21, 1)))
+        self.assertEqual(text.split("\n"), [
+            "`a.py` · lines 20–22", "```diff", " l20", "-l21", "+L21", " l22", "```",
+            "[View the change](%s)" % rt.diff_link(PR_URL, "a.py", 21, 21)])
+        self.assertNotIn("@@", self.render(TWO_HUNKS))
+        # A diff block strips the indentation after its marker column and puts the marker back.
+        nested = _diff(_hunk(1, 1, "     a", "-    b", "+    B", "     c"))
+        self.assertEqual(_code(self.render(nested), 0)[1], [" a", "-b", "+B", " c"])
+
+    def test_a_cut_block_says_so_and_numbers_only_the_lines_kept(self):
+        text = self.render(PAIR, cap=3)
+        lines = text.split("\n")
+        self.assertEqual(lines[0], "`a.py` · line 10")
+        self.assertEqual(lines[-1], "*Cut to fit: 3 of 8 lines shown.*")
+        self.assertEqual(lines[-2], "[View the change](%s)" % rt.diff_link(PR_URL, "a.py"))
+        # A cut that kept only removed lines numbers the old side.
+        removed_only = _diff(_hunk(5, 5, "-a", "-b", "-c", "+A", "+B", "+C"))
+        self.assertEqual(self.render(removed_only, cap=2).split("\n")[0], "`a.py` · old lines 5–6")
+
+    def test_hunks_left_out_whole_are_noted_after_the_last_block(self):
+        text = _diff(*(_hunk(n * 20, n * 20, " a", "-b", "+B", " c") for n in range(1, 13)))
+        self.assertTrue(self.render(text).endswith("\n\n*2 more change(s) in this file not shown.*"))
+
+    def test_the_language_comes_from_the_suffix_table_with_a_plain_text_fallback(self):
+        for path, language in (("a.py", "python"), ("A.PY", "python"), ("app/models/user.rb", "ruby"),
+                               ("Sources/App.swift", "swift"), ("x.unknownext", "text"), ("Makefile", "text")):
+            self.assertEqual(pr.fence_language(path), language, path)
+            self.assertEqual(_code(self.render(ADDED, path=path), 0)[0], "```" + language)
+        # A small edit always fences as a diff, whatever the file.
+        self.assertEqual(_code(self.render(TWO_HUNKS, path="x.rb"), 0)[0], "```diff")
+
+    def test_a_pair_keeps_a_re_indent_visible_and_never_merges_a_tab_with_spaces(self):
+        dedent = _diff(_hunk(1, 1, "-        a", "-        b", "-        c", "+    a", "+    b", "+    c"))
+        text = self.render(dedent)
+        self.assertEqual(_code(text, 0)[1], ["    a", "    b", "    c"])
+        self.assertEqual(_code(text, text.split("\n").index("") + 1)[1], ["a", "b", "c"])
+        tabs = _diff(_hunk(1, 1, "+\tx", "+    y"))
+        self.assertEqual(_code(self.render(tabs), 0)[1], ["\tx", "    y"])
+
+    def test_code_holding_a_fence_gets_a_longer_one(self):
+        text = self.render(_diff(_hunk(1, 1, "+s = '```'", "+t = 1")))
+        fence, code = _code(text, 0)
+        self.assertEqual(fence, "````python")
+        self.assertEqual(code, ["s = '```'", "t = 1"])
+        self.assertEqual(text.split("\n")[4], "````")
+
+    def test_an_added_span_inside_one_hunk_links_its_lines_else_the_file(self):
+        self.assertIn("[View the change](%s)" % rt.diff_link(PR_URL, "a.py", 6, 9),
+                      self.render(ADDED, files=_files((6, 4))))
+        # Two `-U0` hunks (the context line between them is unchanged), or no hunk map: the file's diff.
+        for files in (_files((6, 2), (9, 1)), None):
+            self.assertIn("[View the change](%s)" % rt.diff_link(PR_URL, "a.py"), self.render(ADDED, files=files))
+
+    def test_a_lone_cr_renders_as_a_symbol_so_it_never_ends_the_line(self):
+        text = self.render(_diff("@@ -1,2 +1,3 @@\n a\n b\n+c\rd\n\\ No newline at end of file\n"))
+        self.assertEqual(_code(text, 0)[1], ["c␍d"])
+        self.assertNotIn("\r", text)
+        self.assertNotIn("No newline", text)
+
+    def test_a_pr_chosen_path_never_leaves_its_code_span(self):
+        text = self.render(ADDED, path="a`b\n**x**.py")
+        lines = text.split("\n")
+        self.assertEqual(lines[0], "**Added** · ``a`b�**x**.py`` · lines 6–9")
+        self.assertEqual(self.render(ADDED, path="`a.py").split("\n")[0], "**Added** · `` `a.py `` · lines 6–9")
+        # The file's line count is its code lines plus one label, two fence lines and one link per block.
+        self.assertEqual(len(lines), 4 + 4)
+
+    def test_no_block_renders_nothing(self):
+        self.assertEqual(pr.render_blocks([], 0, "a.py", PR_URL, None), "")
 
 
 class PrepSandboxTestCase(unittest.TestCase):
@@ -351,21 +483,33 @@ class PrepReviewTests(PrepSandboxTestCase):
         self.assertEqual(payload["left_out"], {"replaced": 0, "retired": 0, "changes-requested": 1, "superseded": 0,
                                                "accepted": 1, "operator_awaiting_resolver": 0})
         security = items[0]["excerpt"]
-        self.assertEqual(security["kind"], "diff")
+        self.assertEqual(security["kind"], "code")
+        self.assertEqual(Path(security["path"]).name, "excerpt-1-F2.md")
         text = Path(security["path"]).read_text(encoding="utf-8").splitlines()
-        self.assertTrue(text[0].startswith("@@ "))
-        self.assertIn("+line 41 rewritten", text)
-        self.assertNotIn("+line 10 changed", text)
-        self.assertLessEqual(security["lines"], pr.EXCERPT_LINES)
-        self.assertEqual(security["lines"], len(text))
+        digest = hashlib.sha256(b"src/a.txt").hexdigest()
+        # #277: the rewrite (33 lines out, 33 in) fits neither as a pair nor as a diff, so it is a diff cut to the
+        # 40 code lines around the anchor, labelled with the new-side lines it keeps, linked and noted.
+        self.assertRegex(text[0], r"^`src/a\.txt` · lines \d+–\d+$")
+        self.assertEqual(text[1], "```diff")
+        code = text[2:text.index("```", 2)]
+        self.assertIn("+line 41 rewritten", code)
+        self.assertNotIn("+line 10 changed", code)
+        self.assertFalse(any(line.startswith("@@") for line in text))
+        self.assertEqual(security["lines"], pr.EXCERPT_LINES)
+        self.assertEqual(security["lines"], len(code))
+        self.assertTrue(security["truncated"])
+        self.assertTrue(text[-2].startswith("[View the change](%s/files#diff-%sR" % (PR_URL, digest)), text[-2])
+        self.assertEqual(text[-1], "*Cut to fit: 40 of 72 lines shown.*")
         plan = Path(items[1]["excerpt"]["path"]).read_text(encoding="utf-8").splitlines()
-        self.assertIn("+line 10 changed", plan)
-        self.assertNotIn("+line 41 rewritten", plan)
+        # A one-line edit stays a diff, labelled on the new side, its link on the changed line.
+        self.assertEqual(plan, ["`src/a.txt` · lines 7–13", "```diff", " line 7", " line 8", " line 9",
+                                "-line 10", "+line 10 changed", " line 11", " line 12", " line 13", "```",
+                                "[View the change](%s/files#diff-%sR10)" % (PR_URL, digest)])
+        self.assertEqual(items[1]["excerpt"]["lines"], 8)
         self.assertEqual(items[2]["excerpt"], {"path": None, "kind": "none", "reason": "binary"})
         # #245: the change link is line-anchored where the thread's range sits inside one hunk of the PR's diff
         # (F2's 40-42 inside the rewritten 40-72, F1's line 10), file-level on a file thread (F5).
         anchors = {i["key"]: i["link"].rpartition("#")[2] for i in items}
-        digest = hashlib.sha256(b"src/a.txt").hexdigest()
         self.assertEqual(anchors, {"F2": "diff-%sR40-R42" % digest, "F1": "diff-%sR10" % digest,
                                    "F5": "diff-" + hashlib.sha256(b"bin.dat").hexdigest()})
         self.assertTrue(all(i["link"].startswith(PR_URL + "/files#") for i in items))
@@ -401,7 +545,7 @@ class PrepReviewTests(PrepSandboxTestCase):
         payload, _, _ = self._build()
         text = Path(payload["items"][0]["excerpt"]["path"]).read_text(encoding="utf-8").splitlines()
         self.assertIn("+line 10 changed", text)
-        self.assertTrue(text[0].startswith("@@ -7,7 "), text[0])
+        self.assertEqual(text[0], "`src/a.txt` · lines 7–13")
         # The positive control: the same anchor at a commit that exists centres on line 41.
         self.entries = []
         self.threads = [self._answered(self.head, 41)]
@@ -431,7 +575,7 @@ class PrepReviewTests(PrepSandboxTestCase):
         self.threads = [thread]
         payload, _, _ = self._build()
         text = Path(payload["items"][0]["excerpt"]["path"]).read_text(encoding="utf-8").splitlines()
-        self.assertTrue(text[0].startswith("@@ -7,7 "), text[0])
+        self.assertEqual(text[0], "`src/a.txt` · lines 7–13")
 
     def test_a_thread_on_a_file_the_pr_does_not_change_has_no_hunk(self):
         self.threads = [_thread("K", [_comment("why keep this?", commit=self.head),
@@ -460,7 +604,14 @@ class PrepReviewTests(PrepSandboxTestCase):
         self.assertTrue(all(m["excerpt"]["truncated"] for m in item["members"][:3]))
         self.assertIsNone(item["members"][3]["excerpt"])
         self.assertEqual(sorted(p.name for p in self.scratch.glob("excerpt-*")),
-                         ["excerpt-1-F1-m%d.diff" % n for n in (1, 2, 3)])
+                         ["excerpt-1-F1-m%d.md" % n for n in (1, 2, 3)])
+        # #277: each member renders by the same rules within `MEMBER_LINES` code lines: a new file is one Added
+        # block, cut to fit, fenced as plain text (no table entry for `.txt`), linked on the lines it shows.
+        first = Path(item["members"][0]["excerpt"]["path"]).read_text(encoding="utf-8").splitlines()
+        self.assertEqual(first, ["**Added** · `docs/m1.txt` · lines 1–12", "```text"]
+                         + ["member 1 line %d" % i for i in range(1, 13)]
+                         + ["```", "[View the change](%s)" % rt.diff_link(PR_URL, "docs/m1.txt", 1, 12),
+                            "*Cut to fit: 12 of 20 lines shown.*"])
         for member in item["members"]:
             self.assertTrue(member["link"].endswith("#diff-" + hashlib.sha256(member["path"].encode()).hexdigest()))
 
@@ -565,10 +716,10 @@ class PrepReviewTests(PrepSandboxTestCase):
                          (2, "sensitive", False))
         self.assertEqual([m["path"] for m in by_key["F3"]["members"]], ["docs/m4.txt", "docs/m3.txt"])
         self.assertEqual([m["path"] for m in by_key["F4"]["members"]], ["src/a.txt", "bin.dat"])
-        self.assertEqual([m["kind"] for m in by_key["F4"]["members"]], ["diff", "none"])
+        self.assertEqual([m["kind"] for m in by_key["F4"]["members"]], ["code", "none"])
         self.assertIsNone(by_key["F4"]["excerpt"])
         # A single-file thread keeps its one excerpt and no members.
-        self.assertEqual((by_key["F5"]["members"], by_key["F5"]["excerpt"]["kind"]), ([], "diff"))
+        self.assertEqual((by_key["F5"]["members"], by_key["F5"]["excerpt"]["kind"]), ([], "code"))
         self.assertEqual((by_key["F1"]["advisory"], by_key["F2"]["advisory"]), (True, False))
         self.assertEqual([m["path"] for m in by_key["F1"]["members"]], ["docs/m1.txt"])
 
@@ -610,6 +761,17 @@ class PrepReviewTests(PrepSandboxTestCase):
             payload, _, _ = self._build()
         self.assertTrue(payload["items"][0]["link"].endswith("#diff-" + hashlib.sha256(b"docs/m1.txt").hexdigest()))
 
+    def test_an_excerpt_labels_and_links_its_file_at_the_head_name(self):
+        # #277: the diff is read under the thread's own path, while every label and link names the file at the
+        # judged head (the rename listing's head name), as the item's own link does.
+        self.threads = [_thread("R", [self._root(1, ["plan:src/a.txt:10 — x"], rng=(10, 10))])]
+        with mock.patch.object(pr.review_threads, "rename_aliases", return_value={"src/a.txt": "lib/b.txt"}):
+            payload, _, _ = self._build()
+        text = Path(payload["items"][0]["excerpt"]["path"]).read_text(encoding="utf-8").splitlines()
+        self.assertEqual(text[0], "`lib/b.txt` · lines 7–13")
+        self.assertIn("+line 10 changed", text)
+        self.assertEqual(text[-1], "[View the change](%s)" % rt.diff_link(PR_URL, "lib/b.txt"))
+
     def test_a_file_that_is_not_utf8_reads_unread_and_the_rest_still_cut(self):
         self._git(self.worktree, "checkout", "-q", BRANCH)
         (self.worktree / "latin.txt").write_bytes(b"caf\xe9\n")
@@ -622,7 +784,7 @@ class PrepReviewTests(PrepSandboxTestCase):
         payload, _, _ = self._build()
         by_key = {i["key"]: i for i in payload["items"]}
         self.assertEqual(by_key["F1"]["excerpt"], {"path": None, "kind": "none", "reason": "unread"})
-        self.assertEqual(by_key["F2"]["excerpt"]["kind"], "diff")
+        self.assertEqual(by_key["F2"]["excerpt"]["kind"], "code")
 
     def test_two_threads_sharing_an_f_id_keep_their_own_staged_files(self):
         self.threads = [_thread("T1", [self._root(1, ["sensitive:src/a.txt"], rng=(10, 10))]),
