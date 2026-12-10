@@ -108,6 +108,7 @@ class AutoLeadContractTests(unittest.TestCase):
         self.assertIn("`auto: <the note the proposal would carry>`", flat)
         self.assertIn("**Every rule that tests what a note leads with reads past a leading `auto: `**", flat)
         self.assertIn("`auto:` is never `operator:`", flat)
+        self.assertIn("An `auto:` lead left on an edited line is read as finalisation's choice", flat)
 
     def test_the_lead_reading_rules_name_the_reading(self):
         adjudication = _flat(SKILLS / "evaluator" / "references" / "polish-adjudication.md")

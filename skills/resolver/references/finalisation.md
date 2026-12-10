@@ -137,7 +137,8 @@ further cards for the rest, each offering **Re-plan** (first, marked recommended
 After the digest, and before §4's round runs, print the **announcement** — one line in the announced-choice
 form: `Did <apply N, file N as M issues, drop N — each id with its name> because <the proposals' reasons in
 brief>; say if you'd rather <the redirect>`. The redirect names both routes: a chat reply naming ids and the
-answer before the push, and, after the push on a PR this account opened, an edit to the entry's line in the
+answer before the push, and, after the push on a ledger the evaluator trusts (this account opened the PR, or its
+author is `OWNER` / `MEMBER` / `COLLABORATOR` — `polish-ledger.md` "Rules"), an edit to the entry's line in the
 PR's `## Polish` section that changes its disposition and replaces `auto:` with `operator: <answer>`. When S5.1
 exited on **Accept current**, the announcement names the stall (and so does the first card's question when a
 card renders), so the operator weighs the taken `apply` entries against a loop that stalled; §4's revert of
@@ -218,8 +219,8 @@ becomes `applied (commit <sha>)` with that round's commit, and each security fin
 
 ## 5. Re-plan
 
-A **Re-plan** answer records `apply` with the note prefixed `operator: re-plan —`. Fix the plain **Apply
-in this PR** entries first in §4's round, except any that share a site or seam with a re-plan entry —
+A **Re-plan** answer records `apply` with the note prefixed `operator: re-plan —`. Fix the plain `apply`
+entries — taken unasked (§3) or answered **Apply in this PR** — first in §4's round, except any that share a site or seam with a re-plan entry —
 doubt means coupled, and those wait for the re-plan: each stays `apply`, its note gaining
 `waits on <re-plan id>`, and the planner's revise absorbs it with the re-plan entries. Then push at S5.2
 and take the routed playbook's **Re-route → planner** handoff to `/ctrl-freaq:planner revise #<issue>`
@@ -236,8 +237,9 @@ mode, the restaged body through `edit-pr-body` in continue mode: `applied (commi
 `group:` note), `drop` (the no-shown-cost items' included, unless the operator revived one), `apply` (a re-plan, an entry that `waits on` one, an Accept-current revert, or a late chat Apply), `apply` again for a bounded round's revert,
 `unasked` for each entry §3's `none` asked nothing about, and `open` for whatever is left (`operator: leave for evaluator` when the operator chose that).
 Each proposal §3 took unasked keeps its note led `auto:` ([`../../_shared/polish-ledger.md`](../../_shared/polish-ledger.md) "Format") —
-an `applied (commit <sha>)` one included — and an entry the operator answered, on a card or by a chat redirect,
-leads `operator: <answer>` when the answer differs from the proposal and never carries `auto:`. `auto:` never precedes
+an `applied (commit <sha>)` one included — and an entry the operator answered never carries `auto:`: on a card its
+note leads `operator: <answer>` when the answer differs from the proposal, and by a chat redirect it always does
+("A redirect before the push"), since that answer replaced a choice no one saw. `auto:` never precedes
 `no shown cost:` or `reclassified: defect`. `file`
 entries are filed after the merge by the evaluator's residual step, never here — a PR that never merges
 files nothing.

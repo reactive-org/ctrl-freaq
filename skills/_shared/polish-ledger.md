@@ -63,7 +63,9 @@ example's paths mix Python, Ruby and Swift on purpose — the format is stack-ne
   (`waits on <id>`, `reverted: <defect>`), and a taken `apply` that §4 of finalisation fixes becomes
   `applied (commit <sha>)` and keeps its `auto:` note. `auto:` is never `operator:`: only a card answer, a
   chat answer before the push, or the operator's own edit of the line writes `operator:`, and an edit
-  replaces `auto:` with `operator: <answer>`, keeping the proposer's reason. `auto:` never precedes
+  replaces `auto:` with `operator: <answer>`, keeping the proposer's reason. An `auto:` lead left on an
+  edited line is read as finalisation's choice, whatever its disposition now says (an edited `drop` is
+  re-checked at `resolver+backstop`, which costs at most one re-ask). `auto:` never precedes
   `no shown cost:`, `reclassified: defect`, `operator: leave for evaluator` or `operator: re-plan —`, and an
   `unasked` entry carries none. **Every rule that tests what a note leads with reads past a leading
   `auto: `** — an `auto: premise false at head — <why>` note leads `premise false at head` for the

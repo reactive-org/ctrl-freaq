@@ -1313,7 +1313,7 @@ class MainLoopReviewFixRoundTests(unittest.TestCase):
 
     def test_the_ledger_is_written_at_the_phase_push(self):
         self.assertIn("the `## Polish` ledger", self.flat)
-        self.assertIn("gains one entry per polish item the loop left — `open`, `drop` if no shown cost, or finalisation's answer", self.flat)
+        self.assertIn("gains one entry per polish item the loop left — `open`, `drop` if no shown cost, or finalisation's disposition (taken unasked, `auto:`, or answered)", self.flat)
         self.assertIn("`applied (commit <sha>)` on each `apply` item it fixed", self.flat)
 
     def test_settle_covers_a_verdict_that_never_approves(self):
@@ -2467,7 +2467,7 @@ class FinalisationTests(unittest.TestCase):
         self.assertLess(push.index("finalisation.md"), push.index("git -C"))
         self.assertIn("this is the phase's **only** push", push)
         # PR #71 review: "an `open` entry per item … and finalisation's answers" read as two lines per item.
-        self.assertIn("gains one entry per polish item the loop left — `open`, `drop` if no shown cost, or finalisation's answer — and "
+        self.assertIn("gains one entry per polish item the loop left — `open`, `drop` if no shown cost, or finalisation's disposition (taken unasked, `auto:`, or answered) — and "
                       "`applied (commit <sha>)`", push)
         self.assertNotIn("gains an `open` entry per polish item the loop left", push)
         ret = self.spine.split("## Return to the routed playbook", 1)[1]
@@ -2644,6 +2644,14 @@ class FinalisationTests(unittest.TestCase):
         self.assertIn("The entry's note leads `operator: <answer>`, keeps the proposer's reason, and drops `auto:`",
                       self.flat)
         self.assertIn("An entry §4's round already fixed stays `applied (commit <sha>)`", self.flat)
+        # A chat redirect always leads `operator:`, whether or not it matches the proposal; a card answer only
+        # when it differs.
+        self.assertIn("by a chat redirect it always does (\"A redirect before the push\")", self.flat)
+
+    def test_a_coupled_apply_taken_unasked_waits_on_the_re_plan(self):
+        # Round-1 review: §5's coupling rule must hold back an `apply` taken unasked, not only a card answer.
+        self.assertIn("Fix the plain `apply` entries — taken unasked (§3) or answered **Apply in this PR** — first "
+                      "in §4's round, except any that share a site or seam with a re-plan entry", self.flat)
 
     def test_a_redirect_opens_no_second_round(self):
         # Once per pass: a late Apply is recorded and pushed unfixed, never a second finalisation round.
