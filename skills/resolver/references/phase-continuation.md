@@ -553,7 +553,9 @@ request becomes changes-required notes:
 
 - **On the current phase**, or naming no phase → the next S5.1 round's input, the way a finding is, classified by the
   rubric like any item ([`review-fix-round.md`](review-fix-round.md)); a loop that has settled re-opens on it as
-  round 1 (S5.1's Reset).
+  round 1 (S5.1's Reset). The exception: on the final pass, a note naming `## Polish` ledger ids after
+  finalisation's announcement is a disposition answer, handled by [`finalisation.md`](finalisation.md) §3 ("A
+  redirect before the push") — never the next round's input, and never a Reset.
 - **On an earlier shipped phase `<P>`** → stage the notes, verbatim, to `<facts.scratch>/review-notes-<k>.md`
   (`<k>` counting this session's notes) under the heading `Review — phase <P> @ <short-sha> — changes required`,
   and post them at once:

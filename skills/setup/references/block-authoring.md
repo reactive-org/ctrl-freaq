@@ -692,7 +692,7 @@ become standing reviewer guidance.
 **The kind follows the repo-wide outcomes only**, on either basis. Two sides count: **watch for**
 (`fixed` and `deferred`) and **not a finding here** (`wrong` and `did-not-matter`). `deferred` is a
 real follow-up — an explicitly-deferred finding, a defect a continuing answer (**Accept current**,
-**Accept + defer**) left unfixed, or a ledger entry the operator chose to `file` — so the loop or the
+**Accept + defer**) left unfixed, or a ledger entry decided `file` (by the operator, or taken unasked at finalisation) — so the loop or the
 operator accepted the finding as real and kept it as work: the same evidence `fixed` carries, with the
 fix made later. Left on neither side, a class of mostly filed findings could be proposed as "not a
 finding here", suppressing in every later PR the findings the repo keeps filing. `intentional` counts

@@ -40,7 +40,7 @@ session's loaded instructions contain no other type's flow — a router plus one
   next-command block a pipeline session emits on clean exit; the only bridge between sessions.
   Under the `coordinator` (§6.8) a stage session also messages the coordinator: milestone updates,
   each of its human-readable summaries verbatim (the planner's `## Plan summary`; the resolver's
-  `## Plan summary`, Polish digest and `## Session summary`; the evaluator's verdict and merge
+  `## Plan summary`, Polish digest with finalisation's announcement of what it took, and `## Session summary`; the evaluator's verdict and merge
   plan), and a verbatim copy of its handoff. That channel copies what the stage already printed and
   carries notifications; it never carries state of its own.
 - **Gate** — an explicit decision question put to the operator.
@@ -200,7 +200,9 @@ ground these are produced by implementation step S1. Lettered items are individu
     that take none). The reviewer receives the consuming repo's own review guidance
     (`<!-- issue-resolver-review-guidance -->`, owner-written, §6.1) as context. Polish the loop leaves is
     recorded in the PR body's `## Polish` ledger
-    ([`skills/_shared/polish-ledger.md`](../skills/_shared/polish-ledger.md)) for the operator to decide. A finding whose claim would be defect-tier and which
+    ([`skills/_shared/polish-ledger.md`](../skills/_shared/polish-ledger.md)); on the final pass, before the push, the resolver's
+    finalisation takes its own recommendations for it (apply, file or drop) and announces them, asking the operator only
+    about a re-plan, and the evaluator is the backstop (#275). A finding whose claim would be defect-tier and which
     the resolver dismisses as refuted, plan-settled or of no shown cost is checked by a context-blind
     pass, and an overturned dismissal returns to the loop. On the final pass, before the push, it
     runs the security pass, which must list every changed file it read; a file left unread after one
@@ -221,7 +223,7 @@ ground these are produced by implementation step S1. Lettered items are individu
     ends the loop in a `budget` exit, else the loop settles), lists polish
     instead of fixing it, and reviews every pass at its declared level (an undeclared one at `medium`),
     with no raise: it drops the judgment; it
-    keeps the dismissal check and the operator's polish decision. `light` reviews at a script-issued
+    keeps the dismissal check and the resolver's polish triage. `light` reviews at a script-issued
     `low` that only a sensitive path changes, loops at most 2 rounds, and drops the dismissal check and
     the `Polish` card (its entries are recorded `unasked`); its security fix round is reviewed at `low`.
     A pass whose diff touches a declared sensitive path, or that changes the rigor block or the

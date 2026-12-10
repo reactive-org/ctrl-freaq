@@ -1,17 +1,18 @@
 # Polish triage — shared procedure
 
-The polish ledger's undecided entries ([`polish-ledger.md`](polish-ledger.md)) are decided by the
-operator on a `Polish` card, after a digest that shows the code behind each one. Two skills run this
-procedure, in this order on a PR's way to merge:
+The polish ledger's undecided entries ([`polish-ledger.md`](polish-ledger.md)) are decided after a digest
+that shows the code behind each one — taken as proposed and announced, or put to the operator on a
+`Polish` card. Two skills run this procedure, in this order on a PR's way to merge:
 
 - the **resolver's finalisation** (`resolver/references/finalisation.md`) — on the final pass, before the
-  phase's push, so an applied entry costs one fix round in the same session;
+  phase's push, so an applied entry costs one fix round in the same session; it takes its own proposals
+  and asks only about a re-plan, and about what an untrusted body already held (§5, #275);
 - the **evaluator's S5.5** (`evaluator/references/polish-adjudication.md`) — the backstop for whatever is
-  still undecided when the PR reaches it, before the review posts.
+  still undecided when the PR reaches it, before the review posts; it takes nothing unasked.
 
 This file is the single source of truth for the steps both share: re-check each entry at head, propose a
-disposition, group by theme, show the digest, ask, and record the answers. Each caller supplies **the entries** it triages, **the
-checkout** it reads them in, **the plan** its scope test reads, **its apply bar**, and **what follows the
+disposition, group by theme, show the digest, take or ask, and record the dispositions. Each caller supplies **the entries** it triages, **the
+checkout** it reads them in, **the plan** its scope test reads, **its apply bar**, **which proposals it takes**, and **what follows the
 answers** (its write, its route); everything else stays in its own reference.
 
 ## 1. Re-check each entry's claim at head
@@ -21,7 +22,8 @@ anchor still exists — the reviewer wrote it against an earlier diff, and a lat
 have made it false or narrower. False as written → propose `drop` with the note
 `premise false at head — <why>`; true only in part → keep the item text and put what is actually true at
 head in the note (`narrowed: <what holds>`), so a filed follow-up carries the corrected claim, not the
-reviewer's.
+reviewer's. Both notes are read past a leading `auto: ` wherever a rule tests what a note leads with
+([`polish-ledger.md`](polish-ledger.md) "Format").
 
 ## 2. Propose a disposition
 
@@ -68,7 +70,7 @@ The one proposal rule that differs by caller, because applying costs each a diff
   reasons to file.
 - **Evaluator** — the entry meets [`polish-ledger.md`](polish-ledger.md) "Apply criteria": it would be
   **actively bad to merge**. Applying there costs a soft-reject, a whole resolver session and a second
-  evaluation, and the operator has usually answered finalisation's card already.
+  evaluation, and finalisation has usually decided the ledger already.
 
 ## 3. Group by theme
 
@@ -83,7 +85,9 @@ Keep it to **at most 4 groups**, so they fit on one card: past 4, merge the smal
 proposal into one labelled `Minor — <proposal>`. **Never merge re-plan groups**: each re-plan entry names a
 different plan decision, so one answer must not cover two of them. Merging `apply` / `file` / `drop`
 always reaches one group each, so only re-plan groups can still exceed the cap; those spill to further
-cards (§5). A group of one is fine.
+cards (§5). A group of one is fine. When the caller takes some proposals and asks others (§5), only the
+asked entries form the card's groups and its tally; the taken ones are grouped in the digest under the
+announcement, and a card answer reaches a taken entry only by an override by id.
 
 Separately, give every entry proposed `file` its **filing group** — the follow-up issue it would file
 under, per [`follow-up-filing.md`](follow-up-filing.md) "Grouping" (same type, same seam, at most ~5
@@ -114,17 +118,34 @@ its ids. The digest closes with **Dropped, no shown cost** — one line per entr
 so the operator can revive one (§5): finalisation lists every `drop` whose note leads `no shown cost:`,
 in the ledger or held for this pass's S5.2 write; the evaluator lists the `open` ones §2 dropped this run.
 
-**When nothing is left to ask**, print the dropped list alone whenever it has entries — the operator
-still sees what was dropped; no card follows, and the drops stand.
+**When the triage has no entry to propose**, print the dropped list alone whenever it has entries — the operator
+still sees what was dropped; no card follows, and the drops stand. **When every proposal is taken** (§5),
+the digest prints in full, followed by the caller's announcement, and no card follows.
 
-The digest is not a gate: the card that follows is the one place the operator answers.
+The digest is not a gate: the card that follows, when one does, is the one place the operator answers on a
+card; a proposal taken without one is redirected as the caller's reference says.
 
-## 5. Ask
+## 5. Take or ask
 
-Ask a `Polish` card (`header: "Polish"`) — when the caller's `steps.polish_card` asks one: the resolver's finalisation
-at `resolver+backstop` (the `full` value) and `resolver+open-or-unfixed-apply`; at `none` the caller runs none of this
-procedure, and every undecided entry is recorded `unasked` (`polish-ledger.md` "Rules"); the evaluator per its own
-reference — whose single question offers:
+The caller says which proposals it **takes** — recorded as proposed with no card, its note led `auto:`
+(§6) — and which it **asks**. At `steps.polish_card` `none` the caller runs none of this procedure, and every
+undecided entry is recorded `unasked` (`polish-ledger.md` "Rules"). Otherwise:
+
+- **The resolver's finalisation** (at `resolver+backstop`, the `full` value, and `resolver+open-or-unfixed-apply`)
+  takes every `apply`, `file` and `drop` proposal and asks only about each **re-plan** proposal — the in-scope
+  two-intent case included, since taking one would reverse a plan decision or pick an intent, which the resolver
+  never does itself — and, when `facts.polish.dispositions_trusted` is false, every entry and `unparsed` line the
+  body already held (`polish-ledger.md` "Rules", the untrusted-body rule). An out-of-scope entry that needs an
+  intent decided is proposed `file` with the open question in its note (§2), and is taken like any `file`.
+- **The evaluator** takes none: it asks about every entry it proposed, per its own reference.
+
+**The announcement.** A caller that took proposals prints one line in the announced-choice form
+([`asking-the-user.md`](asking-the-user.md) "Consent vs judgment") after the digest: what it took, as counts
+("apply 2; file 2 as 1 issue; drop 3"), each id with its name ([`voice.md`](voice.md)), and how to redirect it —
+the caller's reference names the routes. An announced choice is never recorded as the operator's answer.
+
+**The card.** What the caller asks goes to a `Polish` card (`header: "Polish"`), whose single question offers
+(finalisation asking about re-plan proposals only skips it, below):
 
 - **Take all recommendations** — first, marked recommended; every entry takes its proposal;
 - **Review by group** — a second card asks group by group.
@@ -141,7 +162,13 @@ always named with its route** ("re-plan 1 — P2.3 goes to the planner before th
 taking it re-routes the session, so the take-all answer must not hide it. Its "Other" takes overrides by
 id ("all, but apply P1.3"), including reviving a no-shown-cost drop from the digest's dropped list — the
 revived entry takes the answer given. With only one group, skip this question and ask that group's
-question directly; that question's "Other" then takes the revivals too.
+question directly; that question's "Other" then takes the revivals too. When the asked entries are re-plan
+proposals only — finalisation on a trusted body — skip this question and ask the by-group card directly, one
+question per re-plan entry (re-plan groups are never merged, §3), the digest, the announcement and the card in
+one message.
+
+On either card, "Other" also takes an override by id for any entry the digest lists — one taken unasked
+included, and a no-shown-cost drop to revive — recorded as that entry's answer (§6).
 
 On **Review by group**, ask a second `Polish` card with one question per group — at most 4; re-plan
 groups past the cap (§3) follow on further cards, 4 questions each. The message prints one brief per question, each
@@ -177,15 +204,21 @@ its reference.
   whatever its own plan-change test says.
 - **Take all recommendations** → each entry's proposal, recorded as if answered entry by entry (a
   re-plan proposal as **Re-plan**, whose planner revise settles any open intent).
+- **Taken unasked** → each entry's proposal, its note led `auto: ` and carrying the note the proposal
+  would ([`polish-ledger.md`](polish-ledger.md) "Format"): the proposer's reason, any `premise false at head`
+  or `narrowed:` correction, a `file` entry's `group:`. Never led `operator:` — no one answered.
 
 When an answer differs from the proposal, the note leads with `operator: <answer>` and keeps the
-proposer's reason after it. Every answer is the operator's decision, so a later triage never asks about a
-decided entry again, with two exceptions the evaluator owns: an `apply` the resolver left unfixed, which
-it re-proposes so the operator can release it, and a `premise false` drop whose claim it finds holds at
-head (`premise disputed`). An `open` entry noted `operator: leave for evaluator` is the operator's answer
+proposer's reason after it. Any answer to an entry whose note leads `auto:` — matching its proposal or not —
+drops that lead: the entry is the operator's answer now, and no reader re-checks it as one no one saw. Every answer is the operator's decision, and every taken proposal the caller's,
+so a later triage never asks about a decided entry again, with three exceptions the evaluator owns: an
+`apply` the resolver left unfixed, which it re-proposes so the operator can release it; a `premise false`
+drop whose claim it finds holds at head (`premise disputed`), the lead read past `auto: `; and, at
+`resolver+backstop`, any other `auto:` drop whose reason it finds wrong at head or which meets the
+"Apply criteria" (`drop disputed`). An `open` entry noted `operator: leave for evaluator` is the operator's answer
 to wait for the evaluator: finalisation skips it. All of this holds only when
 `facts.polish.dispositions_trusted` is true: on an untrusted body no recorded disposition or note is an
-answer, so every entry is asked again and neither exception nor the skip applies (`polish-ledger.md`
+answer, so every entry is asked again and none of the exceptions, nor the skip, applies (`polish-ledger.md`
 "Rules"). The caller writes the answers once, through the single write
 path; the ledger never records a decision the operator overrode, and entries are never deleted
 ([`polish-ledger.md`](polish-ledger.md) "Rules").

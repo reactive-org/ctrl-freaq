@@ -120,6 +120,24 @@ class OutcomeTableTests(unittest.TestCase):
         self.assertEqual({k: self.by_id[k]["outcome"] for k in expected}, expected)
         self.assertEqual(self.unparsed, [])
 
+    def test_an_auto_lead_maps_like_the_disposition_it_leads(self):
+        # #275: finalisation's own proposals are recorded with an `auto:` note lead, which never precedes the
+        # `no shown cost:` / `reclassified: defect` leads this script reads, so no script change is needed.
+        polish = [
+            "- P1.1 · drop — a — x.py / f — auto: taste rather than improvement",
+            "- P1.2 · applied (commit abcdef1) — b — x.py / g — auto: in scope and clearly right",
+            "- P1.3 · file — c — x.py / h — auto: out of scope — group: helpers",
+        ]
+        lines = [
+            line("R1.1", "addressable", "ledger P1.1", tier="polish"),
+            line("R1.2", "addressable", "ledger P1.2", tier="polish"),
+            line("R1.3", "pre-existing", "ledger P1.3", tier="polish"),
+        ]
+        records, unparsed, _ = review_report.records_for_pr(pr(9, polish), [record_comment(1, lines, runs=(1, "settled"))])
+        self.assertEqual(unparsed, [])
+        self.assertEqual({r["id"]: r["outcome"] for r in records},
+                         {"R1.1": "did-not-matter", "R1.2": "fixed", "R1.3": "deferred"})
+
     def test_a_ledger_entry_a_line_names_is_counted_once(self):
         self.assertEqual(len(self.records), 15)
         ledger_only = [r for r in self.records if r["format"] == "ledger"]

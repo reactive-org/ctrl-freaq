@@ -60,6 +60,9 @@ what the decision is, what you checked and what you found, and, on a card that r
   (which issue, which heading). The operator can still redirect from that line, and is
   not stopped to rubber-stamp it. An announced choice is **never** recorded as
   `[user decision <date>]` or as the operator's answer — the operator didn't make it.
+  One recorded exception announces choices that have several options (#275): the resolver's finalisation
+  takes its own polish proposals and announces them in one line ([`polish-triage.md`](polish-triage.md) §5),
+  recording each with an `auto:` note.
 - **An operator-task card always renders.** It hands the operator something only they
   can do outside the session — a command to run elsewhere, a checkout to move, a failed
   hook to fix — with the command printed in the same message, and offers `Done` plus

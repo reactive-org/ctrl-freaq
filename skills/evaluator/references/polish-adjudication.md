@@ -9,22 +9,26 @@ It runs **after the S5 verdict and before S7's post timing**, because under an `
 APPROVE posts and merges immediately — a ledger decided after that point could not stop the merge.
 
 This step is the **backstop**. The resolver's finalisation (`resolver/references/finalisation.md`)
-already put every entry its final pass left to the operator, before the push, so a decided entry —
-`file`, `drop`, `applied`, or `apply` — is the operator's answer and is not asked about again here,
-except §1's unfixed `apply` and a `premise false` drop whose claim holds at head. An `open` entry reaching
-this step is one finalisation left undecided: an `operator: leave for evaluator` answer, polish its light
-re-review found, or a PR opened before finalisation existed.
+already decided every entry its final pass left, before the push — taking its own proposals unasked, each
+note led `auto:`, and asking the operator only about a re-plan (#275) — so a decided entry — `file`, `drop`,
+`applied`, or `apply`, the operator's answer or an `auto:` one — is not asked about again here, except
+§1's unfixed `apply`, a `premise false` drop whose claim holds at head (`premise disputed`), and, at
+`resolver+backstop`, an `auto:` drop whose reason is wrong at head or which meets the "Apply criteria"
+(`drop disputed`): no operator saw it. An `open` entry reaching this step is one finalisation left
+undecided: an `operator: leave for evaluator` answer, polish its light re-review found, or a PR opened
+before finalisation existed.
 
-All of that reads a recorded disposition as the operator's answer, which it is only when
+All of that reads a recorded disposition as decided (the operator's answer, or finalisation's `auto:` choice), which it is only when
 `facts.polish.dispositions_trusted` is true — this account opened the PR, or its author is `OWNER` /
 `MEMBER` / `COLLABORATOR` ([`../../_shared/polish-ledger.md`](../../_shared/polish-ledger.md) "Rules").
 When it is false, anyone who can edit the body could have written the ledger: every entry and every
 `unparsed` line is an `open` entry for this step, whatever its disposition or note says, and none of §1's
-unfixed-`apply` / `file` / `premise false` handling applies — none of them was the operator's answer.
+unfixed-`apply` / `file` / `premise false` / `auto:` drop handling applies — none of them was decided.
 
 Input: `facts.polish` (prep's scan of the PR body), plus `facts.plans` and `facts.dod` for the scope and
 decision checks. When `facts.polish.dispositions_trusted` is true, there is nothing to do when it is absent
-or carries no `open`, unfixed `apply`, `file`, or `premise false` `drop` entry — an `unasked` entry counting as
+or carries no `open`, unfixed `apply`, `file`, or `premise false` `drop` entry, and, at `resolver+backstop`, no
+`auto:` `drop` entry — an `unasked` entry counting as
 `open` at every `polish_card` value that asks a card ("Which entries, by `polish_card`"). When it is false, every entry
 counts as `open`, so there is nothing to do only when it carries no entry and no `unparsed` line at all — a
 ledger of planted `drop` entries is still put to the operator. A line in `facts.polish.unparsed` is rewritten into grammar by this step's
@@ -33,14 +37,14 @@ write, keeping its text; never silently dropped.
 **Which entries, by `polish_card`** (#198). `facts.rigor.steps.polish_card` (the opening prep's) sets what this step
 re-checks and asks; on `facts.rigor.full_rules` it is `full`'s value:
 
-- `resolver+backstop` — the `full` value: everything this file describes.
+- `resolver+backstop` — the `full` value: everything this file describes, the `auto:` drop re-check included.
 - `resolver+open-or-unfixed-apply` — §1 takes only the unfixed `apply` entries and the `open` ones. It re-checks no
-  `file` entry and no `premise false` drop: each keeps its recorded disposition, and `file` entries still file after
+  `file` entry, no `premise false` drop and no `auto:` drop: each keeps its recorded disposition, and `file` entries still file after
   the merge, accepting that one a later commit fixed can file a stale follow-up.
 - `none` — no card for an `open` entry: §3's write records each `open` entry and each `unparsed` line `unasked`
   ([`../../_shared/polish-ledger.md`](../../_shared/polish-ledger.md) "Rules"), with no re-check, and, as at
-  `resolver+open-or-unfixed-apply`, §1 re-checks no `file` entry and no `premise false` drop, so no `premise disputed`
-  re-proposal can raise a card. An unfixed `apply` is the exception: §1 still re-checks it and §2 still puts it to the
+  `resolver+open-or-unfixed-apply`, §1 re-checks no `file` entry, no `premise false` drop and no `auto:` drop, so no
+  `premise disputed` or `drop disputed` re-proposal can raise a card. An unfixed `apply` is the exception: §1 still re-checks it and §2 still puts it to the
   operator, so a decision made at a level that asked can still be released.
 
 At every value that asks a card, an `unasked` entry counts as `open` — it was nobody's answer. With
@@ -53,17 +57,23 @@ When `facts.polish.dispositions_trusted` is false, skip straight to the `open` e
 every `unparsed` line is one. Otherwise, first, every entry still marked `apply` — confirmed on an earlier run or at the resolver's finalisation,
 but left unfixed (an **Accept current** on its stall card, an abort). Still present at head → propose
 `apply` again and put it back in front of the operator at §2, marked
-`confirmed on a prior run, left unfixed`: skipping it would silently drop the operator's decision, and
+`confirmed on a prior run, left unfixed` — or `taken unasked at finalisation, left unfixed` when its note leads
+`auto:`: skipping it would silently drop the decision recorded (the operator's, or finalisation's taken proposal), and
 forcing it with no card would leave no way to release it once priorities change — the operator may
 re-apply, file it instead, or drop it. Gone at head → `drop` with the note
 `resolved otherwise at <short-sha>`. Next, every `file` entry — decided on an earlier run whose verdict
 sent the PR back, or at the resolver's finalisation, so still unfiled (filing runs only after the merge),
 and a later commit may have fixed it: still true at head → keep it, not asked again; gone → `drop` with
 `resolved otherwise at <short-sha>`, named in the review. Next, every `drop` whose note leads
-`premise false at head` — a claim about the code, which at finalisation the session that wrote the code
-judged: re-read its anchor at head. Still false → keep it, not asked again; the claim holds after all →
-re-propose the entry at §2, marked `premise disputed: <what holds>`. A taste drop is the operator's own
-judgement and a `reclassified: defect` drop is S4's to judge, so neither is re-checked. Then the `open`
+`premise false at head` (read past a leading `auto: `, `polish-ledger.md` "Format") — a claim about the code,
+which at finalisation the session that wrote the code judged: re-read its anchor at head. Still false → keep
+it, not asked again; the claim holds after all → re-propose the entry at §2, marked
+`premise disputed: <what holds>`. Next, at `resolver+backstop` only, every other `drop` whose note leads
+`auto:` — "no longer applies at head", or taste, which no operator saw: re-read its anchor at head. Its reason
+wrong at head, or the entry meets [`../../_shared/polish-ledger.md`](../../_shared/polish-ledger.md) "Apply
+criteria" → re-propose it at §2, marked `drop disputed: <what holds>`; otherwise keep it, not asked. A taste
+drop the operator answered is the operator's own judgement and a `reclassified: defect` drop is S4's to judge,
+so neither is re-checked. Then the `open`
 entries: run [`../../_shared/polish-triage.md`](../../_shared/polish-triage.md) §1–§2 in the workspace
 (`facts.workspace.path`, at `pr.headRefOid`), the plan from `facts.plans`, with the evaluator's apply bar:
 
@@ -95,7 +105,8 @@ file's §4, #245) takes `--root "<facts.workspace.path>" --pr-url <facts.pr.url>
 --pr-head <merge_guard.gated_head> --anchors-file "<facts.scratch>/code-links-anchors.txt"` (the anchors written
 there, never on the command line): the gated head is what the operator approves. A re-proposed `apply` joins a
 group proposed `apply` and its digest entry says it was `confirmed on a prior run, left unfixed`; in the
-digest, a re-proposed drop says `premise disputed: <what holds>`.
+digest, a re-proposed drop says `premise disputed: <what holds>` or `drop disputed: <what holds>`, and a
+re-proposed `auto:` `apply` says `taken unasked at finalisation, left unfixed`.
 
 With no **Apply in this PR** or **Re-plan** answer, the verdict stands and S7 proceeds — under `ask` to
 the `Approve PR` card, which does not carry the ledger. With one, an APPROVE becomes COMMENT (§4). On a

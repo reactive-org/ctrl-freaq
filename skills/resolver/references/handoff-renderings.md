@@ -45,8 +45,9 @@ Each stays unresolved for the human to resolve in GitHub. A run that could not r
 
 **Finalisation in the `Why:`.** When the final pass ran finalisation
 ([`finalisation.md`](finalisation.md)), the forward handoff's `Why:` names its outcome by ledger id —
-applied, filed (by group), dropped, left open for the evaluator — so whoever starts the evaluator knows
-what is already decided and what S5.5 will still ask. It names the security pass's outcome by `SEC-<n>`
+applied, filed (by group), dropped, left open for the evaluator — and says which of those dispositions it
+took unasked (`auto:`), so whoever starts the evaluator knows what is already decided, that no one saw the
+`auto:` ones, and what S5.5 will still ask. It names the security pass's outcome by `SEC-<n>`
 id the same way — fixed, dismissed — and each entry left `open` — by an **Accept current** exit, or a fix
 no round landed before the push, or a dismiss proposal recorded ` · proposed: <reason>` — which the evaluator blocks on, or that the pass did not complete
 ([`finalisation.md`](finalisation.md) §1.5); a re-route's `Why:` names those `open` ids too. A
