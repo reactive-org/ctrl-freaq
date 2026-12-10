@@ -79,7 +79,6 @@ class PolishLedgerTrustContractTests(unittest.TestCase):
         self.assertIn("the `operator: leave for evaluator` skip does not apply", flat)
 
 
-
 class PolishDispositionsContractTests(unittest.TestCase):
     """#198: the ledger's closed disposition set is the scanner's, both ways — `unasked` joined both together."""
 
@@ -89,10 +88,6 @@ class PolishDispositionsContractTests(unittest.TestCase):
         table = set(re.findall(r"^\| `([a-z]+)", section, re.MULTILINE))
         self.assertEqual(table, set(parse.POLISH_DISPOSITIONS))
         self.assertIn("unasked", table)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class AutoLeadContractTests(unittest.TestCase):
@@ -168,3 +163,7 @@ class RetiredPolishPhrasingTests(unittest.TestCase):
         section = " ".join(prd[start:prd.index("  - (f)", start)].split())
         self.assertNotIn("for the operator to decide", section)
         self.assertIn("takes its own recommendations", section)
+
+
+if __name__ == "__main__":
+    unittest.main()

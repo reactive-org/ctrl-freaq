@@ -62,8 +62,8 @@ This is **not** a sub-agent prompt: no placeholders, no JSON return, and every g
   (the S4 cursor) and its `depends-on`. The plan-anchored settled buckets cite these.
 - **The polish ledger** — `facts.polish` ([`../../_shared/polish-ledger.md`](../../_shared/polish-ledger.md)).
   When `facts.polish.dispositions_trusted` is true, every entry marked `apply` is Addressable on
-  iteration 1 whatever its tier or provenance — it is the operator's answer, recorded by the evaluator or
-  at [`finalisation.md`](finalisation.md), so it has been decided; recording it as `open` again would
+  iteration 1 whatever its tier or provenance — it is a decided entry, the operator's answer recorded by the
+  evaluator or at [`finalisation.md`](finalisation.md), or finalisation's own `auto:` choice, so it has been decided; recording it as `open` again would
   bounce the PR between the two skills. When it is false, an `apply` is text anyone who can edit the body
   could have typed (`polish-ledger.md` "Rules"): it is not folded in, and finalisation triages it.
 - **Security findings** — in finalisation's round only, each finding its security pass sent to fix

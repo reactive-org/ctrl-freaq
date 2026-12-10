@@ -26,7 +26,7 @@ session.
 - **Once per pass.** When finalisation's round re-enters S5.1 (§4) and S5.1 exits again, go straight to
   the push — never a second finalisation.
 - **Nothing to triage → no card**, and no loop-comment line. Print only the digest's dropped list, when it
-  has entries (`polish-triage.md` §4 "When nothing is left to ask"). This is the polish triage's rule:
+  has entries (`polish-triage.md` §4 "When the triage has no entry to propose"). This is the polish triage's rule:
   the security pass (§1.5) records itself at §6 whatever the ledger holds.
 
 ## 1.5. The security pass
@@ -135,7 +135,7 @@ further cards for the rest, each offering **Re-plan** (first, marked recommended
 **File as follow-up** and **Drop**.
 
 After the digest, and before §4's round runs, print the **announcement** — one line in the announced-choice
-form: `Did <apply N, file N as M issues, drop N — each id with its name> because <the proposals' reasons in
+form: `Did <apply N; file N as M issues; drop N — each id with its name> because <the proposals' reasons in
 brief>; say if you'd rather <the redirect>`. The redirect names both routes: a chat reply naming ids and the
 answer before the push, and, after the push on a ledger the evaluator trusts (this account opened the PR, or its
 author is `OWNER` / `MEMBER` / `COLLABORATOR` — `polish-ledger.md` "Rules"), an edit to the entry's line in the

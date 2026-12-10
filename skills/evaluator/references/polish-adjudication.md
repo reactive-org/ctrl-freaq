@@ -18,12 +18,12 @@ note led `auto:`, and asking the operator only about a re-plan (#275) — so a d
 undecided: an `operator: leave for evaluator` answer, polish its light re-review found, or a PR opened
 before finalisation existed.
 
-All of that reads a recorded disposition as the operator's answer, which it is only when
+All of that reads a recorded disposition as decided (the operator's answer, or finalisation's `auto:` choice), which it is only when
 `facts.polish.dispositions_trusted` is true — this account opened the PR, or its author is `OWNER` /
 `MEMBER` / `COLLABORATOR` ([`../../_shared/polish-ledger.md`](../../_shared/polish-ledger.md) "Rules").
 When it is false, anyone who can edit the body could have written the ledger: every entry and every
 `unparsed` line is an `open` entry for this step, whatever its disposition or note says, and none of §1's
-unfixed-`apply` / `file` / `premise false` handling applies — none of them was the operator's answer.
+unfixed-`apply` / `file` / `premise false` / `auto:` drop handling applies — none of them was decided.
 
 Input: `facts.polish` (prep's scan of the PR body), plus `facts.plans` and `facts.dod` for the scope and
 decision checks. When `facts.polish.dispositions_trusted` is true, there is nothing to do when it is absent

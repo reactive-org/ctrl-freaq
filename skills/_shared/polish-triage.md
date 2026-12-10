@@ -85,7 +85,9 @@ Keep it to **at most 4 groups**, so they fit on one card: past 4, merge the smal
 proposal into one labelled `Minor — <proposal>`. **Never merge re-plan groups**: each re-plan entry names a
 different plan decision, so one answer must not cover two of them. Merging `apply` / `file` / `drop`
 always reaches one group each, so only re-plan groups can still exceed the cap; those spill to further
-cards (§5). A group of one is fine.
+cards (§5). A group of one is fine. When the caller takes some proposals and asks others (§5), only the
+asked entries form the card's groups and its tally; the taken ones are grouped in the digest under the
+announcement, and a card answer reaches a taken entry only by an override by id.
 
 Separately, give every entry proposed `file` its **filing group** — the follow-up issue it would file
 under, per [`follow-up-filing.md`](follow-up-filing.md) "Grouping" (same type, same seam, at most ~5
@@ -216,7 +218,7 @@ drop whose claim it finds holds at head (`premise disputed`), the lead read past
 "Apply criteria" (`drop disputed`). An `open` entry noted `operator: leave for evaluator` is the operator's answer
 to wait for the evaluator: finalisation skips it. All of this holds only when
 `facts.polish.dispositions_trusted` is true: on an untrusted body no recorded disposition or note is an
-answer, so every entry is asked again and neither exception nor the skip applies (`polish-ledger.md`
+answer, so every entry is asked again and none of the exceptions, nor the skip, applies (`polish-ledger.md`
 "Rules"). The caller writes the answers once, through the single write
 path; the ledger never records a decision the operator overrode, and entries are never deleted
 ([`polish-ledger.md`](polish-ledger.md) "Rules").

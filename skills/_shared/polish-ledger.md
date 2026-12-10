@@ -71,7 +71,9 @@ example's paths mix Python, Ruby and Swift on purpose — the format is stack-ne
   `no shown cost:`, `reclassified: defect`, `operator: leave for evaluator` or `operator: re-plan —`, and an
   `unasked` entry carries none. **Every rule that tests what a note leads with reads past a leading
   `auto: `** — an `auto: premise false at head — <why>` note leads `premise false at head` for the
-  evaluator's re-check and [`polish-triage.md`](polish-triage.md) §6's exception.
+  evaluator's re-check and [`polish-triage.md`](polish-triage.md) §6's exception. That is a rule for the
+  prompts; `scripts/review_report.py` reads its two leads with a plain `startswith` and needs no change only
+  because `auto:` never precedes them.
 
 ## Dispositions (closed set)
 
@@ -194,7 +196,7 @@ proposes `apply` against a lower bar — in scope, true at head, clearly right
 - **An `apply` note's `intent:` is the operator's decision.** Recorded when the triage found two
   intents the plan leaves open; the resolver implements that intent and never picks one itself.
 - **Writes go through the single write path.** The resolver stages the section — finalisation's
-  answers included — into `pr.md` (fresh mode) or rewrites it with `gh_persist.py edit-pr-body`
+  dispositions included — into `pr.md` (fresh mode) or rewrites it with `gh_persist.py edit-pr-body`
   (continue mode), at its S5.2 push; the evaluator rewrites dispositions with
   `gh_persist.py edit-pr-body`. A body over the cap surfaces the existing
   `BODY_TOO_LONG` decision — one-line entries make that a practical non-issue.

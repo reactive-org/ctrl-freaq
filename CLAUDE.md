@@ -211,7 +211,7 @@ announced step, and the cores' own safety cards (`BRANCH_IN_USE`; dirty, unpushe
 `cwd_inside_target`) still render (#113). The cores act immediately, so state derivation never calls
 them. Everything that waits on the operator is a card or a one-click button, never only running
 output, and each stage relays its human-readable summaries (planner and resolver `## Plan summary`,
-the resolver's Polish digest and `## Session summary`, the evaluator's verdict and merge plan) into
+the resolver's Polish digest, with finalisation's announcement in a milestone update when no card renders, and `## Session summary`, the evaluator's verdict and merge plan) into
 the coordinator's chat verbatim (#113). For an epic, every `epic.stories[]` entry carries its own
 `stage` and `next` (#111) plus its concurrency gates (`set` and `start` / `build` / `merge` edges, with the
 reader's own result as `epic.concurrency`, read through `scripts/concurrency.py` from the epic plan's
@@ -547,7 +547,7 @@ per [architecture.md §7](docs/architecture.md)'s mapping table).
   the trusted PR and issue comments only, and `prep_evaluator` counts a `## Security review` dismissal
   that cites no review thread only on an own-account or trusted-author PR (`facts.security.dismissals_trusted`;
   a thread-cited one counts on its thread, `review_threads.py`). Both preps read the
-  `## Polish` ledger's dispositions as the operator's answers on the same terms
+  `## Polish` ledger's dispositions as decided (the operator's answers, or finalisation's `auto:` choices) on the same terms
   (`facts.polish.dispositions_trusted`, #144; the resolver's own-account only, as for its dismissals), and
   the evaluator quotes a `## Out-of-plan changes` reason into a review thread on the same terms
   (`facts.out_of_plan.reasons_trusted`, #145; the resolver's, own-account only, for a phase review's threads, #170),
