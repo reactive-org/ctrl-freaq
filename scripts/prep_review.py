@@ -571,7 +571,7 @@ def render_blocks(blocks, omitted, path, pr_url, files):
     lines it shows, its code fenced in ``path``'s language (:func:`fence_language`; a `diff` block's in `diff`) with
     its shared indentation stripped, a `[View the change](<url>)` line (:func:`change_link` on the block's ``added``
     span, the After block's for a pair; a `removed` block's names no span, so it links the file's diff), and a cut
-    note when the block was cut; after the last block, a note when hunks were ``omitted``. A pair's Before and After
+    note, in a paragraph of its own, when the block was cut; after the last block, a note when hunks were ``omitted``. A pair's Before and After
     strip the indentation both sides share, so a re-indent between them stays visible; a `diff` block strips after
     its marker column. No `@@` header prints. Blocks are separated by a blank line. Pure."""
     language = fence_language(path)
@@ -599,7 +599,8 @@ def render_blocks(blocks, omitted, path, pr_url, files):
                    + _fenced(_dedent(lines, _shared_indent(lines)), language))
         out.append(link)
         if block["cut"] is not None:
-            out.append("*Cut to fit: %d of %d lines shown.*" % block["cut"])
+            # A paragraph of its own: on the link's next line CommonMark would join the two into one.
+            out.extend(["", "*Cut to fit: %d of %d lines shown.*" % block["cut"]])
         parts.append("\n".join(out))
     if omitted:
         parts.append("*%d more change(s) in this file not shown.*" % omitted)

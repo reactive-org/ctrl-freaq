@@ -291,8 +291,9 @@ class RenderBlocksTests(unittest.TestCase):
         text = self.render(PAIR, cap=3)
         lines = text.split("\n")
         self.assertEqual(lines[0], "`a.py` · line 10")
-        self.assertEqual(lines[-1], "*Cut to fit: 3 of 8 lines shown.*")
-        self.assertEqual(lines[-2], "[View the change](%s)" % rt.diff_link(PR_URL, "a.py"))
+        # The note is a paragraph of its own, after the link: on the link's next line CommonMark would join them.
+        self.assertEqual(lines[-3:], ["[View the change](%s)" % rt.diff_link(PR_URL, "a.py"), "",
+                                      "*Cut to fit: 3 of 8 lines shown.*"])
         # A cut that kept only removed lines numbers the old side.
         removed_only = _diff(_hunk(5, 5, "-a", "-b", "-c", "+A", "+B", "+C"))
         self.assertEqual(self.render(removed_only, cap=2).split("\n")[0], "`a.py` · old lines 5–6")
@@ -498,8 +499,8 @@ class PrepReviewTests(PrepSandboxTestCase):
         self.assertEqual(security["lines"], pr.EXCERPT_LINES)
         self.assertEqual(security["lines"], len(code))
         self.assertTrue(security["truncated"])
-        self.assertTrue(text[-2].startswith("[View the change](%s/files#diff-%sR" % (PR_URL, digest)), text[-2])
-        self.assertEqual(text[-1], "*Cut to fit: 40 of 72 lines shown.*")
+        self.assertTrue(text[-3].startswith("[View the change](%s/files#diff-%sR" % (PR_URL, digest)), text[-3])
+        self.assertEqual(text[-2:], ["", "*Cut to fit: 40 of 72 lines shown.*"])
         plan = Path(items[1]["excerpt"]["path"]).read_text(encoding="utf-8").splitlines()
         # A one-line edit stays a diff, labelled on the new side, its link on the changed line.
         self.assertEqual(plan, ["`src/a.txt` · lines 7–13", "```diff", " line 7", " line 8", " line 9",
@@ -610,7 +611,7 @@ class PrepReviewTests(PrepSandboxTestCase):
         first = Path(item["members"][0]["excerpt"]["path"]).read_text(encoding="utf-8").splitlines()
         self.assertEqual(first, ["**Added** · `docs/m1.txt` · lines 1–12", "```text"]
                          + ["member 1 line %d" % i for i in range(1, 13)]
-                         + ["```", "[View the change](%s)" % rt.diff_link(PR_URL, "docs/m1.txt", 1, 12),
+                         + ["```", "[View the change](%s)" % rt.diff_link(PR_URL, "docs/m1.txt", 1, 12), "",
                             "*Cut to fit: 12 of 20 lines shown.*"])
         for member in item["members"]:
             self.assertTrue(member["link"].endswith("#diff-" + hashlib.sha256(member["path"].encode()).hexdigest()))
