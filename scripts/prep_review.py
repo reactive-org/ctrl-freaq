@@ -22,7 +22,8 @@ The target is the issue; the PR is the open PR whose head is the checkout's bran
                two captures staged (`item_captures` gives the shape), else null; `on_page` true exactly when the item's
                `id` is in `design_page.ids` (#270); `excerpt` `{path, kind: "code", lines, truncated}` — `path` the
                rendered `<scratch>/excerpt-<seq>-<key>.md`, `lines` its code lines (#277) — or
-               `{path: null, kind: "none", reason}`, null on a multi-file item and a design summary; each of `members`
+               `{path: null, kind: "none", reason}`, null on a multi-file item, a design summary and a thread with no
+               path (a comment on the PR's conversation); each of `members`
                `{path, kind, link, excerpt, elided}`, a member's file `excerpt-<seq>-<key>-m<n>.md`
     design_page  {path, ids, approve_reply_path} | null — the one design findings page (#270): `path`
                `<scratch>/compare/index.html`, `ids` the thread ids it shows in `items` order (every design item: each
