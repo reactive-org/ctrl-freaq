@@ -57,9 +57,12 @@ the evaluator does not approve while it holds.
    ```
 
    The envelope, saved to `design-states.json`, is step 5's `--design-states`. Each state's capture lands at
-   `design-record/<state-id>.<ext>`. A path reference is copied only from inside the checkout. A URL or image
-   reference is fetched from the record comment's rendered body, which is how a private repo's attachment is
-   reached: only `https` on GitHub's attachment hosts, every redirect checked, at most 20 MiB. Each state it cannot
+   `design-record/<state-id>.<ext>`. A path reference is copied only from inside the checkout. A Markdown-image
+   reference whose alt is the state id (`![<state-id>](…)`, the form the designer writes) is fetched from the one
+   image with that alt in the record comment's rendered body, which is how a private repo's attachment is reached;
+   any other URL reference, or an image when the body renders none or several with that alt, is fetched from its own
+   URL, which a private repo refuses. Either way: only `https` on GitHub's attachment hosts, every redirect checked,
+   at most 20 MiB. Each state it cannot
    stage is one `DESIGN_CAPTURE_UNAVAILABLE` notice. Any such notice is a **failed step**: stop here.
 
    **The staging is pinned to the staged record** (#206, R1.10). The comment is read again to reach its rendered

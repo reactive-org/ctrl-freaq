@@ -162,8 +162,9 @@ live in one worktree, and `workspace-close` would refuse to remove it.
 
 ## D8 — Stage, check and persist the record
 
-D8 writes the record D6 staged at `<facts.scratch>/record.md` — the body the operator approved on the page, never
-a second staging. Its shape, marker first, is the contract's:
+D8's first write takes the record D6 staged at `<facts.scratch>/record.md` — the body the operator approved on the
+page, not one staged again here (the attach branch's restages after that first post stay as written below). Its
+shape, marker first, is the contract's:
 
 ```
 <!-- ux-design:v1 -->

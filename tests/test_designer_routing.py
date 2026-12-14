@@ -68,14 +68,14 @@ README = REPO_ROOT / "README.md"
 # prep's `--adopt` (+9).
 #
 # RE-RECORDED (#279, 2026-12-14, phase 2): router 125 + revise.md 49 (the largest route; adopt.md is 42,
-# fresh.md 21) + design-spine.md 254 = 428. The growth is the approval page the issue's Definition of done
+# fresh.md 21) + design-spine.md 255 = 429. The growth is the approval page the issue's Definition of done
 # required (DoD 1, 2, 4-7): D6 now stages and checks the record before the `Approve` card, runs the pinned
 # `design_record.py page` fence with its `--repo` / `--comment-id` rule, says a prep re-run after that staging
 # sends the session back through D6, opens the page by the review walk's open-or-print rule, keeps the state list
 # and names the page in the card's question, and says a page that cannot be built never blocks the approval
-# (+31); D8 now writes the body D6 staged (+3); revise's `pending` path reaches D6's page (+2); and the router's
+# (+31); D8's first write now takes the body D6 staged (+4); revise's `pending` path reaches D6's page (+2); and the router's
 # staged-body invariant says where the record is staged and written (+1).
-DESIGNER_BAR = 428
+DESIGNER_BAR = 429
 
 sys.path.insert(0, str(SCRIPTS_DIR))
 
@@ -677,8 +677,9 @@ class ApprovalPageTests(unittest.TestCase):
         self.assertIn("A revise stages from `facts.record.body_path`", self.flat_d6)
 
     def test_d8_writes_the_body_d6_staged(self):
-        self.assertIn("D8 writes the record D6 staged at `<facts.scratch>/record.md`", self.d8)
-        self.assertIn("never a second staging", self.d8)
+        self.assertIn("D8's first write takes the record D6 staged at `<facts.scratch>/record.md`", self.d8)
+        self.assertIn("the attach branch's restages after that first post stay as written below", self.d8)
+        self.assertIn("re-run prep, restage from `facts.record.body_path` (the just-posted record)", self.d8)
         self.assertIn("Take the record as D6 staged it, with `Approval: pending`", self.d8)
         self.assertIn("Set `Approval: approved <YYYY-MM-DD>` on the record D6 staged", self.d8)
         router = " ".join(ROUTER.read_text(encoding="utf-8").split())
