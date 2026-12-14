@@ -56,7 +56,8 @@ section, with a line saying why. Its policy is :data:`APPROVAL_CSP`, which permi
 carries none: one capture per state, so no Flip or Overlay. Its style is :data:`_APPROVAL_STYLE`, the review page's
 :data:`_STYLE` plus a ``section.state`` rule, so the review page's bytes do not change. It collects no input: no
 ``<form>``, ``<input>``, ``<textarea>`` or ``<script>``. :func:`write_approval_page` removes any earlier
-``*-capture.*`` / ``index.html`` in ``out_dir`` (a symlink unlinked, never followed) before it copies and writes.
+``<seq>-capture<suffix>`` image and ``index.html`` in ``out_dir`` (a symlink unlinked, never followed), and no other
+file, before it copies and writes.
 
 Stdlib only (plus the in-repo `pipelib.limits`).
 """
@@ -446,6 +447,11 @@ def write_page(out_dir, pr_number, findings):
 # --- The approval page (#279) ---------------------------------------------------------------------------------------
 
 
+# The only image names the approval page writes, `<seq>-capture<suffix>`: its stale cleanup removes these and nothing
+# else, so a file the caller keeps in `out_dir` under another `*-capture.*` name survives a re-write.
+_APPROVAL_IMAGE_RE = re.compile(r"[1-9][0-9]*-capture(?:%s)" % "|".join(re.escape(s) for s in IMAGE_SUFFIXES))
+
+
 def _approval_seq(state):
     """A state's ``seq``: a positive int (never a bool), which names its image; anything else is a ``ValueError``."""
     seq = state.get("seq")
@@ -516,14 +522,15 @@ def write_approval_page(out_dir, issue_number, prototype, states):
     shown_ids)``, ``shown_ids`` the ``id`` of each state whose capture the page shows, in order.
 
     The page is rendered first, so a template it cannot read or fill fails before anything is written. Then every
-    earlier ``*-capture.*`` / ``index.html`` in ``out_dir`` is removed (a symlink unlinked, never followed), each shown
-    capture copied as ``<seq>-capture<suffix>``, and the page written. ``states`` is not mutated. An ``OSError`` from a
+    earlier ``<seq>-capture<suffix>`` image (the names this page writes, and only those) and ``index.html`` in
+    ``out_dir`` is removed (a symlink unlinked, never followed), each shown capture copied as
+    ``<seq>-capture<suffix>``, and the page written. ``states`` is not mutated. An ``OSError`` from a
     read, copy or write, and a ``ValueError`` from a template or a state, propagate; the caller reports them."""
     text = render_approval_page(issue_number, prototype, states)
     shown = [(state, approval_shown(state)[0]) for state in states]
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    for stale in list(out.glob("*-capture.*")) + [out / PAGE_NAME]:
+    for stale in [p for p in out.glob("*-capture.*") if _APPROVAL_IMAGE_RE.fullmatch(p.name)] + [out / PAGE_NAME]:
         if stale.is_symlink() or stale.is_file():
             stale.unlink()
     for state, name in shown:

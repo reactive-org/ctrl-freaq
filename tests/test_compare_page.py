@@ -424,14 +424,18 @@ class ApprovalPageTests(unittest.TestCase):
         self.assertIn('<p class="missing">The record has no states.</p>', text)
         self.assertNotIn('class="prototype"', text)
 
-    def test_a_re_write_removes_earlier_images_and_never_follows_a_planted_symlink(self):
+    def test_a_re_write_removes_only_its_own_earlier_images_and_never_follows_a_symlink(self):
         self.out.mkdir(parents=True)
         outside = self.tmp / "outside.txt"
         outside.write_text("keep", encoding="utf-8")
         os.symlink(outside, self.out / "1-capture.png")
         os.symlink(outside, self.out / "index.html")
         (self.out / "7-capture.gif").write_bytes(b"old")
+        (self.out / "empty-capture.png").write_bytes(b"the caller's own")
+        (self.out / "2-capture.txt").write_bytes(b"not a page image")
         self._write([self._state(staged=self.png)])
+        self.assertEqual((self.out / "empty-capture.png").read_bytes(), b"the caller's own")
+        self.assertTrue((self.out / "2-capture.txt").exists())
         self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
         self.assertFalse((self.out / "1-capture.png").is_symlink())
         self.assertEqual((self.out / "1-capture.png").read_bytes(), b"PNG")
