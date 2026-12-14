@@ -830,6 +830,268 @@ class StageCapturesTests(unittest.TestCase):
         self.assertEqual(result.stdout, "")
 
 
+
+ATTACHMENT = "https://github.com/user-attachments/assets/a1"
+
+
+class StageForPageTests(unittest.TestCase):
+    """#279: `stage_for_page` — each state's capture staged for the designer's approval page, from wherever it lives."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        base = Path(self._tmp.name)
+        self.root = base / "checkout"
+        self.scratch = base / "gh-designer-279"
+        self.out = base / "approval" / "staged"
+        _write(self.root / "prototypes" / "captures" / "loaded.png", "PNG-loaded")
+        _write(self.scratch / "empty.png", "PNG-scratch")
+        self.fetched, self.gh_calls = [], []
+
+    def _runner(self, body, html='<p><img alt="empty" src="%s"></p>' % SIGNED, returncode=0):
+        def run(argv):
+            self.gh_calls.append(argv)
+            return _Result(json.dumps({"body_html": html, "body": body}), returncode)
+        return run
+
+    def _opener(self, responses):
+        def open_(url):
+            self.fetched.append(url)
+            value = responses.get(url)
+            if isinstance(value, Exception):
+                raise value
+            if value is None:
+                raise OSError("no such URL in the fake")
+            return value
+        return open_
+
+    def _record(self, *states):
+        return {"states": [{"id": i, "description": "d %s" % i, "capture": c} for i, c in states]}
+
+    def _stage(self, *states, **kwargs):
+        kwargs.setdefault("opener", self._opener({}))
+        result, notices = design_record.stage_for_page(self._record(*states), str(self.root), str(self.out),
+                                                       **kwargs)
+        self.assertEqual(notices, [])
+        return result
+
+    def _posted(self, capture):
+        return COMPLETE.replace("![empty](https://github.com/user-attachments/assets/a1)", capture)
+
+    def test_a_scratch_absolute_path_and_a_repo_path_are_staged(self):
+        absolute = str(self.scratch / "empty.png")
+        states = self._stage(("empty", absolute), ("loaded", "prototypes/captures/loaded.png"))
+        self.assertEqual([(s["seq"], s["id"], s["description"], s["error"]) for s in states],
+                         [(1, "empty", "d empty", None), (2, "loaded", "d loaded", None)])
+        self.assertEqual((self.out / "empty.png").read_text(), "PNG-scratch")
+        self.assertEqual((self.out / "loaded.png").read_text(), "PNG-loaded")
+        self.assertEqual([s["link"] for s in states], [absolute, "prototypes/captures/loaded.png"])
+        self.assertEqual(self.gh_calls, [])
+
+    def test_a_relative_path_stays_confined_to_the_checkout(self):
+        _write(Path(self._tmp.name) / "outside.png", "secret")
+        state = self._stage(("empty", "../outside.png"))[0]
+        self.assertIsNone(state["staged_path"])
+        self.assertEqual(state["error"], "the capture path is not a file inside the checkout")
+        self.assertEqual(list(self.out.glob("empty.*")), [])
+
+    def test_an_absolute_path_that_is_not_a_small_image_file_is_refused_before_any_read(self):
+        (self.scratch / "dir.png").mkdir()
+        _write(self.scratch / "doc.pdf", "%PDF")
+        _write(self.scratch / "plain", "x")
+        cases = {str(self.scratch / "dir.png"): "the capture path is not a regular file",
+                 str(self.scratch / "absent.png"): "the capture path could not be resolved",
+                 str(self.scratch / "doc.pdf"): "the capture is a `.pdf` file, which the page does not show",
+                 str(self.scratch / "plain"): "the capture is a file with no suffix, which the page does not show"}
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(self.scratch / "pipe.png")
+            cases[str(self.scratch / "pipe.png")] = "the capture path is not a regular file"
+        for reference, error in cases.items():
+            with self.subTest(reference=reference):
+                state = self._stage(("empty", reference))[0]
+                self.assertIsNone(state["staged_path"])
+                self.assertTrue(state["error"].startswith(error), state["error"])
+                self.assertEqual(list(self.out.glob("empty.*")), [])
+        with unittest.mock.patch.object(design_record, "CAPTURE_MAX_BYTES", 3):
+            state = self._stage(("empty", str(self.scratch / "empty.png")))[0]
+        self.assertEqual(state["error"], "the capture is larger than 3 bytes")
+        self.assertEqual(list(self.out.glob("empty.*")), [])
+
+    def test_an_absolute_symlink_is_staged_from_its_target(self):
+        target = Path(self._tmp.name) / "elsewhere" / "shot.png"
+        _write(target, "PNG-elsewhere")
+        (self.scratch / "link.png").symlink_to(target)
+        state = self._stage(("empty", str(self.scratch / "link.png")))[0]
+        self.assertEqual(state["error"], None)
+        staged = Path(state["staged_path"])
+        self.assertFalse(staged.is_symlink())
+        self.assertEqual(staged.read_text(), "PNG-elsewhere")
+
+    def test_the_rendered_src_is_used_only_when_the_posted_capture_is_the_staged_one(self):
+        md = "![empty](%s)" % ATTACHMENT
+        responses = {SIGNED: _Response(b"PNG-signed", SIGNED), ATTACHMENT: _Response(b"PNG-raw", ATTACHMENT)}
+        state = self._stage(("empty", md), repo="o/r", comment_id="101", runner=self._runner(self._posted(md)),
+                            opener=self._opener(responses))[0]
+        self.assertEqual((self.fetched, Path(state["staged_path"]).read_bytes()), ([SIGNED], b"PNG-signed"))
+        self.assertEqual(state["link"], ATTACHMENT)
+        # The posted record's capture for `empty` differs from the staged one: its own URL is fetched instead.
+        self.fetched = []
+        other = "![empty](https://github.com/user-attachments/assets/z9)"
+        state = self._stage(("empty", md), repo="o/r", comment_id="101", runner=self._runner(self._posted(other)),
+                            opener=self._opener(responses))[0]
+        self.assertEqual((self.fetched, Path(state["staged_path"]).read_bytes()), ([ATTACHMENT], b"PNG-raw"))
+        # ...and when that fetch fails too, the error says why the rendered source was not used.
+        self.fetched = []
+        state = self._stage(("empty", md), repo="o/r", comment_id="101", runner=self._runner(self._posted(other)),
+                            opener=self._opener({}))[0]
+        self.assertIsNone(state["staged_path"])
+        self.assertIn("differs from the staged one", state["error"])
+
+    def test_one_comment_read_serves_every_url_state(self):
+        md = "![empty](%s)" % ATTACHMENT
+        error_url = "https://github.com/user-attachments/assets/a3"
+        states = self._stage(("empty", md), ("error", error_url), repo="o/r", comment_id="101",
+                             runner=self._runner(self._posted(md)),
+                             opener=self._opener({SIGNED: _Response(b"P1", SIGNED),
+                                                  error_url: _Response(b"P3", error_url)}))
+        self.assertEqual([s["error"] for s in states], [None, None])
+        self.assertEqual(self.gh_calls, [["gh", "api", "-H", "Accept: application/vnd.github.full+json",
+                                          "repos/o/r/issues/comments/101"]])
+        self.assertEqual(self.fetched, [SIGNED, error_url])
+
+    def test_a_failed_comment_read_falls_back_to_the_reference_url_and_names_why(self):
+        state = self._stage(("empty", ATTACHMENT), repo="o/r", comment_id="101",
+                            runner=self._runner("x", returncode=1), opener=self._opener({}))[0]
+        self.assertEqual(self.fetched, [ATTACHMENT])
+        self.assertIn("the comment could not be read", state["error"])
+
+    def test_no_comment_id_fetches_the_reference_url_with_no_gh_read(self):
+        md = "![empty](%s)" % ATTACHMENT
+        state = self._stage(("empty", md), opener=self._opener({ATTACHMENT: _Response(b"PNG", ATTACHMENT)}))[0]
+        self.assertEqual((self.gh_calls, self.fetched, state["error"]), ([], [ATTACHMENT], None))
+        self.assertEqual(Path(state["staged_path"]).name, "empty.png")
+
+    def test_no_capture_and_a_refused_fetch_are_the_state_error(self):
+        states = self._stage(("blank", "(none)"), ("empty", ""), ("evil", "https://evil.example/a.png"),
+                             ("plain", "http://github.com/a.png"))
+        self.assertEqual([s["error"] for s in states[:2]], ["the state has no capture"] * 2)
+        self.assertEqual([s["link"] for s in states[:2]], [None, None])
+        for state in states[2:]:
+            self.assertEqual(state["error"], "the capture URL is not https on an allowlisted host")
+        self.assertEqual(self.fetched, [])
+        self.assertEqual(list(self.out.iterdir()), [])
+
+    def test_a_state_id_outside_the_grammar_writes_and_removes_nothing(self):
+        self.out.mkdir(parents=True)
+        _write(self.out / "Bad.png", "keep")
+        _write(self.out / ".png", "keep")
+        for state_id in ("Bad", "", "../x", None):
+            with self.subTest(state_id=state_id):
+                state = self._stage((state_id, str(self.scratch / "empty.png")))[0]
+                self.assertEqual(state["error"], "the state id cannot name a file")
+                self.assertIsNone(state["staged_path"])
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), [".png", "Bad.png"])
+        self.assertFalse((Path(self._tmp.name) / "approval" / "x.png").exists())
+
+    def test_a_re_stage_removes_the_ids_earlier_files_and_never_follows_a_symlink(self):
+        self.out.mkdir(parents=True)
+        outside = Path(self._tmp.name) / "outside.txt"
+        outside.write_text("keep", encoding="utf-8")
+        (self.out / "empty.png").symlink_to(outside)
+        _write(self.out / "empty.gif", "old")
+        _write(self.out / "empty-other.png", "sibling")
+        state = self._stage(("empty", str(self.scratch / "empty.png")))[0]
+        self.assertEqual(state["error"], None)
+        self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
+        self.assertFalse((self.out / "empty.png").is_symlink())
+        self.assertFalse((self.out / "empty.gif").exists())
+        self.assertTrue((self.out / "empty-other.png").exists())
+
+
+class PageCliTests(unittest.TestCase):
+    """#279: `design_record.py page` — always one `ok` envelope; a page it cannot write never blocks the approval."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        base = Path(self._tmp.name)
+        self.root = base / "checkout"
+        self.out = base / "gh-designer-42" / "approval"
+        _write(self.root / "prototypes" / "weekly-summary" / "captures" / "loaded.png", "PNG-loaded")
+        _write(base / "gh-designer-42" / "empty.png", "PNG-empty")
+        self.body = (COMPLETE.replace("![empty](https://github.com/user-attachments/assets/a1)",
+                                      str(base / "gh-designer-42" / "empty.png"))
+                     .replace("https://github.com/user-attachments/assets/a3", "(none)")
+                     .replace("Approval: approved 2026-11-10", "Approval: pending"))
+        self.record = base / "gh-designer-42" / "record.md"
+        self.record.write_text(self.body, encoding="utf-8")
+
+    def _run(self, *extra, record=None):
+        argv = [str(MODULE), "page", str(record or self.record), "--out-dir", str(self.out), "--root", str(self.root)]
+        return subprocess.run(argv + list(extra), capture_output=True, encoding="utf-8", check=False)
+
+    def test_one_ok_envelope_and_the_page_on_disk(self):
+        result = self._run("--issue", "42")
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        lines = [line for line in result.stdout.splitlines() if line.strip()]
+        self.assertEqual(len(lines), 1)
+        envelope = json.loads(lines[0])
+        self.assertEqual(envelope["status"], "ok")
+        self.assertEqual(envelope["path"], str(self.out / "index.html"))
+        self.assertEqual(envelope["states"], [{"id": "empty", "shown": True, "reason": None},
+                                              {"id": "loaded", "shown": True, "reason": None},
+                                              {"id": "error", "shown": False, "reason": "the state has no capture"}])
+        self.assertEqual((envelope["shown"], envelope["unshown"], envelope["notices"]), (2, ["error"], []))
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()),
+                         ["1-capture.png", "2-capture.png", "index.html", "staged"])
+        self.assertEqual(sorted(p.name for p in (self.out / "staged").iterdir()), ["empty.png", "loaded.png"])
+        text = (self.out / "index.html").read_text(encoding="utf-8")
+        self.assertIn("<title>Design for approval — #42</title>", text)
+        self.assertIn("Capture not shown: the state has no capture.", text)
+
+    def test_an_unreadable_record_is_exit_2_with_no_envelope(self):
+        result = self._run("--issue", "42", record=Path(self._tmp.name) / "absent.md")
+        self.assertEqual((result.returncode, result.stdout.strip()), (2, ""))
+
+    def test_malformed_arguments_are_exit_2_with_no_envelope(self):
+        for extra in (["--issue", "x"], ["--issue", "0"], ["--issue", "42", "--repo", "o/r"],
+                      ["--issue", "42", "--comment-id", "101"], ["--issue", "42", "--repo", "o r", "--comment-id", "1"],
+                      ["--issue", "42", "--repo", "o/r", "--comment-id", "x"]):
+            with self.subTest(extra=extra):
+                result = self._run(*extra)
+                self.assertEqual((result.returncode, result.stdout.strip()), (2, ""))
+        self.assertFalse(self.out.exists())
+
+    def test_a_template_failure_is_ok_with_no_page_and_one_notice(self):
+        import compare_page
+
+        out = io.StringIO()
+        with unittest.mock.patch.object(compare_page, "TEMPLATE_DIR", Path(self._tmp.name) / "no-templates"), \
+                unittest.mock.patch("sys.stdout", out), self.assertRaises(SystemExit) as exit_:
+            design_record.main(["page", str(self.record), "--out-dir", str(self.out), "--root", str(self.root),
+                                "--issue", "42"])
+        self.assertEqual(exit_.exception.code, 0)
+        envelope = json.loads(out.getvalue())
+        self.assertEqual(envelope["status"], "ok")
+        self.assertIsNone(envelope["path"])
+        self.assertEqual([s["shown"] for s in envelope["states"]], [False, False, False])
+        self.assertEqual([s["reason"] for s in envelope["states"]],
+                         ["the page could not be written", "the page could not be written",
+                          "the state has no capture"])
+        self.assertEqual(envelope["unshown"], ["empty", "loaded", "error"])
+        self.assertEqual(len(envelope["notices"]), 1)
+        self.assertTrue(envelope["notices"][0].startswith(design_record.DESIGN_APPROVAL_PAGE_UNWRITTEN + ": "))
+        self.assertFalse((self.out / "index.html").exists())
+
+    def test_a_staging_directory_it_cannot_create_is_ok_with_no_page(self):
+        _write(self.out / "staged", "a file where the directory goes")
+        payload, notices = design_record.build_page(self.body, str(self.out), str(self.root), "42")
+        self.assertIsNone(payload["path"])
+        self.assertEqual(payload["shown"], 0)
+        self.assertEqual([s["reason"] for s in payload["states"]], ["the page could not be written"] * 3)
+        self.assertEqual(len(notices), 1)
+
+
 def _write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="") as fh:
@@ -988,11 +1250,11 @@ class ContractPinTests(unittest.TestCase):
 
     def test_module_is_pure_functions_plus_named_io_edges(self):
         # #204 ended the import-only status: one thin `main`. #206 added the `stage` subcommand and named I/O edges
-        # (`_IO_EDGES`): no other function calls `open`, `print`, `read_text`, `write_text`, `sys.exit` or anything
-        # that spawns a process, and the module imports no process runner at module level (the `gh` default imports
-        # `pipelib.process` inside its own body). `locate` / `read_block` read the working tree only through
-        # `config_block`, and capture staging writes bytes with `write_bytes` / `shutil.copyfile`, which this pin
-        # leaves to `StageCapturesTests`.
+        # (`_IO_EDGES`), and #279 the `page` subcommand, whose three functions add none: no other function calls
+        # `open`, `print`, `read_text`, `write_text`, `sys.exit` or anything that spawns a process, and the module
+        # imports no process runner at module level (the `gh` default imports `pipelib.process` inside its own body).
+        # `locate` / `read_block` read the working tree only through `config_block`, and capture staging writes bytes
+        # with `write_bytes` / `shutil.copyfile`, which this pin leaves to `StageCapturesTests`.
         text = MODULE.read_text(encoding="utf-8")
         self.assertTrue(text.startswith("#!/usr/bin/env python3\n"))
         tree = ast.parse(text)
@@ -1007,7 +1269,7 @@ class ContractPinTests(unittest.TestCase):
         self.assertEqual(_impure_calls(tree, allowed=_IO_EDGES), [])
         subcommands = [c.args[0].value for c in ast.walk(mains[0]) if isinstance(c, ast.Call)
                        and isinstance(c.func, ast.Attribute) and c.func.attr == "add_parser"]
-        self.assertEqual(subcommands, ["check", "stage"])
+        self.assertEqual(subcommands, ["check", "stage", "page"])
 
     def test_pin_catches_io_calls_outside_main(self):
         # Positive control for the pin above: the same walk finds a bare call and an attribute call outside

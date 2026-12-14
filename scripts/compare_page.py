@@ -1,12 +1,18 @@
-"""compare_page.py — the review walk's design findings page (#237, #270): one local HTML page for every design item a
-review walks — each design difference, design group and design summary as its own section, the approved design's
-capture and the build's side by side with a **Flip** view (the two in one frame, switched by the Flip button) and an
-**Overlay** view (the build over the record, an opacity slider 0–100%).
+"""compare_page.py — the design pages: two local HTML pages, each written by a script from templates in this repo.
 
-Import-only: ``prep_review.py`` builds one finding per design item and calls :func:`write_page` once, reporting the
-page as ``design_page`` (``{path, ids, approve_reply_path}``); the review walk opens it in the host's browser pane, or
-prints its path, and asks one card for every finding on it. The model never writes the page (CLAUDE.md "facts by
-script, meaning by model").
+- **The review walk's design findings page** (#237, #270): one page for every design item a review walks — each design
+  difference, design group and design summary as its own section, the approved design's capture and the build's side
+  by side with a **Flip** view (the two in one frame, switched by the Flip button) and an **Overlay** view (the build
+  over the record, an opacity slider 0–100%). ``prep_review.py`` builds one finding per design item and calls
+  :func:`write_page` once, reporting the page as ``design_page`` (``{path, ids, approve_reply_path}``); the review walk
+  opens it in the host's browser pane, or prints its path, and asks one card for every finding on it.
+- **The designer's approval page** (#279): one page for a staged design record, one section per agreed state with its
+  id, its description and its capture shown as an image, which the designer opens before its ``Approve`` card.
+  ``design_record.py page`` stages each state's capture and calls :func:`write_approval_page`; see "The approval page"
+  below.
+
+Import-only, composed by ``prep_review.py`` and ``design_record.py``. The model never writes either page (CLAUDE.md
+"facts by script, meaning by model").
 
 **The templates.** The page's markup lives in two repo files under :data:`TEMPLATE_DIR`:
 ``design-review-page.html`` (slots ``csp``, ``title``, ``style_html``, ``findings_html``, ``script_html``) and
@@ -37,7 +43,22 @@ on that section only. Flip is a ``<button>``, which a focused press of the space
 
 It writes only ``out_dir`` (created when missing): the images and ``index.html``, after removing any earlier
 ``*-record.*`` / ``*-build.*`` / ``index.html`` there — a symlink planted at one of those names is unlinked, never
-followed. Stdlib only (plus the in-repo `pipelib.limits`).
+followed.
+
+**The approval page** (#279) keeps every property above, from its own two templates under :data:`TEMPLATE_DIR`:
+``design-approval-page.html`` (slots ``csp``, ``title``, ``style_html``, ``prototype_html``, ``states_html``) and
+``design-approval-state.html`` (slots ``state``, ``heading``, ``description``, ``capture_html``), filled by the same
+one-pass :func:`_fill`, each rendered section a value of ``states_html``, never a template. Its inputs are a staged
+record's text (a state's id and description, the prototype line) and the staging's reasons, so every one is escaped.
+Each state's capture is copied into ``out_dir`` as ``<seq>-capture<suffix>``, from the state's ``seq`` (an int) and a
+suffix in :data:`IMAGE_SUFFIXES` only, and shown with ``<img>`` alone; a state whose capture cannot be shown keeps its
+section, with a line saying why. Its policy is :data:`APPROVAL_CSP`, which permits no script at all, because the page
+carries none: one capture per state, so no Flip or Overlay. Its style is :data:`_APPROVAL_STYLE`, the review page's
+:data:`_STYLE` plus a ``section.state`` rule, so the review page's bytes do not change. It collects no input: no
+``<form>``, ``<input>``, ``<textarea>`` or ``<script>``. :func:`write_approval_page` removes any earlier
+``*-capture.*`` / ``index.html`` in ``out_dir`` (a symlink unlinked, never followed) before it copies and writes.
+
+Stdlib only (plus the in-repo `pipelib.limits`).
 """
 
 import html
@@ -55,6 +76,8 @@ PAGE_NAME = "index.html"
 TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
 PAGE_TEMPLATE = "design-review-page.html"
 FINDING_TEMPLATE = "design-review-finding.html"
+APPROVAL_PAGE_TEMPLATE = "design-approval-page.html"
+APPROVAL_STATE_TEMPLATE = "design-approval-state.html"
 SIDES = ("record", "build")
 _SIDE_LABELS = {"record": "Approved design", "build": "Build"}
 
@@ -62,6 +85,9 @@ _SIDE_LABELS = {"record": "Approved design", "build": "Build"}
 # nothing; `file:` admits its sibling images and still no network scheme.
 CSP = ("default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
        "base-uri 'none'; form-action 'none'")
+# The approval page's policy (#279): CSP without `script-src`, so `default-src 'none'` refuses every script — the page
+# carries none. `img-src 'self' file:` for the same reason as CSP's.
+APPROVAL_CSP = "default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
 
 _STYLE = """
 :root { color-scheme: light dark; --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0;
@@ -98,6 +124,10 @@ th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vert
 th { background: var(--panel); }
 @media (max-width: 700px) { .side { grid-template-columns: 1fr; } }
 """
+
+# The approval page's style (#279): the review page's, plus its own section rule (`section.finding`'s), appended here
+# rather than added to `_STYLE` so the review page's bytes stay as they are.
+_APPROVAL_STYLE = _STYLE + "section.state { border-top: 1px solid var(--line); padding: 16px 0; }\n"
 
 # Each section binds its own controls: no element id, no document-level handler (#270).
 _SCRIPT = """
@@ -195,6 +225,13 @@ def _stem(finding):
     return "%d-%s" % (seq, key)
 
 
+def _unshown_suffix(suffix):
+    """Why a staged file with ``suffix`` (lower-cased, with its dot, or empty) is not shown: the one wording both
+    pages use."""
+    return ("the staged capture is %s, which this page does not show (it shows %s files)"
+            % ("a `%s` file" % suffix if suffix else "a file with no suffix", ", ".join(IMAGE_SUFFIXES)))
+
+
 def _sides(finding):
     """Per side, ``{name, staged_path, link, reason}``: ``name`` the image's file name on the page when its staged file
     has a suffix in :data:`IMAGE_SUFFIXES`, else ``None`` with ``reason`` saying why. Pure, and never mutates
@@ -211,8 +248,7 @@ def _sides(finding):
             if suffix in IMAGE_SUFFIXES:
                 name, reason = "%s-%s%s" % (stem, side, suffix), None
             else:
-                reason = ("the staged capture is %s, which this page does not show (it shows %s files)"
-                          % ("a `%s` file" % suffix if suffix else "a file with no suffix", ", ".join(IMAGE_SUFFIXES)))
+                reason = _unshown_suffix(suffix)
         elif not reason:
             reason = "it was not staged"
         out[side] = {"name": name, "staged_path": staged if name else None, "link": entry.get("link"),
@@ -405,3 +441,94 @@ def write_page(out_dir, pr_number, findings):
     page = out / PAGE_NAME
     page.write_text(text, encoding="utf-8")
     return str(page), [finding.get("id") for finding in findings]
+
+
+# --- The approval page (#279) ---------------------------------------------------------------------------------------
+
+
+def _approval_seq(state):
+    """A state's ``seq``: a positive int (never a bool), which names its image; anything else is a ``ValueError``."""
+    seq = state.get("seq")
+    if not isinstance(seq, int) or isinstance(seq, bool) or seq < 1:
+        raise ValueError("an approval state needs a positive int seq, got %r" % (seq,))
+    return seq
+
+
+def approval_shown(state):
+    """``(name, reason)`` for one approval-page state: ``name`` its image's file name on the page,
+    ``<seq>-capture<suffix>``, when its staged file has a suffix in :data:`IMAGE_SUFFIXES`, else ``None`` with
+    ``reason`` saying why — the staging's ``error`` when it has one. ``design_record.build_page`` reports the same
+    reason. Pure; never mutates ``state``; a bad ``seq`` is a ``ValueError``."""
+    seq = _approval_seq(state)
+    staged = state.get("staged_path")
+    if staged:
+        suffix = Path(staged).suffix.lower()
+        if suffix in IMAGE_SUFFIXES:
+            return "%d-capture%s" % (seq, suffix), None
+        return None, _unshown_suffix(suffix)
+    return None, state.get("error") or "it was not staged"
+
+
+def _approval_capture_html(state, name, reason):
+    """The capture as a figure, captioned ``Capture`` and the reference's link; or one line saying why it is not
+    shown, then the reference. Every value is escaped here (a reason can carry a URL or an exception's text)."""
+    link = _link(state.get("link"))
+    if name:
+        return ('<figure><figcaption>Capture %s</figcaption><img src="%s" alt="Capture: %s"></figure>'
+                % (link, _e(name), _e(state.get("id"))))
+    lines = ['<p class="missing">Capture not shown: %s.</p>' % _e(str(reason).rstrip("."))]
+    if link:
+        lines.append('<p class="links">%s</p>' % link)
+    return "\n".join(lines)
+
+
+def render_approval_page(issue_number, prototype, states):
+    """The approval page's HTML for ``states`` (in order), each shown image named as :func:`write_approval_page` copies
+    it. Reads the two approval templates; otherwise pure. Each state is ``{seq, id, description, staged_path, link,
+    error}``: ``seq`` its 1-based position, ``staged_path`` its staged capture or ``None``, ``link`` its capture's
+    reference target or ``None``, ``error`` why it was not staged. ``prototype`` is the record's ``Prototype:`` value or
+    ``None``. Two states with one ``seq`` are a ``ValueError``, since they would name one image."""
+    seqs = [_approval_seq(state) for state in states]
+    if len(set(seqs)) != len(seqs):
+        raise ValueError("approval states share a seq: %r" % (seqs,))
+    state_template = _template(APPROVAL_STATE_TEMPLATE)
+    sections = []
+    for state in states:
+        name, reason = approval_shown(state)
+        sections.append(_fill(state_template, {
+            "state": state.get("id"),
+            "heading": state.get("id"),
+            "description": state.get("description"),
+            "capture_html": _approval_capture_html(state, name, reason),
+        }))
+    states_html = "\n".join(sections) if sections else '<p class="missing">The record has no states.</p>'
+    return _fill(_template(APPROVAL_PAGE_TEMPLATE), {
+        "csp": APPROVAL_CSP,
+        "title": "Design for approval — #%s" % issue_number,
+        "style_html": _APPROVAL_STYLE,
+        "prototype_html": '<p class="prototype">Prototype: %s</p>' % _e(prototype) if prototype else "",
+        "states_html": states_html,
+    })
+
+
+def write_approval_page(out_dir, issue_number, prototype, states):
+    """Write the approval page's ``index.html`` in ``out_dir`` with each shown capture beside it; return ``(path,
+    shown_ids)``, ``shown_ids`` the ``id`` of each state whose capture the page shows, in order.
+
+    The page is rendered first, so a template it cannot read or fill fails before anything is written. Then every
+    earlier ``*-capture.*`` / ``index.html`` in ``out_dir`` is removed (a symlink unlinked, never followed), each shown
+    capture copied as ``<seq>-capture<suffix>``, and the page written. ``states`` is not mutated. An ``OSError`` from a
+    read, copy or write, and a ``ValueError`` from a template or a state, propagate; the caller reports them."""
+    text = render_approval_page(issue_number, prototype, states)
+    shown = [(state, approval_shown(state)[0]) for state in states]
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    for stale in list(out.glob("*-capture.*")) + [out / PAGE_NAME]:
+        if stale.is_symlink() or stale.is_file():
+            stale.unlink()
+    for state, name in shown:
+        if name:
+            shutil.copyfile(state["staged_path"], out / name)
+    page = out / PAGE_NAME
+    page.write_text(text, encoding="utf-8")
+    return str(page), [state.get("id") for state, name in shown if name]

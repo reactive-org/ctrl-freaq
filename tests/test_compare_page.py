@@ -282,5 +282,181 @@ class WritePageTests(unittest.TestCase):
                 self.assertTrue((self.out / suffix.strip(".") / ("1-F7-record" + suffix)).exists())
 
 
+
+class ApprovalPageTests(unittest.TestCase):
+    """#279: the designer's approval page — one section per agreed state, written from repo templates."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="gh-pipeline-test-approval-"))
+        self.addCleanup(shutil.rmtree, str(self.tmp), True)
+        self.staged = self.tmp / "staged"
+        self.staged.mkdir()
+        self.png = self.staged / "empty.png"
+        self.png.write_bytes(b"PNG")
+        self.svg = self.staged / "loaded.svg"
+        self.svg.write_bytes(b"<svg><script>alert(1)</script></svg>")
+        self.out = self.tmp / "out" / "approval"
+
+    def _state(self, seq=1, state_id="empty", description="nothing yet", staged=None, link=RECORD_LINK, error=None):
+        return {"seq": seq, "id": state_id, "description": description,
+                "staged_path": str(staged) if staged else None, "link": link, "error": error}
+
+    def _write(self, states, prototype="prototypes/journal.html", issue=279):
+        path, shown = cp.write_approval_page(self.out, issue, prototype, states)
+        return Path(path), shown, Path(path).read_text(encoding="utf-8")
+
+    def _section(self, text, state_id):
+        match = re.search(r'<section class="state" data-state="%s">(.*?)</section>' % re.escape(state_id), text,
+                          re.S)
+        self.assertIsNotNone(match, state_id)
+        return match.group(1)
+
+    def test_the_approval_templates_use_exactly_the_slots_the_module_fills(self):
+        page = (cp.TEMPLATE_DIR / cp.APPROVAL_PAGE_TEMPLATE).read_text(encoding="utf-8")
+        state = (cp.TEMPLATE_DIR / cp.APPROVAL_STATE_TEMPLATE).read_text(encoding="utf-8")
+        self.assertEqual(set(cp._SLOT_RE.findall(page)),
+                         {"csp", "title", "style_html", "prototype_html", "states_html"})
+        self.assertEqual(set(cp._SLOT_RE.findall(state)), {"state", "heading", "description", "capture_html"})
+        self.assertNotIn("<script", page)
+
+    def test_one_section_per_state_in_order_with_id_description_and_image(self):
+        page, shown, text = self._write([self._state(staged=self.png),
+                                         self._state(seq=2, state_id="loaded", description="three rows",
+                                                     staged=self.svg, link="prototypes/captures/loaded.svg")])
+        self.assertEqual(page, self.out / "index.html")
+        self.assertEqual(shown, ["empty", "loaded"])
+        self.assertLess(text.index('data-state="empty"'), text.index('data-state="loaded"'))
+        empty = self._section(text, "empty")
+        self.assertIn("<h2>empty</h2>", empty)
+        self.assertIn('<p class="description">nothing yet</p>', empty)
+        self.assertIn('<img src="1-capture.png" alt="Capture: empty">', empty)
+        self.assertIn("<title>Design for approval — #279</title>", text)
+        self.assertIn('<p class="prototype">Prototype: prototypes/journal.html</p>', text)
+        self.assertEqual((self.out / "1-capture.png").read_bytes(), b"PNG")
+
+    def test_every_value_is_escaped_and_never_substituted(self):
+        hostile = '<script>alert(1)</script> "q" & {{states_html}} {{title}} {{capture_html}}'
+        _page, _shown, text = self._write([self._state(state_id=hostile, description=hostile, staged=self.png,
+                                                       link=hostile)], prototype=hostile)
+        self.assertNotIn("<script>alert", text)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt; &quot;q&quot; &amp;", text)
+        for slot in ("{{states_html}}", "{{title}}", "{{capture_html}}"):
+            self.assertIn(slot, text)
+        self.assertEqual(text.count("<title>"), 1)
+        self.assertEqual(text.count("<h1>"), 1)
+
+    def test_an_unshown_reason_is_escaped(self):
+        _page, _shown, text = self._write([self._state(error="fetch of <img src=x onerror=alert(1)> failed")])
+        self.assertNotIn("<img src=x", text)
+        self.assertIn("Capture not shown: fetch of &lt;img src=x onerror=alert(1)&gt; failed.", text)
+
+    def test_the_policy_permits_no_script_and_the_page_collects_no_input(self):
+        _page, _shown, text = self._write([self._state(staged=self.png)])
+        self.assertNotIn("script-src", cp.APPROVAL_CSP)
+        self.assertIn("default-src 'none'", cp.APPROVAL_CSP)
+        self.assertIn('<meta http-equiv="Content-Security-Policy" content="%s">'
+                      % cp.APPROVAL_CSP.replace("'", "&#x27;"), text)
+        for banned in ("<script", "<form", "<input", "<textarea"):
+            with self.subTest(element=banned):
+                self.assertNotIn(banned, text)
+
+    def test_images_are_named_from_seq_never_from_the_state_id(self):
+        before = sorted(str(p.relative_to(self.tmp)) for p in self.tmp.rglob("*"))
+        _page, shown, _text = self._write([self._state(state_id="../x", staged=self.png)])
+        self.assertEqual(shown, ["../x"])
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["1-capture.png", "index.html"])
+        added = set(str(p.relative_to(self.tmp)) for p in self.tmp.rglob("*")) - set(before)
+        self.assertTrue(all(a.startswith("out") for a in added), added)
+        self.assertFalse((self.tmp / "out" / "x").exists())
+        for seq in (0, "1", True, None):
+            with self.subTest(seq=seq), self.assertRaises(ValueError):
+                cp.render_approval_page(279, None, [self._state(seq=seq)])
+        with self.assertRaises(ValueError):
+            cp.render_approval_page(279, None, [self._state(), self._state(state_id="loaded")])
+
+    def test_an_svg_is_shown_only_through_img(self):
+        _page, _shown, text = self._write([self._state(staged=self.svg)])
+        self.assertIn('<img src="1-capture.svg"', text)
+        self.assertNotIn("<svg", text)
+        self.assertNotIn("alert(1)", text)
+
+    def test_only_an_https_link_is_an_anchor(self):
+        _page, _shown, text = self._write([
+            self._state(staged=self.png),
+            self._state(seq=2, state_id="local", staged=self.png, link="/tmp/gh-designer-279/loaded.png"),
+            self._state(seq=3, state_id="js", staged=self.png, link="javascript:alert(1)"),
+        ])
+        self.assertEqual(re.findall(r'href="([^"]*)"', text), [RECORD_LINK])
+        self.assertIn('<span class="link">/tmp/gh-designer-279/loaded.png</span>', self._section(text, "local"))
+        self.assertIn('<span class="link">javascript:alert(1)</span>', self._section(text, "js"))
+        self.assertEqual(re.findall(r'src="(?:https?:)?//', text), [])
+
+    def test_an_unshowable_capture_keeps_its_section_with_a_reason(self):
+        pdf = self.staged / "error.pdf"
+        pdf.write_bytes(b"%PDF")
+        _page, shown, text = self._write([
+            self._state(state_id="error", description="the save failed", staged=pdf),
+            self._state(seq=2, state_id="offline", description="no network", error="the capture could not be "
+                        "fetched (HTTP Error 404: Not Found)", link="https://github.com/user-attachments/assets/z"),
+            self._state(seq=3, state_id="blank", description="nothing", link=None,
+                        error="the state has no capture."),
+        ])
+        self.assertEqual(shown, [])
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["index.html"])
+        error = self._section(text, "error")
+        self.assertIn('<p class="description">the save failed</p>', error)
+        self.assertIn("Capture not shown: the staged capture is a `.pdf` file", error)
+        self.assertNotIn("<img", error)
+        offline = self._section(text, "offline")
+        self.assertIn("Capture not shown: the capture could not be fetched (HTTP Error 404: Not Found).", offline)
+        self.assertIn('<a href="https://github.com/user-attachments/assets/z"', offline)
+        blank = self._section(text, "blank")
+        self.assertIn("Capture not shown: the state has no capture.</p>", blank)
+        self.assertNotIn("..", blank)
+        self.assertEqual(cp.approval_shown(self._state(staged=pdf))[1],
+                         "the staged capture is a `.pdf` file, which this page does not show (it shows %s files)"
+                         % ", ".join(cp.IMAGE_SUFFIXES))
+        self.assertEqual(cp.approval_shown(self._state())[1], "it was not staged")
+
+    def test_a_record_with_no_states_says_so(self):
+        _page, shown, text = self._write([], prototype=None)
+        self.assertEqual(shown, [])
+        self.assertIn('<p class="missing">The record has no states.</p>', text)
+        self.assertNotIn('class="prototype"', text)
+
+    def test_a_re_write_removes_earlier_images_and_never_follows_a_planted_symlink(self):
+        self.out.mkdir(parents=True)
+        outside = self.tmp / "outside.txt"
+        outside.write_text("keep", encoding="utf-8")
+        os.symlink(outside, self.out / "1-capture.png")
+        os.symlink(outside, self.out / "index.html")
+        (self.out / "7-capture.gif").write_bytes(b"old")
+        self._write([self._state(staged=self.png)])
+        self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
+        self.assertFalse((self.out / "1-capture.png").is_symlink())
+        self.assertEqual((self.out / "1-capture.png").read_bytes(), b"PNG")
+        self.assertFalse((self.out / "index.html").is_symlink())
+        self.assertFalse((self.out / "7-capture.gif").exists())
+
+    def test_an_unreadable_template_fails_before_anything_is_written(self):
+        with mock.patch.object(cp, "TEMPLATE_DIR", self.tmp / "missing"):
+            with self.assertRaises(OSError):
+                cp.write_approval_page(self.out, 279, None, [self._state(staged=self.png)])
+        self.assertFalse(self.out.exists())
+
+    def test_returns_only_the_shown_ids_and_never_mutates_its_input(self):
+        states = [self._state(staged=self.png), self._state(seq=2, state_id="loaded", error="no capture")]
+        before = copy.deepcopy(states)
+        _page, shown, _text = self._write(states)
+        self.assertEqual(shown, ["empty"])
+        self.assertEqual(states, before)
+
+    def test_the_review_page_style_and_policy_are_unchanged(self):
+        # The approval page's rule is appended to its own style, never to the review page's (#279's announced choice).
+        self.assertNotIn("section.state", cp._STYLE)
+        self.assertTrue(cp._APPROVAL_STYLE.startswith(cp._STYLE))
+        self.assertIn("script-src 'unsafe-inline'", cp.CSP)
+
+
 if __name__ == "__main__":
     unittest.main()

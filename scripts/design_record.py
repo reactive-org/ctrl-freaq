@@ -31,10 +31,12 @@ never the comment's text, URL or author.
 
 Stdlib-only pure functions plus a thin CLI (architecture.md §2's pure-core pattern): no function but
 :func:`main` prints, exits or raises on malformed input, and the only I/O outside it is named — :func:`read_and_stage`
-writes the staged record body, :func:`list_existing` and :func:`existing_fact` (#227) read the checkout with ``git``, and :func:`stage_captures` (#206) reads one comment with ``gh`` and fetches its
+writes the staged record body, :func:`list_existing` and :func:`existing_fact` (#227) read the checkout with ``git``, and :func:`stage_captures` (#206) and :func:`stage_for_page` (#279) read one comment with ``gh`` and fetch its
 captures, through injectable defaults the offline suite replaces. ``check <body_path>``
 runs :func:`parse_record` over a staged record for a writer's pre-post check (#204) — always ``ok``, its
-payload :func:`parse_record`'s dict; an unreadable path is exit 2. ``prep_setup.py`` composes :func:`locate`
+payload :func:`parse_record`'s dict; an unreadable path is exit 2. ``page <body_path>`` (#279) stages that record's
+captures and writes the designer's approval page from it (:func:`build_page`, composing ``compare_page``), so the
+operator approves the captures each state line will post — always ``ok``. ``prep_setup.py`` composes :func:`locate`
 and :func:`read_block` for setup's re-ingest base (#203); ``prep_designer.py`` composes :func:`read_and_stage`
 (staging at its own ``record.md``), :func:`read_block` (#204) and :func:`existing_fact` (#227), and the planner, resolver, evaluator and review preps compose
 :func:`read_and_stage`, :func:`read_block` and :func:`design_fact` into ``facts.design`` (#205, #206), as the preps compose ``delivery_log`` and
@@ -95,6 +97,7 @@ from pipelib import atomic  # noqa: E402
 from pipelib.decisions import MARKER_AMBIGUOUS, needs_decision  # noqa: E402
 from pipelib.envelope import EXIT_OK, EXIT_USAGE_ERROR, emit_ok  # noqa: E402
 from pipelib.hashing import sha256_hex  # noqa: E402
+from pipelib.limits import ATTACH_IMAGE_TYPES  # noqa: E402
 from pipelib.trust import partition_trusted, untrusted_notice  # noqa: E402
 
 # The record's marker: the body's first line, and nowhere else. Contract token.
@@ -178,6 +181,9 @@ CAPTURE_MAX_BYTES = 20 * 1024 * 1024
 # The one notice a failed capture is (a state whose capture could not be staged): never a hard exit, and never a
 # pass — any one is a failed step (`skills/_shared/design-check.md` step 1), so the check holds and nothing is compared.
 DESIGN_CAPTURE_UNAVAILABLE = "DESIGN_CAPTURE_UNAVAILABLE"
+# The `page` subcommand's one notice (#279): the approval page could not be written. Never a hard exit — a page that
+# cannot be built never blocks the approval (the designer prints the state list and asks its card as before).
+DESIGN_APPROVAL_PAGE_UNWRITTEN = "DESIGN_APPROVAL_PAGE_UNWRITTEN"
 _MAX_REDIRECTS = 5
 _CONTENT_TYPE_SUFFIX = {
     "image/png": ".png",
@@ -1229,15 +1235,160 @@ def stage_captures(repo, comment_id, record, root, out_dir, runner=None, opener=
             "fingerprint": expected}, notices
 
 
+def copy_local_capture(reference, target_stem):
+    """``(staged_path, error)``: a capture named by a local absolute path, copied to ``target_stem`` plus the
+    reference's suffix (#279). The checks run in this order, each before anything is read: the reference's suffix is
+    one of ``pipelib.limits.ATTACH_IMAGE_TYPES``; its real path (``resolve(strict=True)``, symlinks followed) is a
+    regular file, so a directory, FIFO or device is refused; it is no larger than :data:`CAPTURE_MAX_BYTES`. Wherever
+    it lives, it is copied once those hold: the designer's write attaches, and so uploads, exactly the absolute path a
+    state line names, so reading it into a local page exposes nothing the post does not."""
+    suffix = Path(reference).suffix.lower()
+    if suffix[1:] not in ATTACH_IMAGE_TYPES:
+        return None, ("the capture is %s, which the page does not show"
+                      % ("a `%s` file" % suffix if suffix else "a file with no suffix"))
+    try:
+        source = Path(reference).resolve(strict=True)
+    except (OSError, RuntimeError, ValueError) as exc:
+        return None, "the capture path could not be resolved (%s)" % exc
+    try:
+        if not source.is_file():
+            return None, "the capture path is not a regular file"
+        if source.stat().st_size > CAPTURE_MAX_BYTES:
+            return None, "the capture is larger than %d bytes" % CAPTURE_MAX_BYTES
+        target = target_stem.with_name(target_stem.name + suffix)
+        shutil.copyfile(source, target)
+    except OSError as exc:
+        return None, "the capture could not be copied (%s)" % exc
+    return str(target), None
+
+
+def stage_for_page(record, root, out_dir, repo=None, comment_id=None, runner=None, opener=None):
+    """Stage each state's capture for the designer's approval page (#279): ``(states, notices)``.
+
+    ``record`` is :func:`parse_record`'s dict of the record as it will post. Each state's capture is written to
+    ``<out_dir>/<state-id><suffix>``, after that id's earlier ``<state-id>.*`` files are removed; a state id outside
+    the record grammar names no file, so it is ``"the state id cannot name a file"`` with nothing written or removed.
+    The reference (a Markdown image read through its target) chooses the source:
+
+    - empty or ``(none)`` → ``"the state has no capture"``;
+    - a URL → fetched by :func:`stage_fetched`, under :func:`fetch_capture`'s allowlist, redirect checks and size cap;
+    - a local absolute path → :func:`copy_local_capture`;
+    - any other path → :func:`copy_capture`, confined to the checkout ``root``.
+
+    **The per-state pin.** With ``repo`` and ``comment_id`` (the posted record's comment), one :func:`comment_read` is
+    made, lazily and at most once, for the signed ``src`` a private repo serves only through the rendered body. A URL
+    state uses its rendered ``src`` only when the posted record's same-id state carries the same capture reference;
+    otherwise, or when the read failed, it fetches its own reference URL, and a failure there names why the rendered
+    source was not used. Unlike :func:`stage_captures`' whole-record pin, a revise that re-captured one state keeps
+    every unchanged state's rendered source.
+
+    ``states`` is ``[{seq, id, description, staged_path, link, error}]`` in record order, ``seq`` 1-based, ``link`` the
+    capture's reference target (``None`` with no capture) and ``error`` why it was not staged — the page shows each
+    failure on its state, so ``notices`` stays empty. ``runner`` and ``opener`` are injectable for the offline suite;
+    no credential is ever sent with a capture fetch."""
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    posted = {"read": False, "sources": {}, "captures": {}, "error": None}
+
+    def posted_record():
+        if not posted["read"]:
+            posted["read"] = True
+            body, body_html, error = comment_read(repo, "issues/comments/%s" % comment_id, runner)
+            if error is None and body is None:
+                error = "the record comment's source could not be read, so its rendered images were not used"
+            if error is None:
+                posted["sources"] = image_sources(body_html)
+                for state in parse_record(body)["states"]:
+                    posted["captures"].setdefault(state.get("id"), (state.get("capture") or "").strip())
+            posted["error"] = error
+        return posted
+
+    states = []
+    for seq, state in enumerate((record or {}).get("states") or [], start=1):
+        state_id = state.get("id")
+        reference = (state.get("capture") or "").strip()
+        if reference == NO_CAPTURE:
+            reference = ""
+        image = MARKDOWN_IMAGE_RE.match(reference)
+        target = (image.group(1) if image else reference) or None
+        entry = {"seq": seq, "id": state_id, "description": state.get("description"), "staged_path": None,
+                 "link": target, "error": None}
+        states.append(entry)
+        if not isinstance(state_id, str) or not re.fullmatch(_STATE_ID, state_id):
+            entry["error"] = "the state id cannot name a file"
+            continue
+        for stale in out.glob(state_id + ".*"):
+            if stale.is_symlink() or stale.is_file():
+                stale.unlink()
+        if target is None:
+            entry["error"] = "the state has no capture"
+        elif re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", target):
+            url, source_error = target, None
+            if repo and comment_id:
+                seen = posted_record()
+                if seen["error"] is not None:
+                    source_error = seen["error"]
+                elif seen["captures"].get(state_id) != reference:
+                    source_error = ("the posted record's capture for this state differs from the staged one, so its "
+                                    "rendered image was not used")
+                else:
+                    url = seen["sources"].get(state_id) or target
+            entry["staged_path"], entry["error"] = stage_fetched(url, target, source_error, out, state_id, opener)
+        elif Path(target).is_absolute():
+            entry["staged_path"], entry["error"] = copy_local_capture(target, out / state_id)
+        else:
+            entry["staged_path"], entry["error"] = copy_capture(root, target, out / state_id)
+    return states, []
+
+
+def build_page(body, out_dir, root, issue, repo=None, comment_id=None, runner=None, opener=None):
+    """The ``page`` subcommand's pure core (#279): ``(payload, notices)`` for the staged record ``body``.
+
+    Stages each state's capture into ``<out_dir>/staged/`` (:func:`stage_for_page`) and writes the approval page into
+    ``out_dir`` (``compare_page.write_approval_page``, imported here so the record readers the other preps compose
+    never load it). ``payload`` is ``{path, states: [{id, shown, reason}], shown, unshown}``: ``path`` the page,
+    ``shown`` a count, ``unshown`` the ids the page does not show, ``reason`` why (``None`` when shown). An ``OSError``
+    while staging or writing, or a ``ValueError`` from a template, gives ``path: None``, every ``shown`` false, each
+    ``reason`` the state's staging error or ``"the page could not be written"``, and one
+    :data:`DESIGN_APPROVAL_PAGE_UNWRITTEN` notice — never a hard exit, since a page that cannot be built never blocks
+    the approval."""
+    import compare_page  # imported here: only the page subcommand needs it
+
+    record = parse_record(body)
+    out = Path(out_dir)
+    states = [{"seq": seq, "id": state.get("id"), "error": None}
+              for seq, state in enumerate(record["states"], start=1)]
+    try:
+        states, notices = stage_for_page(record, root, out / "staged", repo, comment_id, runner, opener)
+        path, _shown_ids = compare_page.write_approval_page(out, issue, record.get("prototype"), states)
+    except (OSError, ValueError) as exc:
+        rows = [{"id": state.get("id"), "shown": False,
+                 "reason": state.get("error") or "the page could not be written"} for state in states]
+        return ({"path": None, "states": rows, "shown": 0, "unshown": [row["id"] for row in rows]},
+                ["%s: the approval page could not be written (%s); print the state list instead"
+                 % (DESIGN_APPROVAL_PAGE_UNWRITTEN, exc)])
+    rows = []
+    for state in states:
+        name, reason = compare_page.approval_shown(state)
+        rows.append({"id": state.get("id"), "shown": name is not None, "reason": reason})
+    return ({"path": path, "states": rows, "shown": sum(1 for row in rows if row["shown"]),
+             "unshown": [row["id"] for row in rows if not row["shown"]]}, notices)
+
+
 def main(argv):
     """The CLI. ``check <body_path>`` — :func:`parse_record` over a staged record, emitted as one ``ok``
     envelope whatever it finds (a finding is fixed in the staged body, never a gate). ``stage <owner/repo>
     --comment-id <id> --record <body_path> --root <checkout> --out <dir>`` (#206) — :func:`stage_captures` over
     the staged record (``facts.design.record.body_path`` / ``comment_id``), pinned to that body's fingerprint, one
-    ``ok`` envelope whose notices name every state it could not stage. A missing subcommand or an unreadable path is a usage error (exit 2, no
-    envelope)."""
+    ``ok`` envelope whose notices name every state it could not stage. ``page <body_path> --out-dir <dir> --root
+    <checkout> --issue <N> [--repo <owner/repo> --comment-id <id>]`` (#279) — :func:`build_page` over the record the
+    designer staged, writing its approval page into ``--out-dir``; ``--repo`` and ``--comment-id`` (the posted record's
+    comment, on a revise) come together or not at all. Always one ``ok`` envelope; a page it could not write is
+    ``path: null`` and a :data:`DESIGN_APPROVAL_PAGE_UNWRITTEN` notice. A missing subcommand, a malformed argument or an
+    unreadable path is a usage error (exit 2, no envelope)."""
     parser = argparse.ArgumentParser(
-        prog="design_record.py", description="Check a staged design record, or stage its captures."
+        prog="design_record.py",
+        description="Check a staged design record, stage its captures, or write its approval page.",
     )
     sub = parser.add_subparsers(dest="subcommand")
     p_check = sub.add_parser("check")
@@ -1248,11 +1399,26 @@ def main(argv):
     p_stage.add_argument("--record", required=True, help="facts.design.record.body_path")
     p_stage.add_argument("--root", required=True, help="the checkout a path capture is copied from")
     p_stage.add_argument("--out", required=True, help="the directory the captures are staged in")
+    p_page = sub.add_parser("page")
+    p_page.add_argument("body_path", help="the record the designer staged (<facts.scratch>/record.md)")
+    p_page.add_argument("--out-dir", required=True, help="the directory the page and its images are written in")
+    p_page.add_argument("--root", required=True, help="the checkout a repo-path capture is copied from")
+    p_page.add_argument("--issue", required=True, help="the issue number, for the page's title")
+    p_page.add_argument("--repo", help="owner/repo, with --comment-id, when a record is already posted")
+    p_page.add_argument("--comment-id", help="the posted record's REST id, with --repo")
     args = parser.parse_args(argv)
-    if args.subcommand not in ("check", "stage"):
+    if args.subcommand not in ("check", "stage", "page"):
         parser.print_usage(sys.stderr)
         sys.exit(EXIT_USAGE_ERROR)
-    path = args.body_path if args.subcommand == "check" else args.record
+    if args.subcommand == "page":
+        if not re.fullmatch(r"[1-9][0-9]*", args.issue):
+            parser.error("page expects a numeric --issue")
+        if (args.repo is None) != (args.comment_id is None):
+            parser.error("page expects --repo and --comment-id together, or neither")
+        if args.repo is not None and (not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repo)
+                                      or not re.fullmatch(r"[1-9][0-9]*", args.comment_id)):
+            parser.error("page expects <owner/repo> and a numeric --comment-id")
+    path = args.record if args.subcommand == "stage" else args.body_path
     try:
         body = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
@@ -1260,6 +1426,10 @@ def main(argv):
         sys.exit(EXIT_USAGE_ERROR)
     if args.subcommand == "check":
         emit_ok(payload=parse_record(body))
+        sys.exit(EXIT_OK)
+    if args.subcommand == "page":
+        payload, notices = build_page(body, args.out_dir, args.root, args.issue, args.repo, args.comment_id)
+        emit_ok(payload=payload, notices=notices)
         sys.exit(EXIT_OK)
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repo) or not re.fullmatch(r"[1-9][0-9]*",
                                                                                            args.comment_id):
