@@ -104,9 +104,42 @@ Capture every agreed state as the block says:
 
 ## D6 — Approval
 
-Once **every** agreed state has a capture, print the state list — each id, its description and its capture
-— in the same message as the consent card (`header: "Approve"`), before it, as its supporting block, which the question names: **Approve** / **Keep iterating** (back to D3 with the
-operator's notes). Nothing posts before **Approve**. An operator who stops before answering it gets no
+Once **every** agreed state has a capture, show the operator the record as it will post, then ask (#279):
+
+1. **Stage the record.** Write `<facts.scratch>/record.md` in D8's contract shape with `Approval: pending`. A
+   revise stages from `facts.record.body_path`, the posted body with GitHub's attachment URLs, and changes only what
+   the operator changed; a D6 after **Keep iterating** starts from the file as D6 last staged it, so unchanged states
+   keep their posted captures. Run `${CLAUDE_PLUGIN_ROOT}/scripts/design_record.py check "<facts.scratch>/record.md"`
+   and fix any finding in the staged body. The page below is built from this file and D8's first write posts it, so
+   nothing edits it between the page and the card's answer: a change the operator asks for then goes back through
+   **Keep iterating**. A prep re-run between this staging and D8's first write (a resumed session) overwrites or
+   removes the file, so it sends the session back through D6, which restages and rebuilds the page before the card
+   is answered.
+2. **Build the page** from the staged record:
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/scripts/design_record.py page "<facts.scratch>/record.md" --out-dir "<facts.scratch>/approval" \
+     --root "<facts.workspace.path>" --issue <N> [--repo <owner/repo> --comment-id <facts.record.comment_id>]
+   ```
+
+   Pass the `--repo <owner/repo> --comment-id <facts.record.comment_id>` pair whenever `facts.record.present` is
+   true (a revise, and revise's `pending` path), so a capture already posted as an attachment is read from the signed
+   image a private repo serves only through the posted comment; omit it on a fresh or adopt run. The script writes
+   one page with a section per state, and the images beside it, from a template kept in this repo: never write or
+   edit the page yourself. A state whose capture the page cannot show (`shown: false`) keeps its section, with a line
+   saying why (its `reason`).
+3. **Open the page** once: `file://<path>` with the host's browser pane tool when the session has one, then print
+   the path with one line saying to open it in their own browser if the captures do not show; with no such tool,
+   or when the call fails or is refused, print the path and go on. A non-zero exit or `path: null` is one line
+   saying the page could not be built, with its reason (stderr's on a non-zero exit, which emits no envelope; the
+   `DESIGN_APPROVAL_PAGE_UNWRITTEN` notice's on `path: null`): a page that cannot be built never blocks the approval.
+4. **Ask.** Print the state list — each id, its description and its capture — in the same message as the consent card (`header: "Approve"`), before it, as its supporting block, which the question names. The question also names
+   the page in one line, `The approval page is open in the browser pane.` or, when it was not opened,
+   `The approval page is at <path>.` (no such line when no page was built): **Approve** / **Keep iterating** (back
+   to D3 with the operator's notes; the next D6 restages the record and rebuilds the page over the same
+   `--out-dir` before the card is asked again).
+
+Nothing posts before **Approve**. An operator who stops before answering it gets no
 record and no handoff: print one line naming where the prototype is, and that re-running
 `/ctrl-freaq:designer #<N>` picks it up.
 
@@ -129,7 +162,9 @@ live in one worktree, and `workspace-close` would refuse to remove it.
 
 ## D8 — Stage, check and persist the record
 
-Stage the record to `<facts.scratch>/record.md` in the contract's shape, marker first:
+D8's first write takes the record D6 staged at `<facts.scratch>/record.md` — the body the operator approved on the
+page, not one staged again here (the attach branch's restages after that first post stay as written below). Its
+shape, marker first, is the contract's:
 
 ```
 <!-- ux-design:v1 -->
@@ -157,7 +192,7 @@ approved record never holds a capture path that did not upload (`--attach` can l
 ends before D9, so its stop line also lists the conventions noted in D3–D6 as not offered: the operator states
 them again in the re-run, which offers them at its own D9.
 
-- **Captures to attach.** Stage the record with `Approval: pending`, check, and post it with one `--attach`
+- **Captures to attach.** Take the record as D6 staged it, with `Approval: pending`, check, and post it with one `--attach`
   per capture, adding `--delete-marker-id <facts.record.comment_id>` when a record exists (post before
   delete, so the issue is never without one):
 
@@ -187,9 +222,9 @@ them again in the re-run, which offers them at its own D9.
   ```
 
 - **No capture to attach** (every capture stored where the block says, or a revise that keeps the posted
-  ones). Stage the approved record directly, check, and write it once — `comment … issue <N>` with no
-  record, `edit-comment <facts.record.comment_id>` on a revise. A revise stages from
-  `facts.record.body_path`, the posted body with GitHub's attachment URLs, and changes only what the operator
+  ones). Set `Approval: approved <YYYY-MM-DD>` on the record D6 staged, check, and write it once —
+  `comment … issue <N>` with no record, `edit-comment <facts.record.comment_id>` on a revise. A revise stages from
+  `facts.record.body_path` at D6, the posted body with GitHub's attachment URLs, and changes only what the operator
   changed: a record rebuilt from local copies would write local capture paths over those URLs. A capture that
   names a local absolute path is a capture to attach, so the record takes the branch above.
 

@@ -95,7 +95,8 @@ No route override: the mode is the record's presence, else the `--adopt` the ses
   posts** (spine D7), so `Prototype:` names a branch and path every later checkout can read.
 - **Staged-body writes, checked first.** Every record write goes through
   `${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py` with the body staged at `<facts.scratch>/record.md` and passed
-  by **path**, and every staged record runs
+  by **path** — staged at spine D6, where the approval page is built from it before the `Approve` card, for
+  D8's first write (spine D8 says when its attach branch restages) — and every staged record runs
   `${CLAUDE_PLUGIN_ROOT}/scripts/design_record.py check <facts.scratch>/record.md` immediately before the
   write. `Approval: approved` is only ever written by a write that carries no `--attach` (spine D8). A zero
   exit with a URL is self-confirming; never re-read it to verify — a prep re-run after an attach post only

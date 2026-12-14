@@ -524,6 +524,17 @@ ground these are produced by implementation step S1. Lettered items are individu
     drafter proxy ([`skills/_shared/follow-up-filing.md`](../skills/_shared/follow-up-filing.md) "UX
     conventions — the ui-design doc follow-up"); the doc change lands through that issue's own PR. A
     session that ends without approval files none.
+  - (h) At the approval (#279) the operator sees the designs themselves, not a list of file references:
+    before the approval card, the designer stages the record as it will post, and a script
+    (`design_record.py page`) builds one local page from it, from a template kept in this repo, showing every
+    agreed state's id, description and capture as an image. Each capture is the one its state line will post,
+    wherever it lives — a file in the session's scratch dir, a path in the block's capture store, or an
+    attachment already on a posted record. The page keeps the review walk's design page's safety properties
+    (escaped values, local image copies shown as images only, a policy that loads nothing from the network, no
+    input collected). It opens in the host's browser pane where the session has one, and otherwise its path is
+    printed; the text state list stays beside the card. A capture the page cannot show says why and keeps its
+    state on the page, **Keep iterating** rebuilds the page before the card is asked again, and a page that
+    cannot be built never blocks the approval.
 
 ## §6 Standalone tool requirements
 

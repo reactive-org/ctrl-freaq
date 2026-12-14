@@ -31,10 +31,14 @@ never the comment's text, URL or author.
 
 Stdlib-only pure functions plus a thin CLI (architecture.md §2's pure-core pattern): no function but
 :func:`main` prints, exits or raises on malformed input, and the only I/O outside it is named — :func:`read_and_stage`
-writes the staged record body, :func:`list_existing` and :func:`existing_fact` (#227) read the checkout with ``git``, and :func:`stage_captures` (#206) reads one comment with ``gh`` and fetches its
-captures, through injectable defaults the offline suite replaces. ``check <body_path>``
+writes the staged record body, :func:`list_existing` and :func:`existing_fact` (#227) read the checkout with ``git``,
+:func:`stage_captures` (#206) and :func:`stage_for_page` (#279) read one comment with ``gh``, fetch its captures and
+write them to a staging directory, through injectable defaults the offline suite replaces, and :func:`build_page`
+(#279) writes the approval page and its images through ``compare_page``. ``check <body_path>``
 runs :func:`parse_record` over a staged record for a writer's pre-post check (#204) — always ``ok``, its
-payload :func:`parse_record`'s dict; an unreadable path is exit 2. ``prep_setup.py`` composes :func:`locate`
+payload :func:`parse_record`'s dict; an unreadable path is exit 2. ``page <body_path>`` (#279) stages that record's
+captures and writes the designer's approval page from it (:func:`build_page`, composing ``compare_page``), so the
+operator approves the captures each state line will post — always ``ok``. ``prep_setup.py`` composes :func:`locate`
 and :func:`read_block` for setup's re-ingest base (#203); ``prep_designer.py`` composes :func:`read_and_stage`
 (staging at its own ``record.md``), :func:`read_block` (#204) and :func:`existing_fact` (#227), and the planner, resolver, evaluator and review preps compose
 :func:`read_and_stage`, :func:`read_block` and :func:`design_fact` into ``facts.design`` (#205, #206), as the preps compose ``delivery_log`` and
@@ -95,6 +99,7 @@ from pipelib import atomic  # noqa: E402
 from pipelib.decisions import MARKER_AMBIGUOUS, needs_decision  # noqa: E402
 from pipelib.envelope import EXIT_OK, EXIT_USAGE_ERROR, emit_ok  # noqa: E402
 from pipelib.hashing import sha256_hex  # noqa: E402
+from pipelib.limits import ATTACH_IMAGE_TYPES  # noqa: E402
 from pipelib.trust import partition_trusted, untrusted_notice  # noqa: E402
 
 # The record's marker: the body's first line, and nowhere else. Contract token.
@@ -178,6 +183,9 @@ CAPTURE_MAX_BYTES = 20 * 1024 * 1024
 # The one notice a failed capture is (a state whose capture could not be staged): never a hard exit, and never a
 # pass — any one is a failed step (`skills/_shared/design-check.md` step 1), so the check holds and nothing is compared.
 DESIGN_CAPTURE_UNAVAILABLE = "DESIGN_CAPTURE_UNAVAILABLE"
+# The `page` subcommand's one notice (#279): the approval page could not be written. Never a hard exit — a page that
+# cannot be built never blocks the approval (the designer prints the state list and asks its card as before).
+DESIGN_APPROVAL_PAGE_UNWRITTEN = "DESIGN_APPROVAL_PAGE_UNWRITTEN"
 _MAX_REDIRECTS = 5
 _CONTENT_TYPE_SUFFIX = {
     "image/png": ".png",
@@ -191,6 +199,7 @@ _SUFFIX_RE = re.compile(r"^\.[A-Za-z0-9]{1,8}$")
 # The one grammar for a capture reference given as a Markdown image, shared by `stage_captures` and
 # `review_threads.record_capture` (#237), so a thread's record side names the target that was staged.
 MARKDOWN_IMAGE_RE = re.compile(r"^!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)$")
+_MARKDOWN_ALT_RE = re.compile(r"^!\[([^\]]*)\]")
 
 REASON_STATE_MALFORMED = "state line does not match the grammar"
 REASON_STATE_DUPLICATE = "duplicate state id"
@@ -984,18 +993,27 @@ class _ImageSources(html.parser.HTMLParser):
     handle_startendtag = handle_starttag
 
 
-def image_sources(body_html):
-    """``{alt: src}`` for every ``<img>`` in ``body_html`` with both, the first per ``alt`` winning. GitHub renders
-    a record's Markdown-image capture ``![<state-id>](…)`` as an ``<img alt="<state-id>">`` whose ``src`` is, on a
-    private repo, the short-lived signed URL the attachment is fetched from. Pure; never raises."""
+def _rendered_images(body_html):
+    """Every ``<img>``'s ``(alt, src)`` in ``body_html``, in document order; ``[]`` for a non-string or HTML the parser
+    raises on. The one read of a comment's rendered images. Pure; never raises."""
     parser = _ImageSources()
     try:
         parser.feed(body_html if isinstance(body_html, str) else "")
         parser.close()
     except Exception:  # noqa: BLE001 (html.parser is lenient; anything it still raises reads as no images)
-        return {}
+        return []
+    return parser.images
+
+
+def image_sources(body_html):
+    """``{alt: src}`` for every ``<img>`` in ``body_html`` with both, the first per ``alt`` winning. GitHub renders a
+    Markdown image ``![<alt>](…)`` as an ``<img alt="<alt>">`` whose ``src`` is, on a private repo, the short-lived
+    signed URL the attachment is fetched from. Its caller is ``prep_review.py``'s design-thread captures; the
+    design record's own stagings (:func:`stage_captures`, :func:`stage_for_page`) take a rendered ``src`` only when
+    exactly one image carries the alt (:func:`_rendered_src`, #279; #281 moves this caller to that rule). Pure;
+    never raises."""
     sources = {}
-    for alt, src in parser.images:
+    for alt, src in _rendered_images(body_html):
         if alt and src and alt not in sources:
             sources[alt] = src
     return sources
@@ -1154,6 +1172,35 @@ def copy_capture(root, reference, target_stem):
     return str(target), None
 
 
+def _image_alt(reference):
+    """The alt of a Markdown-image capture reference, or ``None`` for any other reference. Pure."""
+    if not MARKDOWN_IMAGE_RE.match(reference or ""):
+        return None
+    return _MARKDOWN_ALT_RE.match(reference).group(1)
+
+
+def _rendered_src(reference, state_id, images):
+    """``(src, reason)``: the rendered ``src`` that is ``reference``'s own image, or ``None`` with why none is (#279).
+    It is only when ``reference`` is a Markdown image whose alt is ``state_id`` and exactly one ``<img>`` in the
+    comment's rendered body (``images``, :func:`_rendered_images`) carries that alt — counted over the body's images,
+    not its state lines, since the ``src`` is picked from the body and a note image, a state line the grammar drops or
+    raw HTML can carry the same alt. Any other reference (a bare URL, an image another alt names, one of several
+    images sharing an alt) takes no rendered ``src``, so a state never shows an image the comment rendered for
+    another. Pure."""
+    if _image_alt(reference) != state_id:
+        return None, ("the capture is not a Markdown image whose alt is the state id, so no rendered image is known to "
+                      "be its own")
+    matching = [src for alt, src in images if alt == state_id]
+    if not matching:
+        return None, "the record comment renders no image with alt `%s`, so no rendered image was used" % state_id
+    if len(matching) > 1:
+        return None, ("the record comment renders %d images with alt `%s`, so none is known to be this state's"
+                      % (len(matching), state_id))
+    if not matching[0]:
+        return None, "the record comment's image with alt `%s` has no src" % state_id
+    return matching[0], None
+
+
 def stage_captures(repo, comment_id, record, root, out_dir, runner=None, opener=None, expected=None):
     """Stage the design record's captures for the comparison (#206): ``(payload, notices)``.
 
@@ -1161,8 +1208,9 @@ def stage_captures(repo, comment_id, record, root, out_dir, runner=None, opener=
     ``<out_dir>/<state-id><suffix>``:
 
     - a **path** reference is copied from inside ``root`` (:func:`copy_capture`);
-    - a **URL** or **Markdown-image** reference is downloaded from the ``src`` of the ``<img>`` whose ``alt`` is
-      the state id in the comment's ``body_html`` (one ``gh api`` read, made only when a state needs it, the
+    - a **URL** or **Markdown-image** reference is downloaded from the ``src`` of the only ``<img>`` in the
+      comment's ``body_html`` whose ``alt`` is the state id, when the reference is a Markdown image with that alt
+      (:func:`_rendered_src`; one ``gh api`` read, made only when a state needs it, the
       fetch made at once because a private repo's signed URLs are short-lived), else from the reference's own
       URL — either way only an allowlisted ``https`` URL, every redirect hop and the final URL re-checked, at
       most :data:`CAPTURE_MAX_BYTES`.
@@ -1183,9 +1231,9 @@ def stage_captures(repo, comment_id, record, root, out_dir, runner=None, opener=
     opener = opener or _default_opener
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    html_state = {"read": False, "sources": {}, "error": None}
+    html_state = {"read": False, "images": [], "error": None}
 
-    def sources():
+    def rendered():
         if not html_state["read"]:
             html_state["read"] = True
             body, body_html, error = comment_read(repo, "issues/comments/%s" % comment_id, runner)
@@ -1194,8 +1242,8 @@ def stage_captures(repo, comment_id, record, root, out_dir, runner=None, opener=
                 body_html, error = None, ("the record comment has changed since it was staged (fingerprint %s, "
                                           "expected %s), so its rendered images were not used"
                                           % (fingerprint(body) if body is not None else "unread", expected))
-            html_state["sources"], html_state["error"] = image_sources(body_html), error
-        return html_state["sources"]
+            html_state["images"], html_state["error"] = _rendered_images(body_html), error
+        return html_state
 
     states, notices = [], []
     for state in (record or {}).get("states") or []:
@@ -1209,16 +1257,19 @@ def stage_captures(repo, comment_id, record, root, out_dir, runner=None, opener=
         else:
             stem = out / state_id
             for stale in out.glob(state_id + ".*"):
-                stale.unlink(missing_ok=True)
+                if stale.is_symlink() or stale.is_file():
+                    stale.unlink()
             if not reference:
                 entry["error"] = "the state has no capture"
             else:
                 image = MARKDOWN_IMAGE_RE.match(reference)
                 target = image.group(1) if image else reference
                 if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", target):
-                    url = sources().get(state_id) or target
-                    entry["staged_path"], entry["error"] = stage_fetched(url, target, html_state["error"], out,
-                                                                         state_id, opener)
+                    seen = rendered()
+                    src, reason = _rendered_src(reference, state_id, seen["images"])
+                    entry["staged_path"], entry["error"] = stage_fetched(src or target, target,
+                                                                         seen["error"] or reason, out, state_id,
+                                                                         opener)
                 else:
                     entry["staged_path"], entry["error"] = copy_capture(root, target, stem)
         if entry["staged_path"] is None:
@@ -1229,15 +1280,223 @@ def stage_captures(repo, comment_id, record, root, out_dir, runner=None, opener=
             "fingerprint": expected}, notices
 
 
+def copy_local_capture(reference, target_stem):
+    """``(staged_path, error)``: a capture named by a local absolute path, copied to ``target_stem`` plus the
+    reference's suffix (#279). The checks run in this order, each before anything is read: the reference's suffix is
+    one of ``pipelib.limits.ATTACH_IMAGE_TYPES``; its real path (``resolve(strict=True)``, symlinks followed) is a
+    regular file, so a directory, FIFO or device is refused; it is not empty (``gh_persist.py``'s ``--attach``
+    refuses an empty file, so the page never shows one as a capture that will post) and no larger than
+    :data:`CAPTURE_MAX_BYTES`. Wherever
+    it lives, it is copied once those hold: the designer's write attaches, and so uploads, exactly the absolute path a
+    state line names, and the page writes only into a directory no other account can reach (:func:`build_page`), so
+    reading it into a local page exposes nothing the post does not."""
+    suffix = Path(reference).suffix.lower()
+    if suffix[1:] not in ATTACH_IMAGE_TYPES:
+        return None, ("the capture is %s, which the page does not show"
+                      % ("a `%s` file" % suffix if suffix else "a file with no suffix"))
+    try:
+        source = Path(reference).resolve(strict=True)
+    except (OSError, RuntimeError, ValueError) as exc:
+        return None, "the capture path could not be resolved (%s)" % exc
+    try:
+        if not source.is_file():
+            return None, "the capture path is not a regular file"
+        size = source.stat().st_size
+        if size == 0:
+            return None, "the capture file is empty"
+        if size > CAPTURE_MAX_BYTES:
+            return None, "the capture is larger than %d bytes" % CAPTURE_MAX_BYTES
+        target = target_stem.with_name(target_stem.name + suffix)
+        shutil.copyfile(source, target)
+    except OSError as exc:
+        return None, "the capture could not be copied (%s)" % exc
+    return str(target), None
+
+
+def stage_for_page(record, root, out_dir, repo=None, comment_id=None, runner=None, opener=None):
+    """Stage each state's capture for the designer's approval page (#279): ``(states, notices)``.
+
+    ``record`` is :func:`parse_record`'s dict of the record as it will post. Each state's capture is written to
+    ``<out_dir>/<state-id><suffix>``, after that id's earlier ``<state-id>.*`` files are removed; a state id outside
+    the record grammar names no file, so it is ``"the state id cannot name a file"`` with nothing written or removed.
+    The reference (a Markdown image read through its target) chooses the source:
+
+    - empty or ``(none)`` → ``"the state has no capture"``;
+    - a URL → fetched by :func:`stage_fetched`, under :func:`fetch_capture`'s allowlist, redirect checks and size cap;
+    - a local absolute path → :func:`copy_local_capture`;
+    - any other path → :func:`copy_capture`, confined to the checkout ``root``.
+
+    **The per-state pin.** With ``repo`` and ``comment_id`` (the posted record's comment), one :func:`comment_read` is
+    made, lazily and at most once, for the signed ``src`` a private repo serves only through the rendered body. A URL
+    state uses its rendered ``src`` only when the posted record's same-id state carries the same capture reference, that
+    reference is a Markdown image whose alt is the state id, and the comment's rendered body holds exactly one ``<img>``
+    with that alt (:func:`_rendered_src`), so the image is that state's own; otherwise, or when the read failed, it
+    fetches its own reference URL, and a failure there names why the rendered source was not used, in every case. Unlike :func:`stage_captures`' whole-record pin, a revise that re-captured one state keeps
+    every unchanged state's rendered source.
+
+    ``states`` is ``[{seq, id, description, staged_path, link, error}]`` in record order, ``seq`` 1-based, ``link`` the
+    capture's reference target (``None`` with no capture) and ``error`` why it was not staged — the page shows each
+    failure on its state, so ``notices`` stays empty. ``runner`` and ``opener`` are injectable for the offline suite;
+    no credential is ever sent with a capture fetch."""
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    posted = {"read": False, "images": [], "captures": {}, "error": None}
+
+    def posted_record():
+        if not posted["read"]:
+            posted["read"] = True
+            body, body_html, error = comment_read(repo, "issues/comments/%s" % comment_id, runner)
+            if error is None and body is None:
+                error = "the record comment's source could not be read, so its rendered images were not used"
+            if error is None:
+                posted["images"] = _rendered_images(body_html)
+                for state in parse_record(body)["states"]:
+                    posted["captures"].setdefault(state.get("id"), (state.get("capture") or "").strip())
+            posted["error"] = error
+        return posted
+
+    states = []
+    for seq, state in enumerate((record or {}).get("states") or [], start=1):
+        state_id = state.get("id")
+        reference = (state.get("capture") or "").strip()
+        if reference == NO_CAPTURE:
+            reference = ""
+        image = MARKDOWN_IMAGE_RE.match(reference)
+        target = (image.group(1) if image else reference) or None
+        entry = {"seq": seq, "id": state_id, "description": state.get("description"), "staged_path": None,
+                 "link": target, "error": None}
+        states.append(entry)
+        if not isinstance(state_id, str) or not re.fullmatch(_STATE_ID, state_id):
+            entry["error"] = "the state id cannot name a file"
+            continue
+        for stale in out.glob(state_id + ".*"):
+            if stale.is_symlink() or stale.is_file():
+                stale.unlink()
+        if target is None:
+            entry["error"] = "the state has no capture"
+        elif re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", target):
+            url, source_error = target, None
+            if repo and comment_id:
+                seen = posted_record()
+                if seen["error"] is not None:
+                    source_error = seen["error"]
+                elif state_id not in seen["captures"]:
+                    source_error = "the posted record has no state with this id, so no rendered image was used"
+                elif seen["captures"][state_id] != reference:
+                    source_error = ("the posted record's capture for this state differs from the staged one, so its "
+                                    "rendered image was not used")
+                else:
+                    src, source_error = _rendered_src(reference, state_id, seen["images"])
+                    url = src or target
+            entry["staged_path"], entry["error"] = stage_fetched(url, target, source_error, out, state_id, opener)
+        elif Path(target).is_absolute():
+            entry["staged_path"], entry["error"] = copy_local_capture(target, out / state_id)
+        else:
+            entry["staged_path"], entry["error"] = copy_capture(root, target, out / state_id)
+    return states, []
+
+
+def _private_dir_refusal(path):
+    """Why ``path`` is not a directory only the current user can write, or ``None`` (#279, SEC-1): read with
+    ``lstat``, so a symlink is refused, it must be a directory the current user owns that neither group nor others
+    can write. No ``os.getuid`` (not a POSIX host) proves no owner, so it is refused there, as
+    ``board_history._owned`` refuses. A missing ``path`` raises ``OSError``."""
+    import os  # imported here: the module imports no `os` at module level (ContractPinTests)
+    import stat
+
+    getuid = getattr(os, "getuid", None)
+    if getuid is None:
+        return "this host cannot tell who owns %s" % path
+    st = os.lstat(str(path))
+    if not stat.S_ISDIR(st.st_mode):
+        return "%s is not a directory (a symlink is refused)" % path
+    if st.st_uid != getuid():
+        return "%s is owned by another account" % path
+    if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        return "%s is writable by other accounts" % path
+    return None
+
+
+def _page_dir(out):
+    """Make ``out`` the approval page's private directory, or raise ``PermissionError`` saying why not (#279, SEC-1).
+    Its parent (the session's scratch dir) must be a directory only the current user can write
+    (:func:`_private_dir_refusal`); ``out`` is created ``0700``, or, when it exists, passes the same check and is
+    tightened to ``0700``. Nothing else can then create, rename or replace an entry in either, so another local
+    account can neither plant a capture the page reads nor read a copy it writes."""
+    import os  # imported here, as in `_private_dir_refusal`
+
+    refusal = _private_dir_refusal(out.parent)
+    if refusal is None:
+        try:
+            out.mkdir(mode=0o700)
+        except FileExistsError:
+            refusal = _private_dir_refusal(out)
+            if refusal is None:
+                os.chmod(str(out), 0o700)
+    if refusal is not None:
+        raise PermissionError(refusal)
+
+
+def build_page(body, out_dir, root, issue, repo=None, comment_id=None, runner=None, opener=None):
+    """The ``page`` subcommand's core (#279), emitting nothing: ``(payload, notices)`` for the staged record ``body``. It
+    writes files (the staged captures and the page) and, given ``repo`` / ``comment_id``, reads one comment with
+    ``gh`` and fetches captures, through ``runner`` / ``opener``, which the offline suite injects.
+
+    Stages each state's capture into ``<out_dir>/staged/`` (:func:`stage_for_page`) and writes the approval page into
+    ``out_dir`` (``compare_page.write_approval_page``, imported here so the record readers the other preps compose
+    never load it). ``payload`` is ``{path, states: [{id, shown, reason}], shown, unshown}``: ``path`` the page,
+    ``shown`` a count, ``unshown`` the ids the page does not show, ``reason`` why (``None`` when shown). An ``OSError``
+    while staging or writing, or a ``ValueError`` from a template, gives ``path: None``, every ``shown`` false, each
+    ``reason`` the state's staging error or ``"the page could not be written"``, and one
+    :data:`DESIGN_APPROVAL_PAGE_UNWRITTEN` notice — never a hard exit, since a page that cannot be built never blocks
+    the approval.
+
+    **It writes only into a private directory** (SEC-1): before anything is staged, read or fetched, ``out_dir``'s
+    parent must be a real directory the current user owns that neither group nor others can write, and ``out_dir`` is
+    created ``0700`` or, when it exists, must pass the same check and is tightened to ``0700`` (:func:`_page_dir`).
+    Otherwise the page is not written (``path: None``, the reason in the notice). The scratch dir sits at a fixed
+    ``/tmp`` path another local account could create first, and a capture is copied wherever it lives
+    (:func:`copy_local_capture`), so without the check that account could plant a capture path and read the copy
+    before the operator approves anything."""
+    import compare_page  # imported here: only the page subcommand needs it
+
+    record = parse_record(body)
+    out = Path(out_dir)
+    states = [{"seq": seq, "id": state.get("id"), "error": None}
+              for seq, state in enumerate(record["states"], start=1)]
+    try:
+        _page_dir(out)
+        states, notices = stage_for_page(record, root, out / "staged", repo, comment_id, runner, opener)
+        path, _shown_ids = compare_page.write_approval_page(out, issue, record.get("prototype"), states)
+    except (OSError, ValueError) as exc:
+        rows = [{"id": state.get("id"), "shown": False,
+                 "reason": state.get("error") or "the page could not be written"} for state in states]
+        return ({"path": None, "states": rows, "shown": 0, "unshown": [row["id"] for row in rows]},
+                ["%s: the approval page could not be written (%s); print the state list instead"
+                 % (DESIGN_APPROVAL_PAGE_UNWRITTEN, exc)])
+    rows = []
+    for state in states:
+        name, reason = compare_page.approval_shown(state)
+        rows.append({"id": state.get("id"), "shown": name is not None, "reason": reason})
+    return ({"path": path, "states": rows, "shown": sum(1 for row in rows if row["shown"]),
+             "unshown": [row["id"] for row in rows if not row["shown"]]}, notices)
+
+
 def main(argv):
     """The CLI. ``check <body_path>`` — :func:`parse_record` over a staged record, emitted as one ``ok``
     envelope whatever it finds (a finding is fixed in the staged body, never a gate). ``stage <owner/repo>
     --comment-id <id> --record <body_path> --root <checkout> --out <dir>`` (#206) — :func:`stage_captures` over
     the staged record (``facts.design.record.body_path`` / ``comment_id``), pinned to that body's fingerprint, one
-    ``ok`` envelope whose notices name every state it could not stage. A missing subcommand or an unreadable path is a usage error (exit 2, no
-    envelope)."""
+    ``ok`` envelope whose notices name every state it could not stage. ``page <body_path> --out-dir <dir> --root
+    <checkout> --issue <N> [--repo <owner/repo> --comment-id <id>]`` (#279) — :func:`build_page` over the record the
+    designer staged, writing its approval page into ``--out-dir``; ``--repo`` and ``--comment-id`` (the posted record's
+    comment, on a revise) come together or not at all. Always one ``ok`` envelope; a page it could not write is
+    ``path: null`` and a :data:`DESIGN_APPROVAL_PAGE_UNWRITTEN` notice, and so is an ``--out-dir`` whose parent is
+    not a directory only the current user can write, or which is not one itself (SEC-1). A missing subcommand, a malformed argument or an
+    unreadable path is a usage error (exit 2, no envelope)."""
     parser = argparse.ArgumentParser(
-        prog="design_record.py", description="Check a staged design record, or stage its captures."
+        prog="design_record.py",
+        description="Check a staged design record, stage its captures, or write its approval page.",
     )
     sub = parser.add_subparsers(dest="subcommand")
     p_check = sub.add_parser("check")
@@ -1248,11 +1507,26 @@ def main(argv):
     p_stage.add_argument("--record", required=True, help="facts.design.record.body_path")
     p_stage.add_argument("--root", required=True, help="the checkout a path capture is copied from")
     p_stage.add_argument("--out", required=True, help="the directory the captures are staged in")
+    p_page = sub.add_parser("page")
+    p_page.add_argument("body_path", help="the record the designer staged (<facts.scratch>/record.md)")
+    p_page.add_argument("--out-dir", required=True, help="the directory the page and its images are written in")
+    p_page.add_argument("--root", required=True, help="the checkout a repo-path capture is copied from")
+    p_page.add_argument("--issue", required=True, help="the issue number, for the page's title")
+    p_page.add_argument("--repo", help="owner/repo, with --comment-id, when a record is already posted")
+    p_page.add_argument("--comment-id", help="the posted record's REST id, with --repo")
     args = parser.parse_args(argv)
-    if args.subcommand not in ("check", "stage"):
+    if args.subcommand not in ("check", "stage", "page"):
         parser.print_usage(sys.stderr)
         sys.exit(EXIT_USAGE_ERROR)
-    path = args.body_path if args.subcommand == "check" else args.record
+    if args.subcommand == "page":
+        if not re.fullmatch(r"[1-9][0-9]*", args.issue):
+            parser.error("page expects a numeric --issue")
+        if (args.repo is None) != (args.comment_id is None):
+            parser.error("page expects --repo and --comment-id together, or neither")
+        if args.repo is not None and (not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repo)
+                                      or not re.fullmatch(r"[1-9][0-9]*", args.comment_id)):
+            parser.error("page expects <owner/repo> and a numeric --comment-id")
+    path = args.record if args.subcommand == "stage" else args.body_path
     try:
         body = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
@@ -1260,6 +1534,10 @@ def main(argv):
         sys.exit(EXIT_USAGE_ERROR)
     if args.subcommand == "check":
         emit_ok(payload=parse_record(body))
+        sys.exit(EXIT_OK)
+    if args.subcommand == "page":
+        payload, notices = build_page(body, args.out_dir, args.root, args.issue, args.repo, args.comment_id)
+        emit_ok(payload=payload, notices=notices)
         sys.exit(EXIT_OK)
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repo) or not re.fullmatch(r"[1-9][0-9]*",
                                                                                            args.comment_id):

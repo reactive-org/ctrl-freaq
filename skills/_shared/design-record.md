@@ -138,14 +138,23 @@ block's prose sets no document's authority: whether a screen spec binds the desi
 The **designer** (`skills/designer/`, #204) is the record's one writer: it posts, replaces and approves
 records, and no other stage does. It runs `scripts/design_record.py check` on every staged record before
 writing, and it writes `Approval: approved` only in a write that carries no `--attach`, after every attached
-capture has uploaded, so an approved record never holds a capture that did not upload (its spine's D8).
+capture has uploaded, so an approved record never holds a capture that did not upload (its spine's D8). The
+operator approves on a page (#279): the designer stages the record it will post, `Approval: pending`, before the
+`Approve` card, and `design_record.py page` builds one local page from that staged file, from a template kept in
+this repo, with each agreed state's id, description and capture shown as an image — the same capture the state
+line will post, wherever it lives (a scratch file, a path in the block's capture store, or an attachment URL on a
+posted record). D8's first write posts that staged body; its attach branch restages from the posted record after
+that post (its spine's D8). A page that cannot be built never blocks the approval (its spine's D6).
 
 ## Readers
 
 `scripts/design_record.py` is the one read. Its functions are pure but `read_and_stage` (which writes the staged
-body), `list_existing` and `existing_fact` (which read the checkout with `git`, #227) and `stage_captures` (which reads the comment and fetches its captures, #206); its CLI `check <body_path>`
-runs `parse_record` over a staged record for the writer's pre-post check, and `stage` stages the captures for the
-design check ([`design-check.md`](design-check.md)). `scripts/prep_setup.py` composes
+body), `list_existing` and `existing_fact` (which read the checkout with `git`, #227), `stage_captures` (which reads the comment and fetches its captures, #206), and `stage_for_page` and `build_page` (#279, which stage each state's capture and write the approval page through `scripts/compare_page.py`); its CLI `check <body_path>`
+runs `parse_record` over a staged record for the writer's pre-post check, `stage` stages the captures for the
+design check ([`design-check.md`](design-check.md)), and `design_record.py page <body_path> --out-dir <dir> --root
+<checkout> --issue <N> [--repo <owner/repo> --comment-id <id>]` (#279) writes the designer's approval page from a
+staged record — always `ok`, its payload `path` (`null` when the page could not be written, with a
+`DESIGN_APPROVAL_PAGE_UNWRITTEN` notice), `states` (`[{id, shown, reason}]`), `shown` and `unshown`. `scripts/prep_setup.py` composes
 `locate` and `read_block` for setup's re-ingest base (#203), `scripts/prep_designer.py` composes
 `read_and_stage` (staging at its own `record.md`) and `read_block` (#204) and `existing_fact` (#227), and the planner, resolver, evaluator and review preps compose
 `read_and_stage`, `read_block` and `design_fact` into `facts.design` (#205, #206), so every stage that reads a design
@@ -200,7 +209,14 @@ reads the same record, approval and citation:
   [`design-check.md`](design-check.md).
 - `stage <owner/repo> --comment-id <id> --record <body_path> --root <checkout> --out <dir>` — the CLI over
   `stage_captures` (#206): each state's capture staged at `<dir>/<state-id>.<ext>`, a path reference copied from
-  inside the checkout, a URL or image reference fetched from the record comment's rendered `body_html` (one
-  `gh api` read; only `https` on `ALLOWED_CAPTURE_HOSTS`, every redirect hop and the final URL re-checked, at most
-  `CAPTURE_MAX_BYTES`). Each state it cannot stage is one `DESIGN_CAPTURE_UNAVAILABLE` notice, never a hard
-  exit.
+  inside the checkout, a Markdown-image reference whose alt is the state id fetched from the one image with that
+  alt in the record comment's rendered `body_html` (one `gh api` read), and any other URL reference, or an image
+  the body renders none or several of, from its own URL (only `https` on `ALLOWED_CAPTURE_HOSTS`, every redirect
+  hop and the final URL re-checked, at most `CAPTURE_MAX_BYTES`). Each state it cannot stage is one
+  `DESIGN_CAPTURE_UNAVAILABLE` notice, never a hard exit.
+- `page <body_path> --out-dir <dir> --root <checkout> --issue <N> [--repo <owner/repo> --comment-id <id>]` (#279) —
+  the CLI over `build_page`: the designer's approval page from a staged record, each state's capture staged by
+  `stage_for_page` under `<dir>/staged/` and the page written into `<dir>` by `compare_page.write_approval_page`, only
+  when `<dir>`'s parent is a directory the current user owns that no other account can write, `<dir>` kept `0700`;
+  always one `ok` envelope (`path`, `states`, `shown`, `unshown`), a page it could not write `path: null` with a
+  `DESIGN_APPROVAL_PAGE_UNWRITTEN` notice; a malformed argument or an unreadable path is exit 2.
