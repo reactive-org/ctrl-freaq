@@ -110,11 +110,11 @@ Once **every** agreed state has a capture, show the operator the record as it wi
    revise stages from `facts.record.body_path`, the posted body with GitHub's attachment URLs, and changes only what
    the operator changed; a D6 after **Keep iterating** starts from the file as D6 last staged it, so unchanged states
    keep their posted captures. Run `${CLAUDE_PLUGIN_ROOT}/scripts/design_record.py check "<facts.scratch>/record.md"`
-   and fix any finding in the staged body. The page below is built from this file and D8 writes it, so nothing edits
-   it between the page and the card's answer: a change the operator asks for then goes back through **Keep
-   iterating**. A prep re-run between this staging and D8's first write (a resumed session) overwrites or removes
-   the file, so it sends the session back through D6, which restages and rebuilds the page before the card is
-   answered.
+   and fix any finding in the staged body. The page below is built from this file and D8's first write posts it, so
+   nothing edits it between the page and the card's answer: a change the operator asks for then goes back through
+   **Keep iterating**. A prep re-run between this staging and D8's first write (a resumed session) overwrites or
+   removes the file, so it sends the session back through D6, which restages and rebuilds the page before the card
+   is answered.
 2. **Build the page** from the staged record:
 
    ```bash
@@ -131,8 +131,8 @@ Once **every** agreed state has a capture, show the operator the record as it wi
 3. **Open the page** once: `file://<path>` with the host's browser pane tool when the session has one, then print
    the path with one line saying to open it in their own browser if the captures do not show; with no such tool,
    or when the call fails or is refused, print the path and go on. A non-zero exit or `path: null` is one line
-   saying the page could not be built, with the `DESIGN_APPROVAL_PAGE_UNWRITTEN` notice's reason, and the approval
-   goes on without it: a page that cannot be built never blocks the approval.
+   saying the page could not be built, with its reason (stderr's on a non-zero exit, which emits no envelope; the
+   `DESIGN_APPROVAL_PAGE_UNWRITTEN` notice's on `path: null`): a page that cannot be built never blocks the approval.
 4. **Ask.** Print the state list — each id, its description and its capture — in the same message as the consent card (`header: "Approve"`), before it, as its supporting block, which the question names. The question also names
    the page in one line, `The approval page is open in the browser pane.` or, when it was not opened,
    `The approval page is at <path>.` (no such line when no page was built): **Approve** / **Keep iterating** (back

@@ -954,7 +954,9 @@ class StageForPageTests(unittest.TestCase):
         (self.scratch / "dir.png").mkdir()
         _write(self.scratch / "doc.pdf", "%PDF")
         _write(self.scratch / "plain", "x")
+        _write(self.scratch / "zero.png", "")
         cases = {str(self.scratch / "dir.png"): "the capture path is not a regular file",
+                 str(self.scratch / "zero.png"): "the capture file is empty",
                  str(self.scratch / "absent.png"): "the capture path could not be resolved",
                  str(self.scratch / "doc.pdf"): "the capture is a `.pdf` file, which the page does not show",
                  str(self.scratch / "plain"): "the capture is a file with no suffix, which the page does not show"}

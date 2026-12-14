@@ -143,7 +143,8 @@ operator approves on a page (#279): the designer stages the record it will post,
 `Approve` card, and `design_record.py page` builds one local page from that staged file, from a template kept in
 this repo, with each agreed state's id, description and capture shown as an image — the same capture the state
 line will post, wherever it lives (a scratch file, a path in the block's capture store, or an attachment URL on a
-posted record). D8 writes that staged body. A page that cannot be built never blocks the approval (its spine's D6).
+posted record). D8's first write posts that staged body; its attach branch restages from the posted record after
+that post (its spine's D8). A page that cannot be built never blocks the approval (its spine's D6).
 
 ## Readers
 
@@ -208,7 +209,13 @@ reads the same record, approval and citation:
   [`design-check.md`](design-check.md).
 - `stage <owner/repo> --comment-id <id> --record <body_path> --root <checkout> --out <dir>` — the CLI over
   `stage_captures` (#206): each state's capture staged at `<dir>/<state-id>.<ext>`, a path reference copied from
-  inside the checkout, a URL or image reference fetched from the record comment's rendered `body_html` (one
-  `gh api` read; only `https` on `ALLOWED_CAPTURE_HOSTS`, every redirect hop and the final URL re-checked, at most
-  `CAPTURE_MAX_BYTES`). Each state it cannot stage is one `DESIGN_CAPTURE_UNAVAILABLE` notice, never a hard
-  exit.
+  inside the checkout, a Markdown-image reference whose alt is the state id fetched from the one image with that
+  alt in the record comment's rendered `body_html` (one `gh api` read), and any other URL reference, or an image
+  the body renders none or several of, from its own URL (only `https` on `ALLOWED_CAPTURE_HOSTS`, every redirect
+  hop and the final URL re-checked, at most `CAPTURE_MAX_BYTES`). Each state it cannot stage is one
+  `DESIGN_CAPTURE_UNAVAILABLE` notice, never a hard exit.
+- `page <body_path> --out-dir <dir> --root <checkout> --issue <N> [--repo <owner/repo> --comment-id <id>]` (#279) —
+  the CLI over `build_page`: the designer's approval page from a staged record, each state's capture staged by
+  `stage_for_page` under `<dir>/staged/` and the page written into `<dir>` by `compare_page.write_approval_page`;
+  always one `ok` envelope (`path`, `states`, `shown`, `unshown`), a page it could not write `path: null` with a
+  `DESIGN_APPROVAL_PAGE_UNWRITTEN` notice; a malformed argument or an unreadable path is exit 2.

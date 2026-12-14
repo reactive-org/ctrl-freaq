@@ -1006,9 +1006,12 @@ def _rendered_images(body_html):
 
 
 def image_sources(body_html):
-    """``{alt: src}`` for every ``<img>`` in ``body_html`` with both, the first per ``alt`` winning. GitHub renders
-    a record's Markdown-image capture ``![<state-id>](…)`` as an ``<img alt="<state-id>">`` whose ``src`` is, on a
-    private repo, the short-lived signed URL the attachment is fetched from. Pure; never raises."""
+    """``{alt: src}`` for every ``<img>`` in ``body_html`` with both, the first per ``alt`` winning. GitHub renders a
+    Markdown image ``![<alt>](…)`` as an ``<img alt="<alt>">`` whose ``src`` is, on a private repo, the short-lived
+    signed URL the attachment is fetched from. Its caller is ``prep_review.py``'s design-thread captures; the
+    design record's own stagings (:func:`stage_captures`, :func:`stage_for_page`) take a rendered ``src`` only when
+    exactly one image carries the alt (:func:`_rendered_src`, #279; #281 moves this caller to that rule). Pure;
+    never raises."""
     sources = {}
     for alt, src in _rendered_images(body_html):
         if alt and src and alt not in sources:
@@ -1281,7 +1284,9 @@ def copy_local_capture(reference, target_stem):
     """``(staged_path, error)``: a capture named by a local absolute path, copied to ``target_stem`` plus the
     reference's suffix (#279). The checks run in this order, each before anything is read: the reference's suffix is
     one of ``pipelib.limits.ATTACH_IMAGE_TYPES``; its real path (``resolve(strict=True)``, symlinks followed) is a
-    regular file, so a directory, FIFO or device is refused; it is no larger than :data:`CAPTURE_MAX_BYTES`. Wherever
+    regular file, so a directory, FIFO or device is refused; it is not empty (``gh_persist.py``'s ``--attach``
+    refuses an empty file, so the page never shows one as a capture that will post) and no larger than
+    :data:`CAPTURE_MAX_BYTES`. Wherever
     it lives, it is copied once those hold: the designer's write attaches, and so uploads, exactly the absolute path a
     state line names, so reading it into a local page exposes nothing the post does not."""
     suffix = Path(reference).suffix.lower()
@@ -1295,7 +1300,10 @@ def copy_local_capture(reference, target_stem):
     try:
         if not source.is_file():
             return None, "the capture path is not a regular file"
-        if source.stat().st_size > CAPTURE_MAX_BYTES:
+        size = source.stat().st_size
+        if size == 0:
+            return None, "the capture file is empty"
+        if size > CAPTURE_MAX_BYTES:
             return None, "the capture is larger than %d bytes" % CAPTURE_MAX_BYTES
         target = target_stem.with_name(target_stem.name + suffix)
         shutil.copyfile(source, target)

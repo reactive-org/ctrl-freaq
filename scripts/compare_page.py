@@ -227,8 +227,9 @@ def _stem(finding):
 
 
 def _unshown_suffix(suffix):
-    """Why a staged file with ``suffix`` (lower-cased, with its dot, or empty) is not shown: the one wording both
-    pages use."""
+    """Why a staged file with ``suffix`` (lower-cased, with its dot, or empty) is not shown: the wording both pages
+    use for a staged file they do not show. A capture refused before staging keeps its staging's own reason (on the
+    approval page, ``design_record.copy_local_capture``'s)."""
     return ("the staged capture is %s, which this page does not show (it shows %s files)"
             % ("a `%s` file" % suffix if suffix else "a file with no suffix", ", ".join(IMAGE_SUFFIXES)))
 

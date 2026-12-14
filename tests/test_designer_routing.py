@@ -74,7 +74,7 @@ README = REPO_ROOT / "README.md"
 # sends the session back through D6, opens the page by the review walk's open-or-print rule, keeps the state list
 # and names the page in the card's question, and says a page that cannot be built never blocks the approval
 # (+31); D8's first write now takes the body D6 staged (+4); revise's `pending` path reaches D6's page (+2); and the router's
-# staged-body invariant says where the record is staged and written (+1).
+# staged-body invariant says where the record is staged and which write takes it (+1).
 DESIGNER_BAR = 429
 
 sys.path.insert(0, str(SCRIPTS_DIR))
@@ -602,7 +602,7 @@ class ConventionsStepTests(unittest.TestCase):
 
 class ApprovalPageTests(unittest.TestCase):
     """#279: before the `Approve` card, D6 stages the record it will post and shows it on one local page that a
-    script builds from a repo template; D8 writes that staged body."""
+    script builds from a repo template; D8's first write posts that staged body."""
 
     def setUp(self):
         self.spine = SPINE.read_text(encoding="utf-8")
@@ -653,7 +653,8 @@ class ApprovalPageTests(unittest.TestCase):
     def test_a_failed_page_keeps_the_state_list_and_the_card(self):
         flat = self.flat_d6
         failed = flat.index("A non-zero exit or `path: null` is one line saying the page could not be built")
-        self.assertIn("`DESIGN_APPROVAL_PAGE_UNWRITTEN`", flat)
+        self.assertIn("stderr's on a non-zero exit, which emits no envelope", flat)
+        self.assertIn("`DESIGN_APPROVAL_PAGE_UNWRITTEN` notice's on `path: null`", flat)
         self.assertIn("a page that cannot be built never blocks the approval", flat)
         self.assertLess(failed, flat.index("Print the state list"))
         self.assertLess(flat.index("Print the state list"), flat.index('(`header: "Approve"`)'))
@@ -683,8 +684,9 @@ class ApprovalPageTests(unittest.TestCase):
         self.assertIn("Take the record as D6 staged it, with `Approval: pending`", self.d8)
         self.assertIn("Set `Approval: approved <YYYY-MM-DD>` on the record D6 staged", self.d8)
         router = " ".join(ROUTER.read_text(encoding="utf-8").split())
-        self.assertIn("staged at spine D6, where the approval page is built from it before the `Approve` card, and "
-                      "written at D8", router)
+        self.assertIn("staged at spine D6, where the approval page is built from it before the `Approve` card, for "
+                      "D8's first write", router)
+        self.assertIn("D8's first write posts it", self.flat_d6)
 
 
 class StructuralBarTests(unittest.TestCase):
