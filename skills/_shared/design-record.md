@@ -216,6 +216,7 @@ reads the same record, approval and citation:
   `DESIGN_CAPTURE_UNAVAILABLE` notice, never a hard exit.
 - `page <body_path> --out-dir <dir> --root <checkout> --issue <N> [--repo <owner/repo> --comment-id <id>]` (#279) —
   the CLI over `build_page`: the designer's approval page from a staged record, each state's capture staged by
-  `stage_for_page` under `<dir>/staged/` and the page written into `<dir>` by `compare_page.write_approval_page`;
+  `stage_for_page` under `<dir>/staged/` and the page written into `<dir>` by `compare_page.write_approval_page`, only
+  when `<dir>`'s parent is a directory the current user owns that no other account can write, `<dir>` kept `0700`;
   always one `ok` envelope (`path`, `states`, `shown`, `unshown`), a page it could not write `path: null` with a
   `DESIGN_APPROVAL_PAGE_UNWRITTEN` notice; a malformed argument or an unreadable path is exit 2.

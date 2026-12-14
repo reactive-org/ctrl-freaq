@@ -1288,7 +1288,8 @@ def copy_local_capture(reference, target_stem):
     refuses an empty file, so the page never shows one as a capture that will post) and no larger than
     :data:`CAPTURE_MAX_BYTES`. Wherever
     it lives, it is copied once those hold: the designer's write attaches, and so uploads, exactly the absolute path a
-    state line names, so reading it into a local page exposes nothing the post does not."""
+    state line names, and the page writes only into a directory no other account can reach (:func:`build_page`), so
+    reading it into a local page exposes nothing the post does not."""
     suffix = Path(reference).suffix.lower()
     if suffix[1:] not in ATTACH_IMAGE_TYPES:
         return None, ("the capture is %s, which the page does not show"
@@ -1395,6 +1396,47 @@ def stage_for_page(record, root, out_dir, repo=None, comment_id=None, runner=Non
     return states, []
 
 
+def _private_dir_refusal(path):
+    """Why ``path`` is not a directory only the current user can write, or ``None`` (#279, SEC-1): read with
+    ``lstat``, so a symlink is refused, it must be a directory the current user owns that neither group nor others
+    can write. No ``os.getuid`` (not a POSIX host) proves no owner, so it is refused there, as
+    ``board_history._owned`` refuses. A missing ``path`` raises ``OSError``."""
+    import os  # imported here: the module imports no `os` at module level (ContractPinTests)
+    import stat
+
+    getuid = getattr(os, "getuid", None)
+    if getuid is None:
+        return "this host cannot tell who owns %s" % path
+    st = os.lstat(str(path))
+    if not stat.S_ISDIR(st.st_mode):
+        return "%s is not a directory (a symlink is refused)" % path
+    if st.st_uid != getuid():
+        return "%s is owned by another account" % path
+    if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        return "%s is writable by other accounts" % path
+    return None
+
+
+def _page_dir(out):
+    """Make ``out`` the approval page's private directory, or raise ``PermissionError`` saying why not (#279, SEC-1).
+    Its parent (the session's scratch dir) must be a directory only the current user can write
+    (:func:`_private_dir_refusal`); ``out`` is created ``0700``, or, when it exists, passes the same check and is
+    tightened to ``0700``. Nothing else can then create, rename or replace an entry in either, so another local
+    account can neither plant a capture the page reads nor read a copy it writes."""
+    import os  # imported here, as in `_private_dir_refusal`
+
+    refusal = _private_dir_refusal(out.parent)
+    if refusal is None:
+        try:
+            out.mkdir(mode=0o700)
+        except FileExistsError:
+            refusal = _private_dir_refusal(out)
+            if refusal is None:
+                os.chmod(str(out), 0o700)
+    if refusal is not None:
+        raise PermissionError(refusal)
+
+
 def build_page(body, out_dir, root, issue, repo=None, comment_id=None, runner=None, opener=None):
     """The ``page`` subcommand's core (#279), emitting nothing: ``(payload, notices)`` for the staged record ``body``. It
     writes files (the staged captures and the page) and, given ``repo`` / ``comment_id``, reads one comment with
@@ -1407,7 +1449,15 @@ def build_page(body, out_dir, root, issue, repo=None, comment_id=None, runner=No
     while staging or writing, or a ``ValueError`` from a template, gives ``path: None``, every ``shown`` false, each
     ``reason`` the state's staging error or ``"the page could not be written"``, and one
     :data:`DESIGN_APPROVAL_PAGE_UNWRITTEN` notice — never a hard exit, since a page that cannot be built never blocks
-    the approval."""
+    the approval.
+
+    **It writes only into a private directory** (SEC-1): before anything is staged, read or fetched, ``out_dir``'s
+    parent must be a real directory the current user owns that neither group nor others can write, and ``out_dir`` is
+    created ``0700`` or, when it exists, must pass the same check and is tightened to ``0700`` (:func:`_page_dir`).
+    Otherwise the page is not written (``path: None``, the reason in the notice). The scratch dir sits at a fixed
+    ``/tmp`` path another local account could create first, and a capture is copied wherever it lives
+    (:func:`copy_local_capture`), so without the check that account could plant a capture path and read the copy
+    before the operator approves anything."""
     import compare_page  # imported here: only the page subcommand needs it
 
     record = parse_record(body)
@@ -1415,6 +1465,7 @@ def build_page(body, out_dir, root, issue, repo=None, comment_id=None, runner=No
     states = [{"seq": seq, "id": state.get("id"), "error": None}
               for seq, state in enumerate(record["states"], start=1)]
     try:
+        _page_dir(out)
         states, notices = stage_for_page(record, root, out / "staged", repo, comment_id, runner, opener)
         path, _shown_ids = compare_page.write_approval_page(out, issue, record.get("prototype"), states)
     except (OSError, ValueError) as exc:
@@ -1440,7 +1491,8 @@ def main(argv):
     <checkout> --issue <N> [--repo <owner/repo> --comment-id <id>]`` (#279) — :func:`build_page` over the record the
     designer staged, writing its approval page into ``--out-dir``; ``--repo`` and ``--comment-id`` (the posted record's
     comment, on a revise) come together or not at all. Always one ``ok`` envelope; a page it could not write is
-    ``path: null`` and a :data:`DESIGN_APPROVAL_PAGE_UNWRITTEN` notice. A missing subcommand, a malformed argument or an
+    ``path: null`` and a :data:`DESIGN_APPROVAL_PAGE_UNWRITTEN` notice, and so is an ``--out-dir`` whose parent is
+    not a directory only the current user can write, or which is not one itself (SEC-1). A missing subcommand, a malformed argument or an
     unreadable path is a usage error (exit 2, no envelope)."""
     parser = argparse.ArgumentParser(
         prog="design_record.py",

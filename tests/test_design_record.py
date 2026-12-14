@@ -1124,6 +1124,8 @@ class PageCliTests(unittest.TestCase):
                      .replace("Approval: approved 2026-11-10", "Approval: pending"))
         self.record = base / "gh-designer-42" / "record.md"
         self.record.write_text(self.body, encoding="utf-8")
+        os.chmod(base / "gh-designer-42", 0o755)  # the guard refuses a group-writable scratch dir (a umask-002 host)
+        self.base = base
 
     def _run(self, *extra, record=None):
         argv = [str(MODULE), "page", str(record or self.record), "--out-dir", str(self.out), "--root", str(self.root)]
@@ -1189,6 +1191,91 @@ class PageCliTests(unittest.TestCase):
         self.assertEqual(payload["shown"], 0)
         self.assertEqual([s["reason"] for s in payload["states"]], ["the page could not be written"] * 3)
         self.assertEqual(len(notices), 1)
+
+
+@unittest.skipUnless(hasattr(os, "getuid"), "the private-directory guard needs a POSIX owner")
+class PageDirectoryGuardTests(unittest.TestCase):
+    """#279, SEC-1: the approval page writes only into a directory no other local account can reach, so an account
+    that created the fixed `/tmp` scratch dir first can neither plant a capture the page copies nor read the copy."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name)
+        self.scratch = self.base / "gh-designer-42"
+        self.out = self.scratch / "approval"
+        _write(self.scratch / "empty.png", "PNG-empty")
+        os.chmod(self.scratch, 0o755)
+        self.body = (COMPLETE.replace("![empty](https://github.com/user-attachments/assets/a1)",
+                                      str(self.scratch / "empty.png"))
+                     .replace("prototypes/weekly-summary/captures/loaded.png", "(none)")
+                     .replace("https://github.com/user-attachments/assets/a3", "(none)"))
+
+    def _build(self, out=None):
+        return design_record.build_page(self.body, str(out or self.out), str(self.base), "42")
+
+    def _refused(self, payload, notices, reason):
+        self.assertIsNone(payload["path"])
+        self.assertEqual(payload["shown"], 0)
+        self.assertEqual({s["reason"] for s in payload["states"]}, {"the page could not be written"})
+        self.assertEqual(len(notices), 1)
+        self.assertTrue(notices[0].startswith(design_record.DESIGN_APPROVAL_PAGE_UNWRITTEN + ": "), notices[0])
+        self.assertIn(reason, notices[0])
+
+    def test_a_private_scratch_dir_builds_the_page_in_a_0700_directory(self):
+        payload, notices = self._build()
+        self.assertIsNotNone(payload["path"], notices)
+        self.assertEqual(oct(os.stat(self.out).st_mode & 0o777), oct(0o700))
+
+    def test_an_existing_page_directory_is_tightened_to_0700(self):
+        self.out.mkdir()
+        os.chmod(self.out, 0o755)
+        payload, notices = self._build()
+        self.assertIsNotNone(payload["path"], notices)
+        self.assertEqual(oct(os.stat(self.out).st_mode & 0o777), oct(0o700))
+
+    def test_a_scratch_dir_another_account_owns_gets_no_copy_of_a_planted_secret(self):
+        secret = self.base / "secret"
+        _write(secret, "SECRET")
+        (self.scratch / "empty.png").unlink()
+        (self.scratch / "empty.png").symlink_to(secret)
+        with unittest.mock.patch("os.getuid", return_value=os.getuid() + 1):
+            payload, notices = self._build()
+        self._refused(payload, notices, "owned by another account")
+        self.assertFalse(self.out.exists())
+        holders = [p for p in self.base.rglob("*") if p.is_file() and not p.is_symlink()
+                   and p.read_text(errors="ignore") == "SECRET"]
+        self.assertEqual(holders, [secret])
+
+    def test_a_scratch_dir_others_can_write_is_refused(self):
+        for mode in (0o777, 0o775, 0o1777):
+            with self.subTest(mode=oct(mode)):
+                os.chmod(self.scratch, mode)
+                payload, notices = self._build()
+                self._refused(payload, notices, "writable by other accounts")
+                self.assertFalse(self.out.exists())
+
+    def test_a_symlinked_scratch_dir_or_page_directory_is_refused(self):
+        link = self.base / "gh-designer-7"
+        link.symlink_to(self.scratch, target_is_directory=True)
+        payload, notices = self._build(link / "approval")
+        self._refused(payload, notices, "not a directory")
+        self.assertFalse(self.out.exists())
+        elsewhere = self.base / "elsewhere"
+        elsewhere.mkdir()
+        self.out.symlink_to(elsewhere, target_is_directory=True)
+        payload, notices = self._build()
+        self._refused(payload, notices, "not a directory")
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_a_host_with_no_owner_and_a_missing_scratch_dir_are_refused(self):
+        with unittest.mock.patch.object(os, "getuid", None):
+            payload, notices = self._build()
+        self._refused(payload, notices, "cannot tell who owns")
+        missing = self.base / "gh-designer-9" / "approval"
+        payload, notices = self._build(missing)
+        self.assertIsNone(payload["path"])
+        self.assertFalse(missing.parent.exists())
 
 
 def _write(path, text):
