@@ -745,6 +745,37 @@ class StageCapturesTests(unittest.TestCase):
                 self.assertEqual(self.fetched, [raw])
                 self.assertEqual(Path(payload["states"][0]["staged_path"]).read_bytes(), b"RAW")
 
+    def test_two_rendered_images_with_the_state_id_as_alt_take_no_src(self):
+        # #279: `stage_captures` takes the same rule, pinned or not: the reference is fetched and a failure names why.
+        raw = "https://github.com/user-attachments/assets/a1"
+        html = '<img alt="empty" src="%s"><img alt="empty" src="https://private-user-images.githubusercontent.com/2/x">' \
+               % SIGNED
+        body = "## Record\n"
+        for expected in (None, design_record.fingerprint(body)):
+            with self.subTest(expected=expected):
+                self.fetched = []
+                payload, notices = design_record.stage_captures(
+                    "o/r", "101", self._record(("empty", "![empty](%s)" % raw)), str(self.root), str(self.out),
+                    runner=self._runner(html=html, body=body), opener=self._opener({}), expected=expected)
+                self.assertEqual(self.fetched, [raw])
+                self.assertIn("renders 2 images with alt `empty`", payload["states"][0]["error"])
+                self.assertEqual(len(notices), 1)
+
+    def test_rendered_src_counts_the_bodys_images(self):
+        own = "![empty](https://github.com/user-attachments/assets/a1)"
+        images = design_record._rendered_images('<img alt="empty" src="s1"><img alt="" src="s0"><img alt="x" src="s2">')
+        self.assertEqual(design_record._rendered_src(own, "empty", images), ("s1", None))
+        no_src = design_record._rendered_images('<img alt="empty" src="s1"><img alt="empty">')
+        self.assertIn("renders 2 images", design_record._rendered_src(own, "empty", no_src)[1])
+        self.assertEqual(design_record._rendered_images(None), [])
+        self.assertIn("renders no image", design_record._rendered_src(own, "empty", [])[1])
+        self.assertIn("has no src", design_record._rendered_src(own, "empty", [("empty", None)])[1])
+        for reference in ("https://github.com/user-attachments/assets/a1", "![loaded](https://x/a1)"):
+            with self.subTest(reference=reference):
+                self.assertEqual(design_record._rendered_src(reference, "empty", images),
+                                 (None, "the capture is not a Markdown image whose alt is the state id, so no rendered "
+                                        "image is known to be its own"))
+
     def test_a_directory_at_a_stale_name_is_left_and_never_a_hard_exit(self):
         (self.out / "loaded.png").mkdir(parents=True)
         payload, notices = design_record.stage_captures(
@@ -855,6 +886,7 @@ class StageCapturesTests(unittest.TestCase):
 
 
 ATTACHMENT = "https://github.com/user-attachments/assets/a1"
+REASON_DUPLICATE = design_record.REASON_STATE_DUPLICATE
 
 
 class StageForPageTests(unittest.TestCase):
@@ -984,6 +1016,25 @@ class StageForPageTests(unittest.TestCase):
                                                   SIGNED: _Response(b"SIGNED-A", SIGNED)}))
         self.assertEqual([Path(s["staged_path"]).read_bytes() for s in states], [b"A", b"B"])
         self.assertNotIn(SIGNED, self.fetched)
+
+    def test_another_rendered_image_with_the_state_id_as_alt_takes_no_src(self):
+        # The uniqueness is counted over the comment's rendered images, not its state lines: a note image above
+        # `## States`, or a duplicate state line the grammar drops, renders a second `<img alt="empty">`.
+        md = "![empty](%s)" % ATTACHMENT
+        html = '<p><img alt="empty" src="https://private-user-images.githubusercontent.com/9/old.png"></p>' \
+               '<p><img alt="empty" src="%s"></p>' % SIGNED
+        note = COMPLETE.replace("## States", "A note: ![empty](https://github.com/user-attachments/assets/old)\n\n"
+                                "## States")
+        duplicate = COMPLETE.replace("\n- `loaded`", "\n- `empty` — again — capture: ![empty](https://github.com/"
+                                     "user-attachments/assets/dup)\n- `loaded`")
+        self.assertIn(REASON_DUPLICATE, [f["reason"] for f in design_record.parse_record(duplicate)["findings"]])
+        for posted in (note, duplicate):
+            with self.subTest(posted=posted[:40]):
+                self.fetched = []
+                state = self._stage(("empty", md), repo="o/r", comment_id="101", runner=self._runner(posted, html=html),
+                                    opener=self._opener({}))[0]
+                self.assertEqual(self.fetched, [ATTACHMENT])
+                self.assertIn("renders 2 images with alt `empty`", state["error"])
 
     def test_a_state_new_since_the_posted_record_says_so(self):
         posted = COMPLETE.replace("- `empty` — no entries yet; a prompt invites the first one — capture: "

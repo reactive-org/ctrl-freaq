@@ -993,18 +993,24 @@ class _ImageSources(html.parser.HTMLParser):
     handle_startendtag = handle_starttag
 
 
-def image_sources(body_html):
-    """``{alt: src}`` for every ``<img>`` in ``body_html`` with both, the first per ``alt`` winning. GitHub renders
-    a record's Markdown-image capture ``![<state-id>](…)`` as an ``<img alt="<state-id>">`` whose ``src`` is, on a
-    private repo, the short-lived signed URL the attachment is fetched from. Pure; never raises."""
+def _rendered_images(body_html):
+    """Every ``<img>``'s ``(alt, src)`` in ``body_html``, in document order; ``[]`` for a non-string or HTML the parser
+    raises on. The one read of a comment's rendered images. Pure; never raises."""
     parser = _ImageSources()
     try:
         parser.feed(body_html if isinstance(body_html, str) else "")
         parser.close()
     except Exception:  # noqa: BLE001 (html.parser is lenient; anything it still raises reads as no images)
-        return {}
+        return []
+    return parser.images
+
+
+def image_sources(body_html):
+    """``{alt: src}`` for every ``<img>`` in ``body_html`` with both, the first per ``alt`` winning. GitHub renders
+    a record's Markdown-image capture ``![<state-id>](…)`` as an ``<img alt="<state-id>">`` whose ``src`` is, on a
+    private repo, the short-lived signed URL the attachment is fetched from. Pure; never raises."""
     sources = {}
-    for alt, src in parser.images:
+    for alt, src in _rendered_images(body_html):
         if alt and src and alt not in sources:
             sources[alt] = src
     return sources
@@ -1170,23 +1176,26 @@ def _image_alt(reference):
     return _MARKDOWN_ALT_RE.match(reference).group(1)
 
 
-def _alt_counts(states):
-    """``{alt: n}`` over the Markdown-image captures of ``states`` (a parsed record's), each reference stripped."""
-    counts = {}
-    for state in states or []:
-        alt = _image_alt((state.get("capture") or "").strip())
-        if alt is not None:
-            counts[alt] = counts.get(alt, 0) + 1
-    return counts
-
-
-def _renders_as(reference, state_id, alt_counts):
-    """Whether the comment's ``<img alt="<state_id>">`` is ``reference``'s own image (#279): ``reference`` is a Markdown
-    image whose alt is ``state_id``, and no other capture in the record carries that alt (``alt_counts``, from
-    :func:`_alt_counts` over the record the comment holds). :func:`image_sources` keys a ``src`` by alt, the first
-    winning, so any other reference (a bare URL, an image another alt names, or one of two images sharing an alt)
-    takes no rendered ``src``, and a state never shows an image the comment rendered for another."""
-    return _image_alt(reference) == state_id and alt_counts.get(state_id) == 1
+def _rendered_src(reference, state_id, images):
+    """``(src, reason)``: the rendered ``src`` that is ``reference``'s own image, or ``None`` with why none is (#279).
+    It is only when ``reference`` is a Markdown image whose alt is ``state_id`` and exactly one ``<img>`` in the
+    comment's rendered body (``images``, :func:`_rendered_images`) carries that alt — counted over the body's images,
+    not its state lines, since the ``src`` is picked from the body and a note image, a state line the grammar drops or
+    raw HTML can carry the same alt. Any other reference (a bare URL, an image another alt names, one of several
+    images sharing an alt) takes no rendered ``src``, so a state never shows an image the comment rendered for
+    another. Pure."""
+    if _image_alt(reference) != state_id:
+        return None, ("the capture is not a Markdown image whose alt is the state id, so no rendered image is known to "
+                      "be its own")
+    matching = [src for alt, src in images if alt == state_id]
+    if not matching:
+        return None, "the record comment renders no image with alt `%s`, so no rendered image was used" % state_id
+    if len(matching) > 1:
+        return None, ("the record comment renders %d images with alt `%s`, so none is known to be this state's"
+                      % (len(matching), state_id))
+    if not matching[0]:
+        return None, "the record comment's image with alt `%s` has no src" % state_id
+    return matching[0], None
 
 
 def stage_captures(repo, comment_id, record, root, out_dir, runner=None, opener=None, expected=None):
@@ -1196,8 +1205,9 @@ def stage_captures(repo, comment_id, record, root, out_dir, runner=None, opener=
     ``<out_dir>/<state-id><suffix>``:
 
     - a **path** reference is copied from inside ``root`` (:func:`copy_capture`);
-    - a **URL** or **Markdown-image** reference is downloaded from the ``src`` of the ``<img>`` whose ``alt`` is
-      the state id in the comment's ``body_html`` (one ``gh api`` read, made only when a state needs it, the
+    - a **URL** or **Markdown-image** reference is downloaded from the ``src`` of the only ``<img>`` in the
+      comment's ``body_html`` whose ``alt`` is the state id, when the reference is a Markdown image with that alt
+      (:func:`_rendered_src`; one ``gh api`` read, made only when a state needs it, the
       fetch made at once because a private repo's signed URLs are short-lived), else from the reference's own
       URL — either way only an allowlisted ``https`` URL, every redirect hop and the final URL re-checked, at
       most :data:`CAPTURE_MAX_BYTES`.
@@ -1218,10 +1228,9 @@ def stage_captures(repo, comment_id, record, root, out_dir, runner=None, opener=
     opener = opener or _default_opener
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    html_state = {"read": False, "sources": {}, "error": None}
-    alt_counts = _alt_counts((record or {}).get("states"))
+    html_state = {"read": False, "images": [], "error": None}
 
-    def sources():
+    def rendered():
         if not html_state["read"]:
             html_state["read"] = True
             body, body_html, error = comment_read(repo, "issues/comments/%s" % comment_id, runner)
@@ -1230,8 +1239,8 @@ def stage_captures(repo, comment_id, record, root, out_dir, runner=None, opener=
                 body_html, error = None, ("the record comment has changed since it was staged (fingerprint %s, "
                                           "expected %s), so its rendered images were not used"
                                           % (fingerprint(body) if body is not None else "unread", expected))
-            html_state["sources"], html_state["error"] = image_sources(body_html), error
-        return html_state["sources"]
+            html_state["images"], html_state["error"] = _rendered_images(body_html), error
+        return html_state
 
     states, notices = [], []
     for state in (record or {}).get("states") or []:
@@ -1253,10 +1262,11 @@ def stage_captures(repo, comment_id, record, root, out_dir, runner=None, opener=
                 image = MARKDOWN_IMAGE_RE.match(reference)
                 target = image.group(1) if image else reference
                 if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", target):
-                    rendered = sources().get(state_id)
-                    url = (rendered if _renders_as(reference, state_id, alt_counts) else None) or target
-                    entry["staged_path"], entry["error"] = stage_fetched(url, target, html_state["error"], out,
-                                                                         state_id, opener)
+                    seen = rendered()
+                    src, reason = _rendered_src(reference, state_id, seen["images"])
+                    entry["staged_path"], entry["error"] = stage_fetched(src or target, target,
+                                                                         seen["error"] or reason, out, state_id,
+                                                                         opener)
                 else:
                     entry["staged_path"], entry["error"] = copy_capture(root, target, stem)
         if entry["staged_path"] is None:
@@ -1309,11 +1319,10 @@ def stage_for_page(record, root, out_dir, repo=None, comment_id=None, runner=Non
 
     **The per-state pin.** With ``repo`` and ``comment_id`` (the posted record's comment), one :func:`comment_read` is
     made, lazily and at most once, for the signed ``src`` a private repo serves only through the rendered body. A URL
-    state uses its rendered ``src`` only when the posted record's same-id state carries the same capture reference and
-    that reference is a Markdown image whose alt is the state id and no other posted capture's (:func:`_renders_as`), so
-    the ``<img>`` the ``src`` is read from is that state's own;
-    otherwise, or when the read failed, it fetches its own reference URL, and a failure there names why the rendered
-    source was not used. Unlike :func:`stage_captures`' whole-record pin, a revise that re-captured one state keeps
+    state uses its rendered ``src`` only when the posted record's same-id state carries the same capture reference, that
+    reference is a Markdown image whose alt is the state id, and the comment's rendered body holds exactly one ``<img>``
+    with that alt (:func:`_rendered_src`), so the image is that state's own; otherwise, or when the read failed, it
+    fetches its own reference URL, and a failure there names why the rendered source was not used, in every case. Unlike :func:`stage_captures`' whole-record pin, a revise that re-captured one state keeps
     every unchanged state's rendered source.
 
     ``states`` is ``[{seq, id, description, staged_path, link, error}]`` in record order, ``seq`` 1-based, ``link`` the
@@ -1322,7 +1331,7 @@ def stage_for_page(record, root, out_dir, repo=None, comment_id=None, runner=Non
     no credential is ever sent with a capture fetch."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    posted = {"read": False, "sources": {}, "captures": {}, "alts": {}, "error": None}
+    posted = {"read": False, "images": [], "captures": {}, "error": None}
 
     def posted_record():
         if not posted["read"]:
@@ -1331,11 +1340,9 @@ def stage_for_page(record, root, out_dir, repo=None, comment_id=None, runner=Non
             if error is None and body is None:
                 error = "the record comment's source could not be read, so its rendered images were not used"
             if error is None:
-                posted["sources"] = image_sources(body_html)
-                posted_states = parse_record(body)["states"]
-                for state in posted_states:
+                posted["images"] = _rendered_images(body_html)
+                for state in parse_record(body)["states"]:
                     posted["captures"].setdefault(state.get("id"), (state.get("capture") or "").strip())
-                posted["alts"] = _alt_counts(posted_states)
             posted["error"] = error
         return posted
 
@@ -1369,8 +1376,9 @@ def stage_for_page(record, root, out_dir, repo=None, comment_id=None, runner=Non
                 elif seen["captures"][state_id] != reference:
                     source_error = ("the posted record's capture for this state differs from the staged one, so its "
                                     "rendered image was not used")
-                elif _renders_as(reference, state_id, seen["alts"]):
-                    url = seen["sources"].get(state_id) or target
+                else:
+                    src, source_error = _rendered_src(reference, state_id, seen["images"])
+                    url = src or target
             entry["staged_path"], entry["error"] = stage_fetched(url, target, source_error, out, state_id, opener)
         elif Path(target).is_absolute():
             entry["staged_path"], entry["error"] = copy_local_capture(target, out / state_id)
