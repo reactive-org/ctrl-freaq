@@ -138,14 +138,22 @@ block's prose sets no document's authority: whether a screen spec binds the desi
 The **designer** (`skills/designer/`, #204) is the record's one writer: it posts, replaces and approves
 records, and no other stage does. It runs `scripts/design_record.py check` on every staged record before
 writing, and it writes `Approval: approved` only in a write that carries no `--attach`, after every attached
-capture has uploaded, so an approved record never holds a capture that did not upload (its spine's D8).
+capture has uploaded, so an approved record never holds a capture that did not upload (its spine's D8). The
+operator approves on a page (#279): the designer stages the record it will post, `Approval: pending`, before the
+`Approve` card, and `design_record.py page` builds one local page from that staged file, from a template kept in
+this repo, with each agreed state's id, description and capture shown as an image — the same capture the state
+line will post, wherever it lives (a scratch file, a path in the block's capture store, or an attachment URL on a
+posted record). D8 writes that staged body. A page that cannot be built never blocks the approval (its spine's D6).
 
 ## Readers
 
 `scripts/design_record.py` is the one read. Its functions are pure but `read_and_stage` (which writes the staged
-body), `list_existing` and `existing_fact` (which read the checkout with `git`, #227) and `stage_captures` (which reads the comment and fetches its captures, #206); its CLI `check <body_path>`
-runs `parse_record` over a staged record for the writer's pre-post check, and `stage` stages the captures for the
-design check ([`design-check.md`](design-check.md)). `scripts/prep_setup.py` composes
+body), `list_existing` and `existing_fact` (which read the checkout with `git`, #227), `stage_captures` (which reads the comment and fetches its captures, #206), and `stage_for_page` and `build_page` (#279, which stage each state's capture and write the approval page through `scripts/compare_page.py`); its CLI `check <body_path>`
+runs `parse_record` over a staged record for the writer's pre-post check, `stage` stages the captures for the
+design check ([`design-check.md`](design-check.md)), and `design_record.py page <body_path> --out-dir <dir> --root
+<checkout> --issue <N> [--repo <owner/repo> --comment-id <id>]` (#279) writes the designer's approval page from a
+staged record — always `ok`, its payload `path` (`null` when the page could not be written, with a
+`DESIGN_APPROVAL_PAGE_UNWRITTEN` notice), `states` (`[{id, shown, reason}]`), `shown` and `unshown`. `scripts/prep_setup.py` composes
 `locate` and `read_block` for setup's re-ingest base (#203), `scripts/prep_designer.py` composes
 `read_and_stage` (staging at its own `record.md`) and `read_block` (#204) and `existing_fact` (#227), and the planner, resolver, evaluator and review preps compose
 `read_and_stage`, `read_block` and `design_fact` into `facts.design` (#205, #206), so every stage that reads a design

@@ -66,7 +66,16 @@ README = REPO_ROOT / "README.md"
 # one read-only rule every route reaches (modified / unpublished), D1's governing-spec read, D3/D4's run-as-is and
 # unshown-state settlement and D7's write-keyed commit (+19); and revise's re-open of an adopted record through
 # prep's `--adopt` (+9).
-DESIGNER_BAR = 391
+#
+# RE-RECORDED (#279, 2026-12-14, phase 2): router 125 + revise.md 49 (the largest route; adopt.md is 42,
+# fresh.md 21) + design-spine.md 254 = 428. The growth is the approval page the issue's Definition of done
+# required (DoD 1, 2, 4-7): D6 now stages and checks the record before the `Approve` card, runs the pinned
+# `design_record.py page` fence with its `--repo` / `--comment-id` rule, says a prep re-run after that staging
+# sends the session back through D6, opens the page by the review walk's open-or-print rule, keeps the state list
+# and names the page in the card's question, and says a page that cannot be built never blocks the approval
+# (+31); D8 now writes the body D6 staged (+3); revise's `pending` path reaches D6's page (+2); and the router's
+# staged-body invariant says where the record is staged and written (+1).
+DESIGNER_BAR = 428
 
 sys.path.insert(0, str(SCRIPTS_DIR))
 
@@ -589,6 +598,92 @@ class ConventionsStepTests(unittest.TestCase):
         self.assertIn("and a convention follow-up the operator approved", router)
         # The handoff still forwards only to the planner.
         self.assertIn("Every shape forwards to the planner, `/ctrl-freaq:planner #<N>`.", router)
+
+
+class ApprovalPageTests(unittest.TestCase):
+    """#279: before the `Approve` card, D6 stages the record it will post and shows it on one local page that a
+    script builds from a repo template; D8 writes that staged body."""
+
+    def setUp(self):
+        self.spine = SPINE.read_text(encoding="utf-8")
+        self.d6 = self.spine.split("## D6 ", 1)[1].split("## D7 ", 1)[0]
+        self.flat_d6 = " ".join(self.d6.split())
+        self.d8 = " ".join(self.spine.split("## D8 ", 1)[1].split("## D9 ", 1)[0].split())
+
+    def test_d6_stages_checks_and_builds_the_page_before_the_card(self):
+        flat = self.flat_d6
+        stage = flat.index("Write `<facts.scratch>/record.md` in D8's contract shape with `Approval: pending`")
+        check = flat.index('design_record.py check "<facts.scratch>/record.md"')
+        page = flat.index('design_record.py page "<facts.scratch>/record.md"')
+        card = flat.index('(`header: "Approve"`)')
+        self.assertLess(stage, check)
+        self.assertLess(check, page)
+        self.assertLess(page, card)
+
+    def test_the_page_fence_is_pinned(self):
+        fences = [f for f in _fences(SPINE) if "design_record.py page" in f]
+        self.assertEqual(len(fences), 1)
+        fence = " ".join(fences[0].replace("\\\n", " ").split())
+        self.assertIn('${CLAUDE_PLUGIN_ROOT}/scripts/design_record.py page "<facts.scratch>/record.md" '
+                      '--out-dir "<facts.scratch>/approval" --root "<facts.workspace.path>" --issue <N> '
+                      '[--repo <owner/repo> --comment-id <facts.record.comment_id>]', fence)
+        self.assertIn("Pass the `--repo <owner/repo> --comment-id <facts.record.comment_id>` pair whenever "
+                      "`facts.record.present` is true", self.flat_d6)
+        self.assertIn("omit it on a fresh or adopt run", self.flat_d6)
+
+    def test_the_page_is_never_written_by_the_model(self):
+        self.assertIn("from a template kept in this repo: never write or edit the page yourself", self.flat_d6)
+
+    def test_a_prep_rerun_after_staging_returns_to_d6(self):
+        self.assertIn("A prep re-run between this staging and D8's first write (a resumed session) overwrites or "
+                      "removes the file, so it sends the session back through D6", self.flat_d6)
+        self.assertIn("nothing edits it between the page and the card's answer", self.flat_d6)
+
+    def test_d6_opens_the_page_or_prints_its_path(self):
+        self.assertIn("`file://<path>` with the host's browser pane tool when the session has one, then print the "
+                      "path", self.flat_d6)
+        self.assertIn("with no such tool, or when the call fails or is refused, print the path and go on",
+                      self.flat_d6)
+
+    def test_the_card_question_names_the_page(self):
+        self.assertIn("`The approval page is open in the browser pane.`", self.flat_d6)
+        self.assertIn("`The approval page is at <path>.`", self.flat_d6)
+        self.assertIn("(no such line when no page was built)", self.flat_d6)
+
+    def test_a_failed_page_keeps_the_state_list_and_the_card(self):
+        flat = self.flat_d6
+        failed = flat.index("A non-zero exit or `path: null` is one line saying the page could not be built")
+        self.assertIn("`DESIGN_APPROVAL_PAGE_UNWRITTEN`", flat)
+        self.assertIn("a page that cannot be built never blocks the approval", flat)
+        self.assertLess(failed, flat.index("Print the state list"))
+        self.assertLess(flat.index("Print the state list"), flat.index('(`header: "Approve"`)'))
+
+    def test_an_unshowable_capture_keeps_its_state(self):
+        self.assertIn("A state whose capture the page cannot show (`shown: false`) keeps its section", self.flat_d6)
+
+    def test_keep_iterating_rebuilds_the_page(self):
+        self.assertIn("the next D6 restages the record and rebuilds the page over the same `--out-dir` before the "
+                      "card is asked again", self.flat_d6)
+        self.assertIn("a D6 after **Keep iterating** starts from the file as D6 last staged it", self.flat_d6)
+
+    def test_every_route_reaches_the_page(self):
+        revise = " ".join((PLAYBOOKS_DIR / "revise.md").read_text(encoding="utf-8").split())
+        pending = revise.split("## A `pending` record", 1)[1].split("## An approved record", 1)[0]
+        self.assertLess(pending.index("shows the approval page before the card"), pending.index("(`Approve`)"))
+        self.assertIn("stages the record from `facts.record.body_path`", pending)
+        for name in ("fresh.md", "revise.md", "adopt.md"):
+            with self.subTest(playbook=name):
+                self.assertIn("(design-spine.md)", (PLAYBOOKS_DIR / name).read_text(encoding="utf-8"))
+        self.assertIn("A revise stages from `facts.record.body_path`", self.flat_d6)
+
+    def test_d8_writes_the_body_d6_staged(self):
+        self.assertIn("D8 writes the record D6 staged at `<facts.scratch>/record.md`", self.d8)
+        self.assertIn("never a second staging", self.d8)
+        self.assertIn("Take the record as D6 staged it, with `Approval: pending`", self.d8)
+        self.assertIn("Set `Approval: approved <YYYY-MM-DD>` on the record D6 staged", self.d8)
+        router = " ".join(ROUTER.read_text(encoding="utf-8").split())
+        self.assertIn("staged at spine D6, where the approval page is built from it before the `Approve` card, and "
+                      "written at D8", router)
 
 
 class StructuralBarTests(unittest.TestCase):

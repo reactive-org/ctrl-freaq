@@ -29,10 +29,12 @@ write. Run the spine's D1 and D2 first: they read the block and settle where the
 captures may live. Then read each state's capture in `facts.record.body_path`: one that still names a local
 absolute path did not upload before that session ended. When that file still exists, D8 attaches it after
 **Approve**; when it is gone, the state has no capture yet, so re-open the prototype (as "An approved record"
-does) and re-capture it at D5. Nothing posts before **Approve**. Then show the record and go to D6
+does) and re-capture it at D5. Nothing posts before **Approve**. Then show the record and go to D6, which
+stages the record from `facts.record.body_path` and shows the approval page before the card
 (`Approve`): on **Approve**, D8 takes its attach branch for any capture still naming a local path, and
-otherwise its approving write restages from `facts.record.body_path`, sets `Approval: approved <YYYY-MM-DD>`,
-checks it and writes it with `edit-comment <facts.record.comment_id>`. On **Keep iterating**, continue at D3.
+otherwise its approving write sets `Approval: approved <YYYY-MM-DD>` on the body D6 staged from
+`facts.record.body_path`, checks it and writes it with `edit-comment <facts.record.comment_id>`. On **Keep
+iterating**, continue at D3.
 
 ## An approved record
 

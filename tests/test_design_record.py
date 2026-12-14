@@ -1301,6 +1301,31 @@ class ContractPinTests(unittest.TestCase):
         self.assertIn("<!-- ui-prototype -->", section)
         self.assertIn("design_record.read_record", section)
 
+    def test_the_approval_page_is_named_where_the_record_is_described(self):
+        # #279: the shared contract, PRD §5.7 (h), architecture.md's script map and §12 row, and CLAUDE.md's script
+        # list each name `design_record.py page`, and §12 records its payload keys and notice.
+        contract = " ".join(CONTRACT.read_text(encoding="utf-8").split())
+        self.assertIn("`design_record.py page <body_path>", contract)
+        self.assertIn("`DESIGN_APPROVAL_PAGE_UNWRITTEN`", contract)
+        prd = PRD.read_text(encoding="utf-8")
+        item_h = prd.split("  - (h) At the approval (#279)", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("`design_record.py page`", item_h)
+        self.assertIn("a page that\n    cannot be built never blocks the approval", item_h)
+        architecture = ARCHITECTURE.read_text(encoding="utf-8")
+        layout, registry = architecture.split("## §12 Invariants registry", 1)
+        self.assertIn("check / stage /\n                      #   page CLI", layout)
+        self.assertIn("design-approval-page.html", layout)
+        self.assertIn("design_record.stage_for_page", layout)
+        row = registry.split("#279 (2026-12-14) added, renaming and removing nothing:", 1)[1].split(" |", 1)[0]
+        for token in ("`design_record.py page`", "`--out-dir`", "`--root`", "`--issue`", "`--repo`", "`--comment-id`",
+                      "`path`", "`states[]`", "`id`", "`shown`", "`reason`", "`unshown`",
+                      "`%s`" % design_record.DESIGN_APPROVAL_PAGE_UNWRITTEN):
+            with self.subTest(token=token):
+                self.assertIn(token, row)
+        claude = " ".join((REPO_ROOT / "CLAUDE.md").read_text(encoding="utf-8").split())
+        self.assertIn("with its `check` / `stage` / `page` CLI", claude)
+        self.assertIn("composed by `prep_review.py` and by `scripts/design_record.py`'s `page`", claude)
+
     def test_architecture_registry_names_the_fidelity_tokens(self):
         # #241: the contract-token row's history names the fidelity line and every level, and the departures
         # record and the summary thread's tokens, so a later edit that drops one fails here, not in a consuming repo.
