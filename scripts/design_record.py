@@ -31,8 +31,10 @@ never the comment's text, URL or author.
 
 Stdlib-only pure functions plus a thin CLI (architecture.md §2's pure-core pattern): no function but
 :func:`main` prints, exits or raises on malformed input, and the only I/O outside it is named — :func:`read_and_stage`
-writes the staged record body, :func:`list_existing` and :func:`existing_fact` (#227) read the checkout with ``git``, and :func:`stage_captures` (#206) and :func:`stage_for_page` (#279) read one comment with ``gh`` and fetch its
-captures, through injectable defaults the offline suite replaces. ``check <body_path>``
+writes the staged record body, :func:`list_existing` and :func:`existing_fact` (#227) read the checkout with ``git``,
+:func:`stage_captures` (#206) and :func:`stage_for_page` (#279) read one comment with ``gh``, fetch its captures and
+write them to a staging directory, through injectable defaults the offline suite replaces, and :func:`build_page`
+(#279) writes the approval page and its images through ``compare_page``. ``check <body_path>``
 runs :func:`parse_record` over a staged record for a writer's pre-post check (#204) — always ``ok``, its
 payload :func:`parse_record`'s dict; an unreadable path is exit 2. ``page <body_path>`` (#279) stages that record's
 captures and writes the designer's approval page from it (:func:`build_page`, composing ``compare_page``), so the
@@ -197,6 +199,7 @@ _SUFFIX_RE = re.compile(r"^\.[A-Za-z0-9]{1,8}$")
 # The one grammar for a capture reference given as a Markdown image, shared by `stage_captures` and
 # `review_threads.record_capture` (#237), so a thread's record side names the target that was staged.
 MARKDOWN_IMAGE_RE = re.compile(r"^!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)$")
+_MARKDOWN_ALT_RE = re.compile(r"^!\[([^\]]*)\]")
 
 REASON_STATE_MALFORMED = "state line does not match the grammar"
 REASON_STATE_DUPLICATE = "duplicate state id"
@@ -1160,6 +1163,32 @@ def copy_capture(root, reference, target_stem):
     return str(target), None
 
 
+def _image_alt(reference):
+    """The alt of a Markdown-image capture reference, or ``None`` for any other reference. Pure."""
+    if not MARKDOWN_IMAGE_RE.match(reference or ""):
+        return None
+    return _MARKDOWN_ALT_RE.match(reference).group(1)
+
+
+def _alt_counts(states):
+    """``{alt: n}`` over the Markdown-image captures of ``states`` (a parsed record's), each reference stripped."""
+    counts = {}
+    for state in states or []:
+        alt = _image_alt((state.get("capture") or "").strip())
+        if alt is not None:
+            counts[alt] = counts.get(alt, 0) + 1
+    return counts
+
+
+def _renders_as(reference, state_id, alt_counts):
+    """Whether the comment's ``<img alt="<state_id>">`` is ``reference``'s own image (#279): ``reference`` is a Markdown
+    image whose alt is ``state_id``, and no other capture in the record carries that alt (``alt_counts``, from
+    :func:`_alt_counts` over the record the comment holds). :func:`image_sources` keys a ``src`` by alt, the first
+    winning, so any other reference (a bare URL, an image another alt names, or one of two images sharing an alt)
+    takes no rendered ``src``, and a state never shows an image the comment rendered for another."""
+    return _image_alt(reference) == state_id and alt_counts.get(state_id) == 1
+
+
 def stage_captures(repo, comment_id, record, root, out_dir, runner=None, opener=None, expected=None):
     """Stage the design record's captures for the comparison (#206): ``(payload, notices)``.
 
@@ -1190,6 +1219,7 @@ def stage_captures(repo, comment_id, record, root, out_dir, runner=None, opener=
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     html_state = {"read": False, "sources": {}, "error": None}
+    alt_counts = _alt_counts((record or {}).get("states"))
 
     def sources():
         if not html_state["read"]:
@@ -1215,14 +1245,16 @@ def stage_captures(repo, comment_id, record, root, out_dir, runner=None, opener=
         else:
             stem = out / state_id
             for stale in out.glob(state_id + ".*"):
-                stale.unlink(missing_ok=True)
+                if stale.is_symlink() or stale.is_file():
+                    stale.unlink()
             if not reference:
                 entry["error"] = "the state has no capture"
             else:
                 image = MARKDOWN_IMAGE_RE.match(reference)
                 target = image.group(1) if image else reference
                 if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", target):
-                    url = sources().get(state_id) or target
+                    rendered = sources().get(state_id)
+                    url = (rendered if _renders_as(reference, state_id, alt_counts) else None) or target
                     entry["staged_path"], entry["error"] = stage_fetched(url, target, html_state["error"], out,
                                                                          state_id, opener)
                 else:
@@ -1277,7 +1309,9 @@ def stage_for_page(record, root, out_dir, repo=None, comment_id=None, runner=Non
 
     **The per-state pin.** With ``repo`` and ``comment_id`` (the posted record's comment), one :func:`comment_read` is
     made, lazily and at most once, for the signed ``src`` a private repo serves only through the rendered body. A URL
-    state uses its rendered ``src`` only when the posted record's same-id state carries the same capture reference;
+    state uses its rendered ``src`` only when the posted record's same-id state carries the same capture reference and
+    that reference is a Markdown image whose alt is the state id and no other posted capture's (:func:`_renders_as`), so
+    the ``<img>`` the ``src`` is read from is that state's own;
     otherwise, or when the read failed, it fetches its own reference URL, and a failure there names why the rendered
     source was not used. Unlike :func:`stage_captures`' whole-record pin, a revise that re-captured one state keeps
     every unchanged state's rendered source.
@@ -1288,7 +1322,7 @@ def stage_for_page(record, root, out_dir, repo=None, comment_id=None, runner=Non
     no credential is ever sent with a capture fetch."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    posted = {"read": False, "sources": {}, "captures": {}, "error": None}
+    posted = {"read": False, "sources": {}, "captures": {}, "alts": {}, "error": None}
 
     def posted_record():
         if not posted["read"]:
@@ -1298,8 +1332,10 @@ def stage_for_page(record, root, out_dir, repo=None, comment_id=None, runner=Non
                 error = "the record comment's source could not be read, so its rendered images were not used"
             if error is None:
                 posted["sources"] = image_sources(body_html)
-                for state in parse_record(body)["states"]:
+                posted_states = parse_record(body)["states"]
+                for state in posted_states:
                     posted["captures"].setdefault(state.get("id"), (state.get("capture") or "").strip())
+                posted["alts"] = _alt_counts(posted_states)
             posted["error"] = error
         return posted
 
@@ -1328,10 +1364,12 @@ def stage_for_page(record, root, out_dir, repo=None, comment_id=None, runner=Non
                 seen = posted_record()
                 if seen["error"] is not None:
                     source_error = seen["error"]
-                elif seen["captures"].get(state_id) != reference:
+                elif state_id not in seen["captures"]:
+                    source_error = "the posted record has no state with this id, so no rendered image was used"
+                elif seen["captures"][state_id] != reference:
                     source_error = ("the posted record's capture for this state differs from the staged one, so its "
                                     "rendered image was not used")
-                else:
+                elif _renders_as(reference, state_id, seen["alts"]):
                     url = seen["sources"].get(state_id) or target
             entry["staged_path"], entry["error"] = stage_fetched(url, target, source_error, out, state_id, opener)
         elif Path(target).is_absolute():
@@ -1342,7 +1380,9 @@ def stage_for_page(record, root, out_dir, repo=None, comment_id=None, runner=Non
 
 
 def build_page(body, out_dir, root, issue, repo=None, comment_id=None, runner=None, opener=None):
-    """The ``page`` subcommand's pure core (#279): ``(payload, notices)`` for the staged record ``body``.
+    """The ``page`` subcommand's core (#279), emitting nothing: ``(payload, notices)`` for the staged record ``body``. It
+    writes files (the staged captures and the page) and, given ``repo`` / ``comment_id``, reads one comment with
+    ``gh`` and fetches captures, through ``runner`` / ``opener``, which the offline suite injects.
 
     Stages each state's capture into ``<out_dir>/staged/`` (:func:`stage_for_page`) and writes the approval page into
     ``out_dir`` (``compare_page.write_approval_page``, imported here so the record readers the other preps compose

@@ -731,6 +731,29 @@ class StageCapturesTests(unittest.TestCase):
             opener=self._opener({SIGNED: _Response(b"PNG", SIGNED)}))
         self.assertEqual((payload["fingerprint"], self.fetched, notices), (None, [SIGNED], []))
 
+    def test_a_rendered_src_needs_an_image_whose_alt_is_the_state_id(self):
+        # #279: the comment's `<img alt="empty">` belongs to whichever reference's alt is `empty`, so a state whose
+        # Markdown image names another alt, or a bare URL, fetches its own reference instead.
+        raw = "https://github.com/user-attachments/assets/a1"
+        for capture in ("![loaded](%s)" % raw, raw):
+            with self.subTest(capture=capture):
+                self.fetched = []
+                payload, _notices = design_record.stage_captures(
+                    "o/r", "101", self._record(("empty", capture)), str(self.root), str(self.out),
+                    runner=self._runner(), opener=self._opener({raw: _Response(b"RAW", raw),
+                                                               SIGNED: _Response(b"SIGNED", SIGNED)}))
+                self.assertEqual(self.fetched, [raw])
+                self.assertEqual(Path(payload["states"][0]["staged_path"]).read_bytes(), b"RAW")
+
+    def test_a_directory_at_a_stale_name_is_left_and_never_a_hard_exit(self):
+        (self.out / "loaded.png").mkdir(parents=True)
+        payload, notices = design_record.stage_captures(
+            "o/r", "101", self._record(("loaded", "prototypes/captures/loaded.png")), str(self.root), str(self.out),
+            runner=self._runner(), opener=self._opener({}))
+        self.assertTrue((self.out / "loaded.png").is_dir())
+        self.assertEqual(len(notices), 1)
+        self.assertIsNone(payload["states"][0]["staged_path"])
+
     def test_no_gh_read_when_every_capture_is_a_path(self):
         record = self._record(("loaded", "prototypes/captures/loaded.png"))
         design_record.stage_captures("o/r", "101", record, str(self.root), str(self.out), runner=self._runner(),
@@ -946,6 +969,29 @@ class StageForPageTests(unittest.TestCase):
                             opener=self._opener({}))[0]
         self.assertIsNone(state["staged_path"])
         self.assertIn("differs from the staged one", state["error"])
+
+    def test_a_rendered_src_is_used_only_for_an_image_whose_alt_is_the_state_id(self):
+        # Both states' references match the posted record, but `empty`'s Markdown image names `loaded` as its alt:
+        # the comment's `<img alt="loaded">` is `empty`'s image, so `loaded` must not take it.
+        url_a, url_b = ATTACHMENT, "https://github.com/user-attachments/assets/b2"
+        wrong, right = "![loaded](%s)" % url_a, "![loaded](%s)" % url_b
+        posted = COMPLETE.replace("![empty](https://github.com/user-attachments/assets/a1)", wrong).replace(
+            "prototypes/weekly-summary/captures/loaded.png", right)
+        html = '<img alt="loaded" src="%s"><img alt="loaded" src="https://private-user-images.githubusercontent.com/2/b.png">' % SIGNED
+        states = self._stage(("empty", wrong), ("loaded", right), repo="o/r", comment_id="101",
+                             runner=self._runner(posted, html=html),
+                             opener=self._opener({url_a: _Response(b"A", url_a), url_b: _Response(b"B", url_b),
+                                                  SIGNED: _Response(b"SIGNED-A", SIGNED)}))
+        self.assertEqual([Path(s["staged_path"]).read_bytes() for s in states], [b"A", b"B"])
+        self.assertNotIn(SIGNED, self.fetched)
+
+    def test_a_state_new_since_the_posted_record_says_so(self):
+        posted = COMPLETE.replace("- `empty` — no entries yet; a prompt invites the first one — capture: "
+                                  "![empty](https://github.com/user-attachments/assets/a1)\n", "")
+        state = self._stage(("empty", "![empty](%s)" % ATTACHMENT), repo="o/r", comment_id="101",
+                            runner=self._runner(posted), opener=self._opener({}))[0]
+        self.assertEqual(self.fetched, [ATTACHMENT])
+        self.assertIn("the posted record has no state with this id", state["error"])
 
     def test_one_comment_read_serves_every_url_state(self):
         md = "![empty](%s)" % ATTACHMENT
