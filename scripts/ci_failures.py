@@ -20,9 +20,9 @@ a status context's name is anyone's with commit-status write access, and a log p
 ``route`` sends a ``pr`` check to ``reproduce`` only when every test id matches :data:`SAFE_TEST_ID_RE` (inert when
 single-quoted on a shell line), and lists in ``search_terms`` only the name and ids safe to single-quote for a
 known-issue search. The scratch dir is a fixed ``/tmp`` path another local account could create first, so every
-subcommand refuses one it does not own or that another account can write (:func:`scratch_trusted`): ``status`` reads
+subcommand refuses one it does not own or that is world-writable (:func:`scratch_trusted`): ``status`` reads
 ``presence: unknown`` with ``CI_SCRATCH_UNTRUSTED`` and writes nothing, and ``logs`` / ``route`` exit 2 on such a
-``--status`` or ``--diagnosis`` file or its directory.
+``--status`` or ``--diagnosis`` file or its directory, or (``logs``) such a ``--scratch`` dir.
 
 **``status <owner/repo> <pr> --head <40-hex> --base-ref <branch> --scratch <dir> [--expect-ci]``.** Reads the PR
 through ``gh_pr_gather.build_pr_facts`` and the base tip's check rollup in one ``gh api graphql`` call
@@ -155,11 +155,13 @@ _BASE_QUERY = (
 
 
 def scratch_trusted(path):
-    """True when ``path`` exists, is owned by this process's user and is writable by no other account (SEC-3 on PR #284).
+    """True when ``path`` exists, is owned by this process's user and is not world-writable (SEC-3 on PR #284).
 
     The scratch dir is a fixed ``/tmp`` path another local account could create first, and a file planted there
     would become a route or a test command; ``board_history``'s history cache uses the same owner rule for the same
-    reason. Where the platform has no ``getuid`` the owner part is not checked."""
+    reason. Group write is allowed: under a user-private group (umask 002, Ubuntu's default) every file the session
+    writes is group-writable, and that group admits no other account. Where the platform has no ``getuid`` the owner
+    part is not checked."""
     try:
         st = os.lstat(str(path))
     except OSError:
@@ -169,7 +171,7 @@ def scratch_trusted(path):
     getuid = getattr(os, "getuid", None)
     if getuid is not None and st.st_uid != getuid():
         return False
-    return not st.st_mode & 0o022
+    return not st.st_mode & 0o002
 
 
 def _untrusted_scratch(*paths):
@@ -544,7 +546,13 @@ def main(argv):
     elif args.subcommand == "logs":
         if not _REPO_RE.match(args.repo):
             _usage(parser, "repo must be <owner>/<name>")
-        payload, notices, _ = build_logs(args.repo, _read_json_file(parser, args.status), args.scratch)
+        status = _read_json_file(parser, args.status)
+        untrusted = _untrusted_scratch(*(path for path in (args.scratch, Path(args.scratch) / "ci")
+                                         if os.path.lexists(str(path))))
+        if untrusted is not None:
+            _usage(parser, "%s: %s is not owned by this user or is writable by another account"
+                   % (CI_SCRATCH_UNTRUSTED, untrusted))
+        payload, notices, _ = build_logs(args.repo, status, args.scratch)
     elif args.subcommand == "route":
         status = _read_json_file(parser, args.status)
         _require_trusted(parser, args.diagnosis)

@@ -414,6 +414,29 @@ class CliTests(_Base):
         self.assertTrue(any(n.startswith("CI_SCRATCH_UNTRUSTED:") for n in notices))
         self.assertFalse((Path(self.scratch) / "ci" / "status.json").exists())
 
+    def test_a_user_private_group_scratch_is_trusted(self):
+        # Under umask 002 (a user-private group) the scratch dir is 0775 and files are 0664: still this user's alone.
+        os.chmod(self.scratch, 0o775)
+        self.addCleanup(os.chmod, self.scratch, 0o700)
+        payload, notices = self._status("ci_failures_red")
+        self.assertEqual(payload["presence"], "checks")
+        self.assertFalse(any(n.startswith("CI_SCRATCH_UNTRUSTED:") for n in notices))
+        status_path = Path(payload["status_path"])
+        os.chmod(status_path, 0o664)
+        result = self._run(["logs", "octo/widgets", "--status", str(status_path), "--scratch", self.scratch],
+                           case="ci_failures_red")
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+
+    def test_logs_refuses_a_scratch_dir_another_account_can_write(self):
+        status_path = Path(self.scratch) / "status.json"
+        status_path.write_text(json.dumps({"failing": []}))
+        other = Path(self.scratch) / "other"
+        other.mkdir(mode=0o700)
+        os.chmod(other, 0o777)
+        result = self._run(["logs", "octo/widgets", "--status", str(status_path), "--scratch", str(other)])
+        self.assertEqual(result.returncode, 2, msg=result.stdout + result.stderr)
+        self.assertIn("CI_SCRATCH_UNTRUSTED", result.stderr)
+
     def test_logs_and_route_refuse_a_file_another_account_can_write(self):
         status_path = Path(self.scratch) / "status.json"
         status_path.write_text(json.dumps(_status_with({"check": "unit", "name": "unit", "base_result": "failing"})))
