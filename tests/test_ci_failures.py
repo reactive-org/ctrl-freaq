@@ -161,6 +161,28 @@ class StatusTests(_Base):
             payload, _ = self._status("ci_failures_not_registered")
         self.assertEqual((payload["ci"]["class"], payload["failing"]), ("pending", []))
 
+    def test_a_check_failing_twice_in_one_workflow_gets_unique_identifiers(self):
+        # One workflow's job run twice on the head (a `push` and a `pull_request` run) shares workflow and name.
+        rollup = [{"__typename": "CheckRun", "name": "test", "workflowName": "CI", "status": "COMPLETED",
+                   "conclusion": "FAILURE", "detailsUrl": "https://github.com/o/r/actions/runs/%d/job/%d" % (n, n)}
+                  for n in (1, 2)]
+        rollup.append({"__typename": "CheckRun", "name": "test", "workflowName": "Nightly", "status": "COMPLETED",
+                       "conclusion": "FAILURE", "detailsUrl": "https://github.com/o/r/actions/runs/3/job/3"})
+        reads = mock.Mock(return_value=({"headRefOid": HEAD, "statusCheckRollup": rollup}, [], None))
+        with mock.patch.object(ci_failures.gh_pr_gather, "build_pr_facts", reads):
+            payload, _ = self._status("ci_failures_not_registered")
+        self.assertEqual([entry["check"] for entry in payload["failing"]],
+                         ["CI / test #1", "CI / test #2", "Nightly / test"])
+
+    def test_a_base_reply_that_is_not_utf8_reads_unread(self):
+        reads = mock.Mock(return_value=({"headRefOid": HEAD, "statusCheckRollup": []}, [], None))
+        undecodable = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        with mock.patch.object(ci_failures.gh_pr_gather, "build_pr_facts", reads), \
+                mock.patch.object(ci_failures.process, "run", side_effect=undecodable):
+            payload, notices = self._status("ci_failures_not_registered")
+        self.assertEqual((payload["base"]["read"], payload["presence"]), (False, "unknown"))
+        self.assertTrue(any(n.startswith("CI_BASE_UNREAD:") for n in notices))
+
     def test_job_ids_parse_only_an_actions_job_url(self):
         self.assertEqual(ci_failures._job_ids("https://github.com/o/r/actions/runs/12/job/34"), ("12", "34"))
         self.assertEqual(ci_failures._job_ids("https://github.com/o/r/actions/runs/12/job/34?pr=5"), ("12", "34"))
@@ -209,6 +231,11 @@ class LogsTests(_Base):
             payload, notices, _ = ci_failures.build_logs("octo/widgets", status, self.scratch)
         self.assertEqual((payload["entries"][0]["log"], payload["entries"][0]["reason"]), ("unavailable", "fetch-failed"))
         self.assertTrue(notices)
+
+    def test_a_malformed_failing_entry_is_skipped(self):
+        status = {"failing": ["not an entry", 7, {"check": "a", "name": "a", "job_id": None}]}
+        payload, _notices, _ = ci_failures.build_logs("octo/widgets", status, self.scratch)
+        self.assertEqual([(e["check"], e["reason"]) for e in payload["entries"]], [("a", "no-actions-job")])
 
     def test_a_hostile_check_name_stays_inside_the_scratch_dir(self):
         self.assertEqual(ci_failures._slug("../../etc/passwd"), "etc-passwd")

@@ -12,9 +12,11 @@ module's :func:`classify` under that name), preserving v1's terminal-state vocab
 loop, so a caller classifying one entry (``ci_failures.py``'s base-tip result for a failing check) applies the
 same value sets.
 
-The bounded re-read constants live here too, because both callers wait the same way for checks to register on a
-just-pushed head: ``EXPECT_CI_TRIES`` reads ``EXPECT_CI_DELAY`` seconds apart (about 150 s), after which an empty
-rollup carries the ``CI_NOT_REGISTERED`` notice. A caller reads them from this module at call time, so a test's
+The bounded re-read constants live here too, because both callers bound their wait for checks to register on a
+just-pushed head the same way — ``EXPECT_CI_TRIES`` reads ``EXPECT_CI_DELAY`` seconds apart (about 150 s), after
+which an empty rollup carries the ``CI_NOT_REGISTERED`` notice — though each runs its own loop and reports the
+timeout its own way (the evaluator's ``ci.class`` reads ``pending``; ``ci_failures.py`` reports ``none`` with a
+``presence``). A caller reads them from this module at call time, so a test's
 patch of ``ci_rollup.EXPECT_CI_*`` reaches it (``prep_evaluator`` binds its own names, which its own tests patch).
 """
 
@@ -68,7 +70,9 @@ def classify_entry(entry):
 
 
 def classify(status_check_rollup):
-    """Classify ``statusCheckRollup`` (the raw list from gh_pr_gather's PR fetch) into exactly one
+    """Classify a check rollup — ``statusCheckRollup`` (the raw list from gh_pr_gather's PR fetch), or the base tip's
+    GraphQL ``statusCheckRollup.contexts`` nodes, which carry the same ``status`` / ``conclusion`` / ``state`` fields
+    — into exactly one
     of ``green`` / ``red`` / ``pending`` / ``none``, plus the failing-check-name list when red.
     Preserves v1's exact terminal-state vocabulary (docs/specs/evaluator.md §5.3) — this is a
     CLASSIFICATION only; it never blocks/watches a pending rollup to settle it (v1's own rule:

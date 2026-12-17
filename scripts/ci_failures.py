@@ -30,15 +30,18 @@ script cannot disagree about a rollup. The payload, also written to ``<scratch>/
 - ``base`` — ``ref``, ``sha`` (the tip's oid, ``null`` when unread), ``read`` (the rollup was read whole),
   ``class`` (``null`` unless ``read``) and ``has_checks``. A tip with no rollup at all reads ``read: true`` with no
   checks. A rollup with more than :data:`BASE_PAGE_SIZE` contexts is truncated: ``read: false`` (every
-  ``base_result`` then reads ``unread``) and ``has_checks: true``, with ``CI_BASE_UNREAD``. A failed call, an
-  unparseable reply or a missing ref is ``read: false``, ``has_checks: false``, with ``CI_BASE_UNREAD``.
+  ``base_result`` then reads ``unread``) and ``has_checks: true``, with ``CI_BASE_UNREAD``. A failed call, a
+  reply that is not UTF-8 or does not parse, or a missing ref is ``read: false``, ``has_checks: false``, with
+  ``CI_BASE_UNREAD``.
 - ``presence`` — one of :data:`PRESENCES`: ``checks`` (the head rollup has any check), else ``not-registered``
   (the base tip has checks), else ``no-ci`` (the base tip read cleanly with none), else ``unknown`` (the base read
   failed). A PR read that returned a decision (``AUTH_REQUIRED``) is not forwarded: ``presence: unknown`` with
   ``CI_HEAD_UNREAD``.
 - ``failing[]`` — one entry per failing head check while ``ci.class`` is ``red`` (as ``fail_checks`` is filled
   only then; a pending rollup has no settled failure yet): ``check`` (the identifier the diagnosis and ``route``
-  use: the ``name``, or ``<workflow> / <name>`` when two failing entries share a name), ``name``, ``workflow``
+  use, unique among the entries: the ``name``; ``<workflow> / <name>`` when two failing entries share a name; and,
+  when that still collides — one workflow's job failing twice on the head, from a ``push`` and a ``pull_request``
+  run — `` #<k>`` appended in rollup order, ``k`` from 1), ``name``, ``workflow``
   (``null`` for a status context or a check run with none), ``kind`` (``check-run`` / ``status-context``),
   ``run_id`` and ``job_id`` (digits only, parsed from a GitHub Actions ``detailsUrl``
   ``https://github.com/<owner>/<repo>/actions/runs/<run>/job/<job>``, else ``null``) and ``base_result``.
@@ -150,11 +153,14 @@ def _read_base(repo, base_ref, cwd):
     """``(base, nodes, notices)`` — the base tip's rollup: the ``base`` payload dict and its context nodes."""
     owner, name = repo.split("/", 1)
     base = {"ref": base_ref, "sha": None, "read": False, "class": None, "has_checks": False}
-    result = process.run(
-        ["gh", "api", "graphql", "-f", "owner=%s" % owner, "-f", "name=%s" % name,
-         "-f", "qualifiedName=refs/heads/%s" % base_ref, "-f", "query=%s" % _BASE_QUERY],
-        cwd=cwd,
-    )
+    try:
+        result = process.run(
+            ["gh", "api", "graphql", "-f", "owner=%s" % owner, "-f", "name=%s" % name,
+             "-f", "qualifiedName=refs/heads/%s" % base_ref, "-f", "query=%s" % _BASE_QUERY],
+            cwd=cwd,
+        )
+    except UnicodeDecodeError:
+        return base, [], ["%s: the base tip's checks were not read (the reply was not UTF-8)" % CI_BASE_UNREAD]
     if result.returncode != 0:
         return base, [], ["%s: the base tip's checks were not read (gh exit %d)" % (CI_BASE_UNREAD, result.returncode)]
     try:
@@ -204,10 +210,18 @@ def _failing_entries(rollup, base, base_nodes):
     name_counts = {}
     for _entry, (_kind, _workflow_name, name) in keyed:
         name_counts[name] = name_counts.get(name, 0) + 1
+    checks = []
+    for _entry, (_kind, workflow, name) in keyed:
+        checks.append("%s / %s" % (workflow, name) if name_counts[name] > 1 and workflow else name)
+    check_counts, seen = {}, {}
+    for check in checks:
+        check_counts[check] = check_counts.get(check, 0) + 1
     failing = []
-    for entry, key in keyed:
+    for (entry, key), check in zip(keyed, checks):
         kind, workflow, name = key
-        check = "%s / %s" % (workflow, name) if name_counts[name] > 1 and workflow else name
+        if check_counts[check] > 1:
+            seen[check] = seen.get(check, 0) + 1
+            check = "%s #%d" % (check, seen[check])
         run_id, job_id = _job_ids(entry.get("detailsUrl")) if kind == "check-run" else (None, None)
         failing.append({
             "check": check, "name": name, "workflow": workflow, "kind": kind, "run_id": run_id, "job_id": job_id,
@@ -224,9 +238,7 @@ def build_status(repo, pr, head, base_ref, scratch, expect_ci, cwd=None):
     def read_pr():
         return gh_pr_gather.build_pr_facts(pr, repo, scratch_dir=str(ci_dir), cwd=cwd)
 
-    notices = []
     pr_facts, pr_notices, decision = read_pr()
-    notices.extend(pr_notices or [])
 
     def satisfied(facts):
         return facts.get("headRefOid") == head and bool(facts.get("statusCheckRollup"))
@@ -240,6 +252,8 @@ def build_status(repo, pr, head, base_ref, scratch, expect_ci, cwd=None):
             if decision is not None:
                 break
 
+    # The last read's notices, as the evaluator's `_reread_until` keeps them.
+    notices = list(pr_notices or [])
     base, base_nodes, base_notices = _read_base(repo, base_ref, cwd)
     notices.extend(base_notices)
 
@@ -293,7 +307,8 @@ def build_logs(repo, status, scratch):
     ci_dir = Path(scratch) / "ci"
     ci_dir.mkdir(parents=True, exist_ok=True)
     entries, failed = [], []
-    for index, entry in enumerate(status.get("failing") or [], start=1):
+    failing = [entry for entry in (status.get("failing") or []) if isinstance(entry, dict)]
+    for index, entry in enumerate(failing, start=1):
         stem = "%d-%s" % (index, _slug(entry.get("name")))
         out = {"check": entry.get("check"), "log": "unavailable", "log_path": None, "slice_path": None,
                "log_bytes": 0, "reason": None}
@@ -314,8 +329,8 @@ def build_logs(repo, status, scratch):
             continue
         log_path, slice_path = ci_dir / (stem + ".log"), ci_dir / (stem + ".slice.log")
         lines = text.splitlines(keepends=True)
-        log_path.write_text(text, encoding="utf-8")
-        slice_path.write_text("".join(lines[-LOG_SLICE_LINES:]), encoding="utf-8")
+        atomic.write_text(log_path, text, ".log-")
+        atomic.write_text(slice_path, "".join(lines[-LOG_SLICE_LINES:]), ".slice-")
         out.update({"log": "fetched", "log_path": str(log_path), "slice_path": str(slice_path),
                     "log_bytes": len(text.encode("utf-8"))})
         entries.append(out)

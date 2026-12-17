@@ -2818,7 +2818,8 @@ def run_rigor_line(args):
 #
 # or the single line `code: AMBIGUOUS`. `intent` is required for `pr` and is `-` for every other cause. The model
 # judges the cause; `ci_failures.py route` turns the verdict into one route per failing check, so the model never
-# applies the base-tip rule (`base` stands only where the base tip is also red) or decides what a cause does.
+# applies the base-tip rule (`base` stands only where that check itself is also failing on the base tip) or decides
+# what a cause does.
 CI_CAUSES = ("pr", "base", "flaky", "environment")
 CI_INTENTS = ("regression", "test-encodes-old-behaviour", "unclear")
 

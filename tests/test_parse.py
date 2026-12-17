@@ -3101,7 +3101,6 @@ class ScanDesignClassificationTests(unittest.TestCase):
         self.assertEqual(parse.DESIGN_CLASSES, ("explained", "unexplained"))
 
 
-
 class CiDiagnosisScanTests(unittest.TestCase):
     """`scan_ci_diagnosis` — the CI diagnosis verdict (#283, skills/resolver/references/ci-diagnosis-prompt.md)."""
 
