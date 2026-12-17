@@ -75,7 +75,7 @@ first, then `type`). Read **exactly one** playbook.
 | `type: epic` | `playbooks/epic.md` | epic-as-target: branch bootstrap / drift rectification / canonical baseline / early draft integration PR + ready flip |
 
 `standard.md` and `story.md` open by reading the shared spine `playbooks/resolve-spine.md` (plan summary → audit →
-plan-gate → doc grounding → code in the workspace → §review loop → one push per phase + DoD projection →
+plan-gate → doc grounding → code in the workspace → §review loop → one push per phase (a final pass's CI fixes excepted) + DoD projection → CI watch on the final pass →
 handoff); the type differences (base ref, audit ref, handoff shape) are **facts**, never branches.
 `comment-only.md` and `epic.md` are distinct action flows and do **not** read the spine. The story row is keyed on
 the **branch fact, not the label** (#31): a sub-issue labelled by kind of work (`bug`, `tech-debt`)
@@ -123,7 +123,7 @@ Universal across every route:
   the comment/PR to check it landed (re-reads reintroduce races and burn context).
 - **Gates only for genuine decisions** (per [`../_shared/asking-the-user.md`](../_shared/asking-the-user.md)):
   the audit-blocker gate, the missing-plan gate, a doc conflict, an existing-PR contest, retry-ladder
-  escalation, review-loop guard rails, the loop-stall card, the finalisation `Polish` card (finalisation asks no `Security`
+  escalation, the CI step's **Tests red** card ([`references/ci-watch.md`](references/ci-watch.md) §6), review-loop guard rails, the loop-stall card, the finalisation `Polish` card (finalisation asks no `Security`
   card: a dismiss proposal is recorded `open` for the evaluator's review thread), which asks only about re-plan proposals, and inherited entries on an untrusted ledger — never to confirm a fact prep derived. A judgment gate left with one credible option is announced, not asked; every card prints its brief before it and carries its compact core in its question. Cards included, every message this session writes to the operator in chat follows [`voice.md`](../_shared/voice.md) (read it first if it is not already in context). A judgment sub-agent (state-distiller, fitness audit,
   test-selection (§8), cold-read audit, security review) never calls `AskUserQuestion`; it returns its typed
   result (a §3 decision code or its verdict) to this loop, which asks.

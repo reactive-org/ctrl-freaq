@@ -116,6 +116,9 @@ contain ` · ` or ` — `.
 - a verbatim repeat that step 3 re-settles silently — its `Settled (not addressed):` entry carries the
   repeat count, and, when the dismissal check ran on it again, an upheld verdict as its ` — check: upheld`
   suffix. A verdict that overturns it puts it back into classification, so it gets a new line.
+- a finding the resolver's CI step classifies in a fix cycle's `code-review` — the PR body's `## CI failures`
+  records it (`resolver/references/ci-watch.md` §8), since a loop comment would count as a second pass of the
+  final phase.
 
 A repeat that brings new evidence is classified fresh and gets a new line.
 
