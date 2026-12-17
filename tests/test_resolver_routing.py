@@ -4017,7 +4017,7 @@ class CiWatchTests(unittest.TestCase):
             "--expect-ci",
             "ci_failures.py logs <owner/repo> --status \"<facts.scratch>/ci/status.json\"",
             "ci_failures.py route --status \"<facts.scratch>/ci/status.json\"",
-            "Read `head.matches` first",
+            "Read `head.sha` first", "Then `head.matches`: `false` ends the step",
             "`no-ci`, `not-registered` or `unknown`",
             # A fix push re-reads with --expect-ci, so a just-pushed head never skips as not-registered.
             "with `--expect-ci` at the new head",

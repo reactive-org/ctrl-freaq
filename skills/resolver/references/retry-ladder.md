@@ -197,7 +197,7 @@ default. You are the main loop at both gates — ask via `AskUserQuestion` direc
 card is `review-fix-round.md`'s **Verification failure** guard rail (`header: "Tests red"`), with these
 same three options.
 The resolver's CI step asks the same **Tests red** card about CI failures it will not fix automatically, with these
-three options and the meanings [`ci-watch.md`](ci-watch.md) §6 gives them.
+three options and the meanings [`ci-watch.md`](ci-watch.md) §6 gives them (§7 step 2 for a fix cycle's gate).
 
 ## What the ladder is and isn't
 

@@ -57,10 +57,10 @@ Its PR line carries the PR's actual state — `draft` on a multi-phase PR, `open
 (S5.2 opens only a multi-phase PR as a draft) — and the `Workspace:` line points at this worktree either
 way, since the revise grounds on the PR head.
 
-**CI step in the `Why:`.** On a final pass ([`ci-watch.md`](ci-watch.md)), every shape's `Why:` names the CI step's
+**CI step in the `Why:`.** On a standard or story route's final pass ([`ci-watch.md`](ci-watch.md); the epic route runs no CI step), every shape's `Why:` names the CI step's
 outcome, check by check: green at the pushed head, fixed (commit), recorded as a known failure (with its issue), or
 an operator's **Tests red** answer. A skipped step says so with its reason — no CI, checks not registered, CI
-unreadable, the head moved, the context band, a terminating exit — and that CI is left to the evaluator. It names
+unreadable, the reported head not the pushed one (moved, or still lagging the push), the context band, a terminating exit — and that CI is left to the evaluator. It names
 each `SEC-<n>` id a fix cycle's security pass added and left `open`, which the evaluator blocks on. A CI step that
 re-routes takes **Re-route → planner**: its `Why:` names every check that run met with its route and, for each
 re-routed one, the failing tests and the log line the diagnosis cited, in place of a locked decision and a

@@ -38,7 +38,7 @@ evidence in front of you. Do not edit anything, and do not run the tests.
 
 ## What to judge
 
-If the CI status file is missing or unreadable, or a log path it names is missing, return the single line
+If the CI status file is missing or unreadable, or a log path the Logs input names is missing, return the single line
 `code: AMBIGUOUS` under `## Diagnosis` plus one sentence, above the heading, naming what was missing, and stop.
 
 For each `failing[]` entry, decide its **cause**:

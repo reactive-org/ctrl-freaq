@@ -1,7 +1,7 @@
 # Resolve spine — shared across the standard and story routes
 
 The code-shipping flow both `standard.md` and `story.md` run: distill state → plan summary → audit → plan-gate →
-doc grounding → code in the workspace → review loop → one push per phase + DoD projection → CI watch on the final pass → hand back to
+doc grounding → code in the workspace → review loop → one push per phase (a final pass's CI fixes excepted) + DoD projection → CI watch on the final pass → hand back to
 the routed playbook for its handoff. Type differences here are **facts** (`audit_ref`, the work
 workspace's `base_ref`, the handoff shape), never branches — the routed playbook (`standard.md` /
 `story.md`) reads this spine first, then emits its own handoff shape.

@@ -485,7 +485,8 @@ What each reading decides:
 
    (`<where it stopped>` says so when the wrap-up lands in a revision run, which builds no phase; record it
    under the ledger's phase number — the last `kind: code-shipping` phase, `1` on a single-phase issue; a
-   wrap-up inside the CI step's fix cycle reads `CI fix for <check>`, `ci-watch.md` §7)
+   wrap-up inside the CI step's fix cycle reads `CI fix for <check>` and opens the file afresh, since S5.2 already
+   posted and deleted the pass's, `ci-watch.md` §7)
 
    or, when the reading lands during a changes round (§4.1), or at its `start` (§4.1 step 2, the pending-round
    record),

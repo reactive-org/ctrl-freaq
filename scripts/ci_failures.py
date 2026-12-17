@@ -21,8 +21,12 @@ through ``gh_pr_gather.build_pr_facts`` and the base tip's check rollup in one `
 spliced into the query). Both are classified by the shared ``ci_rollup`` classifier, so the evaluator and this
 script cannot disagree about a rollup. The payload, also written to ``<scratch>/ci/status.json``:
 
+- ``status_path`` — the path of that written ``status.json``, which ``logs`` and ``route`` take as ``--status``.
+
 - ``head`` — ``sha`` (the PR's ``headRefOid`` as read, ``null`` when unread) and ``matches`` (it equals
-  ``--head``). The CI step ends on ``matches: false``: the PR head moved to a commit this session did not push.
+  ``--head``). The CI step ends on ``matches: false``: the PR was not read (``AUTH_REQUIRED``: ``sha`` ``null``,
+  ``presence: unknown``), the PR head moved to a commit this session did not push, or GitHub still reports an older
+  head after the bounded re-read.
 - ``ci`` — ``class`` (``ci_rollup.classify`` of the head rollup as read: ``green`` / ``red`` / ``pending`` /
   ``none``, ``null`` when the PR was not read), ``fail_checks`` (its failing names) and ``registered`` (the head
   rollup is non-empty). An empty rollup is ``none`` here, not the evaluator's ``pending``: ``presence`` carries

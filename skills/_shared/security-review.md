@@ -265,6 +265,10 @@ sections at the end of this file give each one's values.
 - **Write:** at S5.2 with the ledger, in the staged `pr.md` in fresh mode and through `edit-pr-body` in
   continue mode. On a revision run, the pass re-reports an evaluator-written `open` entry under its own
   id, and the fix round turns it `fixed`.
+- **The CI cycle's pass** (`resolver/references/ci-watch.md` §7): a second resolver pass over the cumulative diff
+  at the cycle's HEAD, after finalisation's, with these values. A new finding is recorded `open` with no round —
+  only the operator dismisses, and the cycle runs no further round — and named in the handoff's `Why:`. It is
+  written in the cycle's PR-body refresh through `edit-pr-body`.
 
 ## Evaluator (S4.5)
 

@@ -972,7 +972,8 @@ says so. `facts.rigor.steps` is one fixed row of
 playbook, no per-step override and no frontmatter `model:` or `effort:` pin. Inside a resolver pass every rule
 reads the loop-entry `blast_radius.py assess --rigor` payload's own `steps` copy instead — `full`'s row on a
 `full_rules` pass whatever `facts.rigor` says, and the S5.2 shipped-diff payload's when that call first reports
-`full_rules` (the late switch, `review-level.md` §5) — and only the loop-entry call's ordering reads
+`full_rules` (the late switch, `review-level.md` §5), or, on a final pass, a CI fix cycle's `assess` call's, whose
+`out_of_plan` paths also join `## Out-of-plan changes` (`skills/resolver/references/ci-watch.md` §7) — and only the loop-entry call's ordering reads
 `facts.rigor.steps` (`skills/resolver/references/review-level.md` §2); the evaluator's `facts.rigor.steps` already holds `full`'s
 row on a forced `ask`, and on another author's PR whose association is untrusted or unread (its issues are the
 ones the PR names, so an outsider's PR must not borrow an operator's lower level; `RIGOR_UNTRUSTED_PR`). Rigor is not a review level —

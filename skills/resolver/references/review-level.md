@@ -61,7 +61,8 @@ committed (the script reads the committed range). `--rigor <facts.rigor.level>` 
 `--rigor` level, or `full` when `full_rules` holds (the range touches a declared sensitive path, the rigor block or the `<!-- ui-prototype -->` block (#241), or
 the sensitive read failed; #198). From loop entry to the end of the pass, every rule that reads a step value reads it
 from this payload: "the pass's `steps.<key>`" always means it, never `facts.rigor.steps`, so a pass on `full` rules
-runs `full`'s row. The pass's payload is the loop-entry call's, and §5's when it switches the pass to `full` rules.
+runs `full`'s row. The pass's payload is the loop-entry call's, and §5's when it switches the pass to `full` rules, or,
+on a final pass, a CI fix cycle's `assess` call's when it reports `full_rules` ([`ci-watch.md`](ci-watch.md) §7 step 4).
 
 **Order.** The order is decided before any payload exists, so it is the one rule here that reads
 `facts.rigor.steps` (`full`'s row when `facts.rigor` is `null`). With its `judgment` true (the `full` value), get the
@@ -162,7 +163,7 @@ Rigor: <level>[ · phase <N> <passes>[, phase <M> <passes>…]]
 ```
 
 - **A pass** is its `--rigor` level (§2), with a `!` suffix when it ran on `full` rules below `full`: its loop-entry
-  payload, or §5's late one, reported `full_rules`. A `!` pass counts as `full`; a `full` pass never carries one.
+  payload, §5's late one, or a CI fix cycle's `assess` call (`ci-watch.md` §7 step 4), reported `full_rules`. A `!` pass counts as `full`; a `full` pass never carries one.
 - **`<passes>`** is one phase's passes in run order, joined by `>` (`phase 2 full>light`, `phase 2 light>light!`).
 - **The head `<level>`** is the lowest level any pass ran, a `!` pass counting as `full`.
 - **A phase's list renders** only when one of its passes is not a plain pass at the head level, so a PR whose every pass
@@ -187,7 +188,7 @@ prose stays). The envelope's `line` is what it wrote.
 **`## Out-of-plan changes`** is the third section written from the same calls, and the only one a script parses
 ([`../../_shared/review-threads.md`](../../_shared/review-threads.md) §8, `parse.scan_out_of_plan`): one
 `` - `<path>` — <reason> `` line per path any `assess` call in the run reported in `out_of_plan` — the §2 call and, on a
-non-final pass, the §5 call — the reason one line of yours saying why the change departs from the plan. Each reason
+non-final pass, the §5 call, and, on a final pass, each CI fix cycle's last `assess` call (`ci-watch.md` §7 step 7) — the reason one line of yours saying why the change departs from the plan. Each reason
 is **specific to its file**: it says what that file's change does and why the plan's file list missed it. A blanket
 reason shared across files ("follow-on edits from the fix round", "docs updated to match") is not enough, because
 the evaluator quotes each one alone, in that file's thread or its line in a batch thread, where a shared reason tells the reader nothing about the
