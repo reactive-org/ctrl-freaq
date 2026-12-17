@@ -116,6 +116,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import branching  # noqa: E402  (the `<N>-<slug>` branch grammar — a story PR's story)
 import carry_forward  # noqa: E402  (the verdict record and the base-only-update fact, #255)
+import ci_rollup  # noqa: E402  (the shared CI check-rollup classifier, #283)
 import config_block  # noqa: E402  (import after sys.path setup, by necessity; in-process composition)
 import design_record  # noqa: E402  (the design record, the plan's citation and the build check, #206)
 import doc_catalogue  # noqa: E402  (the consuming repo's declared grounding docs)
@@ -173,14 +174,12 @@ _LEGACY_HEALTH_CHECKS_MARKER = "pr-evaluator-health-checks"
 # this module no longer needs its own copy of the discovery loop — see the "Gate-config discovery"
 # section below.
 
-# CI rollup classification terminal-state vocabulary (docs/specs/evaluator.md §5.3, preserved
-# verbatim from v1's classification rule).
-_CI_RUNNING_CHECK_STATUSES = frozenset({"QUEUED", "IN_PROGRESS"})
-_CI_RUNNING_CONTEXT_STATE = "PENDING"
-_CI_SUCCESS_EQUIVALENT = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
-_CI_FAILURE_EQUIVALENT = frozenset(
-    {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"}
-)
+# CI rollup classification terminal-state vocabulary (docs/specs/evaluator.md §5.3) — moved to the shared
+# `ci_rollup` module (#283) with the classifier, and bound here under their existing names.
+_CI_RUNNING_CHECK_STATUSES = ci_rollup._CI_RUNNING_CHECK_STATUSES
+_CI_RUNNING_CONTEXT_STATE = ci_rollup._CI_RUNNING_CONTEXT_STATE
+_CI_SUCCESS_EQUIVALENT = ci_rollup._CI_SUCCESS_EQUIVALENT
+_CI_FAILURE_EQUIVALENT = ci_rollup._CI_FAILURE_EQUIVALENT
 
 # PR-type detection patterns (docs/specs/evaluator.md "PR-type classification"):
 # `epic-integration` if headRefName matches `epic/<N>-<slug>` AND baseRefName == main; `story` if
@@ -197,15 +196,16 @@ _EPIC_BRANCH_NUMBER_RE = re.compile(r"^epic/(\d+)-.+$")
 # stale `headRefOid` would make the workspace assertion refuse the checkout. `--expect-ci`: checks on a
 # just-pushed head may not have registered, and an empty rollup would read `none` and send the session
 # to the local gate. Five tries two seconds apart cover the push lag; ten fifteen seconds apart (about
-# 150 s) cover a slow CI provider's registration.
+# 150 s) cover a slow CI provider's registration — the `--expect-ci` pair is the shared `ci_rollup` one
+# (#283), bound here so this module's call sites and the suite's patches read this module's names.
 AFTER_PUSH_TRIES = 5
 AFTER_PUSH_DELAY = 2
-EXPECT_CI_TRIES = 10
-EXPECT_CI_DELAY = 15
+EXPECT_CI_TRIES = ci_rollup.EXPECT_CI_TRIES
+EXPECT_CI_DELAY = ci_rollup.EXPECT_CI_DELAY
 
 # The notice an `--expect-ci` run carries when no check registered on the head after its last read: the
 # rollup reads `pending`, not `none`, and the evaluator's base-update procedure decides what follows.
-CI_NOT_REGISTERED = "CI_NOT_REGISTERED"
+CI_NOT_REGISTERED = ci_rollup.CI_NOT_REGISTERED
 
 
 
@@ -358,50 +358,9 @@ def _read_gate_config(gate_root):
 # ---------------------------------------------------------------------------
 
 
-def _classify_ci_rollup(status_check_rollup):
-    """Classify ``statusCheckRollup`` (the raw list from gh_pr_gather's PR fetch) into exactly one
-    of ``green`` / ``red`` / ``pending`` / ``none``, plus the failing-check-name list when red.
-    Preserves v1's exact terminal-state vocabulary (docs/specs/evaluator.md §5.3) — this is a
-    CLASSIFICATION only; prep never blocks/watches a pending rollup to settle it (v1's own rule:
-    "Do NOT route this through the executor sub-agent ... run it from the main loop" — the v2 analogue is
-    "not synchronously inside a one-shot prep script"; the evaluator playbook is what decides
-    whether/how to wait, using this fact as its starting point). The one CI wait prep does make is
-    narrower (#255): with ``--expect-ci`` it re-reads the PR, bounded (``EXPECT_CI_TRIES``), until any
-    check has registered on a just-pushed head — never until one finishes.
-    """
-    if not status_check_rollup:
-        return "none", []
-
-    has_running = False
-    has_failing = False
-    fail_checks = []
-    for entry in status_check_rollup:
-        status = entry.get("status")
-        conclusion = entry.get("conclusion")
-        state = entry.get("state")  # status-context shape uses `state` instead of `status`/`conclusion`
-        if (status is not None and status in _CI_RUNNING_CHECK_STATUSES) or (
-            state == _CI_RUNNING_CONTEXT_STATE
-        ) or (status == "COMPLETED" and conclusion is None and state is None):
-            has_running = True
-            continue
-        terminal_value = conclusion if conclusion is not None else state
-        if terminal_value in _CI_FAILURE_EQUIVALENT:
-            has_failing = True
-            fail_checks.append(entry.get("name") or entry.get("context") or "(unnamed check)")
-        elif terminal_value in _CI_SUCCESS_EQUIVALENT:
-            continue
-        else:
-            # An unrecognized terminal value defaults to "still settling" rather than silently
-            # counting as green or red — matching the spirit of v1's exhaustive enumeration
-            # (docs/specs/evaluator.md §5.3 names every value explicitly; an unnamed value is
-            # never assumed success-equivalent).
-            has_running = True
-
-    if has_running:
-        return "pending", []
-    if has_failing:
-        return "red", fail_checks
-    return "green", []
+# The classifier itself is the shared `ci_rollup.classify` (#283), bound under its existing name so every
+# call site and test here reads it unchanged.
+_classify_ci_rollup = ci_rollup.classify
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,46 @@
+{
+ "data": {
+  "repository": {
+   "ref": {
+    "target": {
+     "oid": "0123456789abcdef0123456789abcdef01234567",
+     "statusCheckRollup": {
+      "contexts": {
+       "pageInfo": {
+        "hasNextPage": true
+       },
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "checks",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "checkSuite": {
+          "workflowRun": {
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "suite (ubuntu-24.04, py3.9)",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE",
+         "checkSuite": {
+          "workflowRun": {
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ }
+}

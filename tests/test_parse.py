@@ -3101,5 +3101,87 @@ class ScanDesignClassificationTests(unittest.TestCase):
         self.assertEqual(parse.DESIGN_CLASSES, ("explained", "unexplained"))
 
 
+
+class CiDiagnosisScanTests(unittest.TestCase):
+    """`scan_ci_diagnosis` — the CI diagnosis verdict (#283, skills/resolver/references/ci-diagnosis-prompt.md)."""
+
+    def _scan(self, *lines):
+        return parse.scan_ci_diagnosis("Reasoning first.\n\n## Diagnosis\n" + "\n".join(lines) + "\n")
+
+    def test_the_closed_sets(self):
+        self.assertEqual(parse.CI_CAUSES, ("pr", "base", "flaky", "environment"))
+        self.assertEqual(parse.CI_INTENTS, ("regression", "test-encodes-old-behaviour", "unclear"))
+
+    def test_each_cause_and_intent_reads(self):
+        lines = ["- `a%d` · cause: pr · intent: %s · tests: `t` — e" % (n, intent)
+                 for n, intent in enumerate(parse.CI_INTENTS)]
+        lines += ["- `b-%s` · cause: %s · intent: - · tests: (none identified) — e" % (cause, cause)
+                  for cause in ("base", "flaky", "environment")]
+        scan = self._scan(*lines)
+        self.assertEqual(scan["unparsed"], [])
+        self.assertEqual([(e["cause"], e["intent"]) for e in scan["entries"]],
+                         [("pr", intent) for intent in parse.CI_INTENTS]
+                         + [(cause, None) for cause in ("base", "flaky", "environment")])
+        self.assertEqual((scan["present"], scan["ambiguous"]), (True, False))
+
+    def test_tests_evidence_and_a_qualified_check_with_punctuation(self):
+        scan = self._scan(
+            "- `CI / suite (ubuntu-24.04, py3.9)` · cause: PR · intent: Regression · tests: "
+            "`tests.test_x.T.test_a`, `tests/test_y.py::test_b[a,b]` — log 1-suite.log:40; diff scripts/x.py:10")
+        self.assertEqual(scan["entries"], [{
+            "check": "CI / suite (ubuntu-24.04, py3.9)", "cause": "pr", "intent": "regression",
+            "tests": ["tests.test_x.T.test_a", "tests/test_y.py::test_b[a,b]"],
+            "evidence": "log 1-suite.log:40; diff scripts/x.py:10",
+        }])
+
+    def test_none_identified_is_no_tests(self):
+        scan = self._scan("- `lint` · cause: base · intent: - · tests: (none identified) — red on main too")
+        self.assertEqual(scan["entries"][0]["tests"], [])
+
+    def test_ambiguous(self):
+        scan = parse.scan_ci_diagnosis("## Diagnosis\ncode: AMBIGUOUS — the status file was missing\n")
+        self.assertEqual((scan["present"], scan["ambiguous"], scan["entries"]), (True, True, []))
+
+    def test_a_duplicate_check_is_kept_for_the_caller_to_judge(self):
+        scan = self._scan("- `a` · cause: pr · intent: regression · tests: `t` — e",
+                          "- `a` · cause: pr · intent: unclear · tests: `t` — f")
+        self.assertEqual([e["intent"] for e in scan["entries"]], ["regression", "unclear"])
+
+    def test_malformed_lines_are_unparsed(self):
+        bad = [
+            "- `a` · cause: pr · intent: - · tests: `t` — a pr line with no intent",
+            "- `b` · cause: pr · intent: guess · tests: `t` — an unknown intent",
+            "- `c` · cause: base · intent: regression · tests: (none identified) — a base line with an intent",
+            "- `d` · cause: weather · intent: - · tests: (none identified) — an unknown cause",
+            "- `e` · cause: flaky · intent: - · tests: t — an unticked test",
+            "- `f` · cause: environment · intent: - · tests: (none identified)",
+        ]
+        scan = self._scan(*bad)
+        self.assertEqual(scan["entries"], [])
+        self.assertEqual(scan["unparsed"], bad)
+
+    def test_a_verdict_line_outside_the_section_is_unparsed_and_prose_is_ignored(self):
+        outside = "- `x` · cause: pr · intent: regression · tests: `t` — written after the section"
+        scan = parse.scan_ci_diagnosis(
+            "- `scripts/x.py` is the file the test exercises\n"
+            "## Diagnosis\n"
+            "The checks below failed.\n"
+            "- `a` · cause: base · intent: - · tests: (none identified) — e\n"
+            "## Notes\n" + outside + "\n")
+        self.assertEqual([e["check"] for e in scan["entries"]], ["a"])
+        self.assertEqual(scan["unparsed"], [outside])
+
+    def test_no_section(self):
+        line = "- `a` · cause: pr · intent: regression · tests: `t` — e"
+        scan = parse.scan_ci_diagnosis(line + "\n")
+        self.assertEqual((scan["present"], scan["entries"], scan["unparsed"]), (False, [], [line]))
+
+    def test_never_raises(self):
+        for text in (None, "", b"## Diagnosis", 17, "## Diagnosis\n- `", "## Diagnosis\n\x00 · cause:", "\n" * 5):
+            with self.subTest(text=text):
+                scan = parse.scan_ci_diagnosis(text)
+                self.assertEqual(set(scan), {"present", "ambiguous", "entries", "unparsed"})
+
+
 if __name__ == "__main__":
     unittest.main()

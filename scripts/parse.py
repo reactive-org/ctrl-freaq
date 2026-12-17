@@ -2808,6 +2808,91 @@ def run_rigor_line(args):
 
 
 # ============================================================================================
+# The CI diagnosis verdict (#283) — import-only, NO subcommand and NO decision code
+# ============================================================================================
+#
+# skills/resolver/references/ci-diagnosis-prompt.md: the resolver's context-blind CI diagnosis sub-agent judges
+# each failing check's cause and writes one line per check under `## Diagnosis`:
+#
+#   - `<check>` · cause: <pr|base|flaky|environment> · intent: <regression|test-encodes-old-behaviour|unclear|-> · tests: <`<id>`[, `<id>`…] | (none identified)> — <evidence>
+#
+# or the single line `code: AMBIGUOUS`. `intent` is required for `pr` and is `-` for every other cause. The model
+# judges the cause; `ci_failures.py route` turns the verdict into one route per failing check, so the model never
+# applies the base-tip rule (`base` stands only where the base tip is also red) or decides what a cause does.
+CI_CAUSES = ("pr", "base", "flaky", "environment")
+CI_INTENTS = ("regression", "test-encodes-old-behaviour", "unclear")
+
+_CI_DIAGNOSIS_HEADING_RE = re.compile(r"^##\s+Diagnosis\s*$", re.IGNORECASE)
+_CI_DIAGNOSIS_CODE_RE = re.compile(r"^code:\s*AMBIGUOUS\b", re.IGNORECASE)
+# The tests field: one or more backticked ids, comma-separated, or the literal `(none identified)`.
+_CI_DIAGNOSIS_TESTS = r"(`[^`]+`(?:\s*,\s*`[^`]+`)*|\(none identified\))"
+_CI_DIAGNOSIS_LINE_RE = re.compile(
+    r"^-\s+`([^`]+)`\s+·\s+cause:\s*(\S+)\s+·\s+intent:\s*(\S+)\s+·\s+tests:\s*" + _CI_DIAGNOSIS_TESTS
+    + r"\s+—\s+(\S.*?)\s*$"
+)
+# A line that looks like a diagnosis line, read loosely: inside the section, a bullet naming a backticked check or
+# any line carrying a `cause:` field; outside it, only a line carrying a `cause:` field, since the sub-agent's prose
+# may bullet backticked paths. Such a line lands in `unparsed` when it fails the grammar, or sits outside the section.
+_CI_DIAGNOSIS_LIKE_RE = re.compile(r"^[-*+]\s+`[^`]+`|·\s*cause:", re.IGNORECASE)
+_CI_DIAGNOSIS_CAUSE_FIELD_RE = re.compile(r"·\s*cause:", re.IGNORECASE)
+
+
+def scan_ci_diagnosis(text):
+    """Scan the CI diagnosis verdict. Returns `{"present", "ambiguous", "entries", "unparsed"}`:
+
+      - `present` — the `## Diagnosis` section exists.
+      - `ambiguous` — it carries a `code: AMBIGUOUS` line; the caller then reads no entry's verdict.
+      - `entries` — `{"check", "cause", "intent", "tests", "evidence"}` dicts in source order, one per valid line:
+        `cause` one of `CI_CAUSES` and `intent` one of `CI_INTENTS` (both stored lowercase) on a `pr` line, `None`
+        on any other cause; `tests` the backticked ids in order, `[]` for `(none identified)`. A check named twice
+        is kept twice: whether two lines conflict is the caller's call (`ci_failures.py route`).
+      - `unparsed` — verbatim lines that did not parse: inside the section, a diagnosis-shaped line (a bullet naming
+        a backticked check, or any line carrying a `cause:` field) with an unknown cause, a `pr` line with no valid
+        intent (`-` included), a non-`pr` line with an intent, a malformed tests field or no evidence; outside the
+        section, any line carrying a `cause:` field, which the caller must not read as a verdict.
+
+    Prose inside or outside the section is ignored. Never raises."""
+    lines = (text or "").splitlines() if isinstance(text, str) else []
+    start = next((i for i, line in enumerate(lines) if _CI_DIAGNOSIS_HEADING_RE.match(line.strip())), None)
+    end = None
+    if start is not None:
+        end = next((j for j in range(start + 1, len(lines)) if re.match(r"^##(?!#)", lines[j])), len(lines))
+    entries, unparsed, ambiguous = [], [], False
+    for index, raw_line in enumerate(lines):
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        inside = start is not None and start < index < end
+        if not inside:
+            if index != start and _CI_DIAGNOSIS_CAUSE_FIELD_RE.search(stripped):
+                unparsed.append(stripped)
+            continue
+        if _CI_DIAGNOSIS_CODE_RE.match(stripped):
+            ambiguous = True
+            continue
+        match = _CI_DIAGNOSIS_LINE_RE.match(stripped)
+        entry = None
+        if match:
+            cause, intent = match.group(2).lower(), match.group(3).lower()
+            if cause == "pr" and intent in CI_INTENTS:
+                entry_intent = intent
+            elif cause in CI_CAUSES and cause != "pr" and intent == "-":
+                entry_intent = None
+            else:
+                cause = None
+            if cause is not None:
+                tests_field = match.group(4)
+                tests = [] if tests_field == "(none identified)" else re.findall(r"`([^`]+)`", tests_field)
+                entry = {"check": match.group(1).strip(), "cause": cause, "intent": entry_intent,
+                         "tests": [t.strip() for t in tests], "evidence": match.group(5).strip()}
+        if entry is not None:
+            entries.append(entry)
+        elif _CI_DIAGNOSIS_LIKE_RE.search(stripped):
+            unparsed.append(stripped)
+    return {"present": start is not None, "ambiguous": ambiguous, "entries": entries, "unparsed": unparsed}
+
+
+# ============================================================================================
 # The review-loop record (a PR's loop comment) — import-only, NO subcommand and NO decision code
 # ============================================================================================
 #
