@@ -15,6 +15,15 @@ on a usage error (a missing or malformed flag, an unreadable ``--status`` / ``--
 failure the PR read exits on stays a hard failure (non-zero, stderr, no envelope), which the CI step treats as a
 skip. Only ``gh`` is spawned, through ``pipelib.process``.
 
+**Outside text and the scratch dir** (SEC-1–3 on PR #284). A check name, a test id and a log line are outside text:
+a status context's name is anyone's with commit-status write access, and a log prints whatever a test printed. So
+``route`` sends a ``pr`` check to ``reproduce`` only when every test id matches :data:`SAFE_TEST_ID_RE` (inert when
+single-quoted on a shell line), and lists in ``search_terms`` only the name and ids safe to single-quote for a
+known-issue search. The scratch dir is a fixed ``/tmp`` path another local account could create first, so every
+subcommand refuses one it does not own or that another account can write (:func:`scratch_trusted`): ``status`` reads
+``presence: unknown`` with ``CI_SCRATCH_UNTRUSTED`` and writes nothing, and ``logs`` / ``route`` exit 2 on such a
+``--status`` or ``--diagnosis`` file or its directory.
+
 **``status <owner/repo> <pr> --head <40-hex> --base-ref <branch> --scratch <dir> [--expect-ci]``.** Reads the PR
 through ``gh_pr_gather.build_pr_facts`` and the base tip's check rollup in one ``gh api graphql`` call
 (``repository.ref(qualifiedName: "refs/heads/<base-ref>")``, owner, name and ref passed as variables, never
@@ -71,8 +80,8 @@ id — a status context or a non-Actions check; ``fetch-failed`` on a failed or 
 
 **``route --status <status.json> --diagnosis <verdict.md>``.** Reads the verdict through
 ``parse.scan_ci_diagnosis`` and gives each ``failing[]`` entry one route from :data:`ROUTES`, with a ``reason``
-from :data:`ROUTE_REASONS` (``null`` on ``reproduce`` and ``known-failure``): cause ``pr`` with a readable intent →
-``reproduce``; cause ``base`` with ``base_result: failing`` → ``known-failure``; every other case → ``card`` —
+from :data:`ROUTE_REASONS` (``null`` on ``reproduce`` and ``known-failure``): cause ``pr`` with a readable intent and every test id
+safe → ``reproduce`` (an unsafe id → ``card`` · ``unreadable``); cause ``base`` with ``base_result: failing`` → ``known-failure``; every other case → ``card`` —
 ``base`` without that fact (``base-not-failing``), ``flaky`` or ``environment`` (``unverified-cause``), and
 (``unreadable``) a check the verdict omits, names twice with a different cause or intent, or names on a line that
 did not parse. A verdict line names an entry by its ``check``, or by its bare ``name`` / ``<workflow> / <name>``
@@ -80,13 +89,16 @@ when the name is unique among the failing entries. An unparsed diagnosis line na
 with no ``## Diagnosis`` section, and ``code: AMBIGUOUS`` route every entry ``card`` · ``unreadable``: a verdict
 that cannot be read gets no automatic fix. Two lines naming one check with the same cause and intent are one
 verdict, their tests joined. Payload: ``readable`` (the section is present and not ``AMBIGUOUS``), ``routes[]``
-(``{check, name, workflow, cause, intent, tests, route, reason}``, ``cause`` / ``intent`` / ``tests`` as the
-verdict read, ``null`` when unread) and ``unmatched`` (verdict lines' checks that name no failing entry).
+(``{check, name, workflow, cause, intent, tests, route, reason, search_terms}``, ``cause`` / ``intent`` /
+``tests`` as the verdict read, ``null`` when unread, ``search_terms`` the entry's name and tests safe to single-quote,
+``[]`` on an unread verdict) and ``unmatched`` (verdict lines' checks that name no failing entry).
 """
 
 import argparse
 import json
+import os
 import re
+import stat
 import sys
 import time
 from pathlib import Path
@@ -112,10 +124,19 @@ SLUG_MAX = 60
 BASE_PAGE_SIZE = 100
 
 CI_HEAD_UNREAD = "CI_HEAD_UNREAD"
+CI_SCRATCH_UNTRUSTED = "CI_SCRATCH_UNTRUSTED"
 CI_BASE_UNREAD = "CI_BASE_UNREAD"
 CI_LOGS_UNAVAILABLE = "CI_LOGS_UNAVAILABLE"
 
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+# A test id a reproduction command may carry (SEC-1 on PR #284): the forms runners name tests by (a suite, a method, a
+# spec path and line, a parametrised case) and nothing a shell reads specially, so a single-quoted id is inert. A check
+# name or log line is outside text — a status context's name is anyone's with status write access — so an id that
+# does not match is never run: its check routes to the card.
+SAFE_TEST_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./:,=+@#\[\]-]*$")
+# A known-issue search term (SEC-2 on PR #284): single-quoted on the shell line, so it may hold spaces and brackets but
+# never a quote, a backslash, a dollar sign, a backtick or a control character.
+_SEARCH_SAFE_RE = re.compile(r"^[A-Za-z0-9 _./:,=+@#()\[\]-]+$")
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _ACTIONS_JOB_URL_RE = re.compile(r"^https://github\.com/[^/\s]+/[^/\s]+/actions/runs/(\d+)/job/(\d+)(?:[/?#]\S*)?$")
 
@@ -131,6 +152,29 @@ _BASE_QUERY = (
 # ---------------------------------------------------------------------------
 # status
 # ---------------------------------------------------------------------------
+
+
+def scratch_trusted(path):
+    """True when ``path`` exists, is owned by this process's user and is writable by no other account (SEC-3 on PR #284).
+
+    The scratch dir is a fixed ``/tmp`` path another local account could create first, and a file planted there
+    would become a route or a test command; ``board_history``'s history cache uses the same owner rule for the same
+    reason. Where the platform has no ``getuid`` the owner part is not checked."""
+    try:
+        st = os.lstat(str(path))
+    except OSError:
+        return False
+    if stat.S_ISLNK(st.st_mode):
+        return False
+    getuid = getattr(os, "getuid", None)
+    if getuid is not None and st.st_uid != getuid():
+        return False
+    return not st.st_mode & 0o022
+
+
+def _untrusted_scratch(*paths):
+    """The first of ``paths`` that is not :func:`scratch_trusted`, else ``None``."""
+    return next((str(path) for path in paths if not scratch_trusted(path)), None)
 
 
 def _workflow(value):
@@ -237,7 +281,17 @@ def _failing_entries(rollup, base, base_nodes):
 def build_status(repo, pr, head, base_ref, scratch, expect_ci, cwd=None):
     """``(payload, notices, None)`` — the head's CI and the base tip's, per the module docstring."""
     ci_dir = Path(scratch) / "ci"
-    ci_dir.mkdir(parents=True, exist_ok=True)
+    ci_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    untrusted = _untrusted_scratch(scratch, ci_dir)
+    if untrusted is not None:
+        base = {"ref": base_ref, "sha": None, "read": False, "class": None, "has_checks": False}
+        payload = {
+            "head": {"sha": None, "matches": False},
+            "ci": {"class": None, "fail_checks": [], "registered": False},
+            "base": base, "presence": "unknown", "failing": [], "status_path": None,
+        }
+        return payload, ["%s: %s is not owned by this user or is writable by another account, so nothing is read "
+                         "or written there" % (CI_SCRATCH_UNTRUSTED, untrusted)], None
 
     def read_pr():
         return gh_pr_gather.build_pr_facts(pr, repo, scratch_dir=str(ci_dir), cwd=cwd)
@@ -309,7 +363,7 @@ def _slug(name):
 def build_logs(repo, status, scratch):
     """``(payload, notices, None)`` — each failing check's log, fetched to the scratch dir, reported by path."""
     ci_dir = Path(scratch) / "ci"
-    ci_dir.mkdir(parents=True, exist_ok=True)
+    ci_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     entries, failed = [], []
     failing = [entry for entry in (status.get("failing") or []) if isinstance(entry, dict)]
     for index, entry in enumerate(failing, start=1):
@@ -365,7 +419,7 @@ def _card(entry, reason, verdict=None):
     return {
         "check": entry.get("check"), "name": entry.get("name"), "workflow": entry.get("workflow"),
         "cause": verdict["cause"] if verdict else None, "intent": verdict["intent"] if verdict else None,
-        "tests": verdict["tests"] if verdict else None, "route": "card", "reason": reason,
+        "tests": verdict["tests"] if verdict else None, "route": "card", "reason": reason, "search_terms": [],
     }
 
 
@@ -398,7 +452,10 @@ def build_route(status, diagnosis_text):
         for verdict in verdicts:
             tests.extend(t for t in verdict["tests"] if t not in tests)
         verdict = {"cause": verdicts[0]["cause"], "intent": verdicts[0]["intent"], "tests": tests}
-        if verdict["cause"] == "pr":
+        if verdict["cause"] == "pr" and not all(SAFE_TEST_ID_RE.match(t) for t in tests):
+            # A test id a shell would read specially is never run (SEC-1): the check goes to the card.
+            route, reason = "card", "unreadable"
+        elif verdict["cause"] == "pr":
             route, reason = "reproduce", None
         elif verdict["cause"] == "base":
             route, reason = ("known-failure", None) if entry.get("base_result") == "failing" else ("card",
@@ -409,6 +466,8 @@ def build_route(status, diagnosis_text):
             "check": entry.get("check"), "name": entry.get("name"), "workflow": entry.get("workflow"),
             "cause": verdict["cause"], "intent": verdict["intent"], "tests": verdict["tests"],
             "route": route, "reason": reason,
+            "search_terms": [t for t in [entry.get("name")] + verdict["tests"]
+                             if isinstance(t, str) and _SEARCH_SAFE_RE.match(t)],
         })
     unmatched = []
     for verdict in scan["entries"]:
@@ -428,7 +487,18 @@ def _usage(parser, message):
     sys.exit(EXIT_USAGE_ERROR)
 
 
+def _require_trusted(parser, path):
+    """Exit 2 when ``path`` or its directory is one another account could have written (SEC-3 on PR #284)."""
+    if not os.path.lexists(str(path)):
+        return  # missing: the read that follows reports it
+    untrusted = _untrusted_scratch(Path(path).parent, path)
+    if untrusted is not None:
+        _usage(parser, "%s: %s is not owned by this user or is writable by another account" % (CI_SCRATCH_UNTRUSTED,
+                                                                                               untrusted))
+
+
 def _read_json_file(parser, path):
+    _require_trusted(parser, path)
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -477,6 +547,7 @@ def main(argv):
         payload, notices, _ = build_logs(args.repo, _read_json_file(parser, args.status), args.scratch)
     elif args.subcommand == "route":
         status = _read_json_file(parser, args.status)
+        _require_trusted(parser, args.diagnosis)
         try:
             diagnosis = Path(args.diagnosis).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:

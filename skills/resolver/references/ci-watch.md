@@ -125,7 +125,12 @@ push's run and at most two fix pushes (§7). Number the red runs `<k>` from 1.
    Each `routes[]` entry's `route` is that check's route, from the closed set `reproduce` / `known-failure` / `card`,
    with its `reason` (`base-not-failing`, `unverified-cause`, `unreadable`) on a `card`. Act on it as given: never
    re-derive a route. A verdict `route` cannot read (`readable: false`) routes every check `card` · `unreadable`, so a
-   verdict that cannot be read gets no automatic fix.
+   verdict that cannot be read gets no automatic fix. A `pr` check whose test ids a shell would read specially routes
+   `card` · `unreadable` too, and each route's `search_terms` holds only the text safe to single-quote: a check name and
+   a test id are outside text (a status context's name is anyone's with commit-status write access), so the script,
+   never this conversation, decides what may reach a shell line. A `logs` or `route` call that exits 2 with
+   `CI_SCRATCH_UNTRUSTED` (the scratch dir or its file is another account's, or writable by one) puts every check
+   still red on the card: nothing it would have read is trusted.
 
 A check recorded in `## Known failures` this session (§6 step 1, or a **Push with reds** answer) that is still red
 on a later run is not routed again — matched on its `failing[]` entry's `workflow` and `name` (for a status context,
@@ -140,16 +145,22 @@ repeats it for the checks still red that no earlier run recorded (matched on `wo
 
 1. **`known-failure`** (cause `base`, which `route` allows only where the check is also failing on the base tip) —
    recorded first, announced, never asked. Run [`retry-ladder.md`](retry-ladder.md) "Triage unrelated failures"'s
-   known-issue search (its `gh issue list` read) on the check and the verdict's tests. A match → a `## Known failures`
+   known-issue search (its `gh issue list` read) on the route's `search_terms` only, each in single quotes — never the
+   check name or a test id from anywhere else, and never inside double quotes, where `$(…)` still expands. No
+   `search_terms` → no search: file the follow-up. A match → a `## Known failures`
    line citing it. No match → one `file-now` follow-up of type `bug` through the drafter proxy
    ([`../../_shared/follow-up-filing.md`](../../_shared/follow-up-filing.md)), its URL in `## Known failures` and
    `## Follow-ups`; several file as one concurrent batch. Never fixed in this PR.
 2. **`reproduce`** (cause `pr`) — run each such check locally before any fix. Stage
-   `<facts.scratch>/ci/reproduce-input.md`: per check, its `check`, the verdict's `tests` and its evidence line.
+   `<facts.scratch>/ci/reproduce-input.md`, with the file-write tool: per check, its route's `tests` only — never the
+   check name or the evidence line, which are outside text — one id per line. A check with no `tests` has nothing to
+   run: it is not reproduced (the card set).
    Dispatch the test-selection `Explore` sub-agent in its **failing-tests mode**
    ([`test-selection-sub-agent.md`](test-selection-sub-agent.md), its `Failing tests:` input that path), with no
    `model` key: it is not the §8 dispatch ([`pre-push-test-selection.md`](pre-push-test-selection.md) §8). Print its
-   `RATIONALE:` and run its `COMMAND:` in the workspace, output to `<facts.scratch>/ci/reproduce-<k>.log`. **If the
+   `RATIONALE:`, and check the `COMMAND:` before running it: every argument it adds to the declared wrapper is one of
+   the staged ids, single-quoted (the sub-agent maps; it never widens). A command that carries anything else is not
+   run: its checks are not reproduced. Run it in the workspace, output to `<facts.scratch>/ci/reproduce-<k>.log`. **If the
    command begins with `xcodebuild`** (or a wrapper that runs it), delegate it to the
    `apple-platform-build-tools:builder` sub-agent as the spine's §8 gate does. The run is expected red and is outside
    [`retry-ladder.md`](retry-ladder.md)'s count, like an injection run. Per check:
