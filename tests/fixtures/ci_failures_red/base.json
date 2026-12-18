@@ -1,0 +1,95 @@
+{
+ "data": {
+  "repository": {
+   "ref": {
+    "target": {
+     "oid": "0123456789abcdef0123456789abcdef01234567",
+     "statusCheckRollup": {
+      "contexts": {
+       "pageInfo": {
+        "hasNextPage": false
+       },
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "checks",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "checkSuite": {
+          "workflowRun": {
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "suite (ubuntu-24.04, py3.9)",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE",
+         "checkSuite": {
+          "workflowRun": {
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "checkSuite": {
+          "workflowRun": {
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "IN_PROGRESS",
+         "conclusion": null,
+         "checkSuite": {
+          "workflowRun": {
+           "workflow": {
+            "name": "Release"
+           }
+          }
+         }
+        },
+        {
+         "__typename": "StatusContext",
+         "context": "ci/other",
+         "state": "FAILURE"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "external",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE",
+         "checkSuite": {
+          "workflowRun": null
+         }
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "external",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "checkSuite": {
+          "workflowRun": null
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ }
+}

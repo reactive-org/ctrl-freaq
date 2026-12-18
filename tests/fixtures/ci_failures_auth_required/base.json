@@ -1,0 +1,33 @@
+{
+ "data": {
+  "repository": {
+   "ref": {
+    "target": {
+     "oid": "0123456789abcdef0123456789abcdef01234567",
+     "statusCheckRollup": {
+      "contexts": {
+       "pageInfo": {
+        "hasNextPage": false
+       },
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "checks",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "checkSuite": {
+          "workflowRun": {
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ }
+}

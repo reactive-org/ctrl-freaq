@@ -243,7 +243,8 @@ ground these are produced by implementation step S1. Lettered items are individu
     ([`skills/_shared/review-threads.md`](../skills/_shared/review-threads.md)).
     None of these PR-side records but `## Decided deviations` and `## Design departures` is a §7 frozen
     artifact: each is defined by its contract file.
-  - (f) Multi-phase issues ship their phases onto one PR, one push per phase, tracked in a
+  - (f) Multi-phase issues ship their phases onto one PR, one push per phase (plus the CI step's fix pushes on the
+    final pass, (j)), tracked in a
     `## Phase tracker` section of the PR body (§7). One session ships phases in turn — each with
     its own push, tick, and review — until an operator phase, the last phase, `--pause` or its context
     rule ends it. A phase is **highlighted** (#257) when the plan marks it `checkpoint: highlight` (naming its
@@ -325,6 +326,28 @@ ground these are produced by implementation step S1. Lettered items are individu
     the review loop and the draft→ready flip happen once, when the story set closes and the epic's
     Definition of done is verifiable. Draft state is what keeps a mid-flight epic out of the
     evaluator (§5.5, which refuses a draft PR).
+  - (j) **The CI step** (#283). On the final pass of a standard or story issue, after its push, the resolver watches
+    the PR's checks at the pushed head from its main loop, as the evaluator's CI overlap does, and posts its other
+    writes while CI runs; the step joins before the handoff and the ready flip. It is a step, not a phase: no
+    `## Phases` entry, tracker row, `closes-dod` projection or checkpoint. A script reads the facts — whether checks
+    registered (a bounded re-read plus the base tip's check rollup tell "no CI" from "not registered yet"), how they
+    ended, each failing check's result on the base tip, and the failed jobs' logs, which reach every prompt by path,
+    as data. A context-blind sub-agent judges each failure's cause (`pr`, `base` — only where the base tip shows the
+    check failing too — `flaky` or `environment`, and for `pr` an intent), and the script, not the model, turns each
+    cause into a route. A `base` failure is recorded as a known failure and filed or matched to an open issue. A `pr`
+    failure is run locally first, and only one the resolver reproduces goes to fix design: one it reports as a plan
+    conflict or an unsettled intent re-routes to the planner with the failure named, and one in reach is fixed in a
+    cycle treated as code — the edit, the targeted gate including the failing tests, one `code-review` over the
+    cumulative diff, the security pass, a PR-body refresh keeping `## Out-of-plan changes`, `## Risk`, `## How to
+    revert` and the `Rigor:` line true at the new head — then a push CI checks again, at most three CI runs per session.
+    Every other failure, one it cannot reproduce or design, and a third red run go to the operator on one **Tests red**
+    card (Push with reds / Defer the tests / Restructure). The PR body's `## CI failures` records each failing check's
+    outcome, the cycle's review findings under it, and every failure the targeted gate let through that the resolver
+    reproduced. It runs at every rigor level; at the context rule's wrap band it never starts, and a skipped step
+    (no CI, checks not registered, an unreadable read, a moved head) is announced and named in the session summary and
+    the handoff, leaving CI to the evaluator, whose health gate (§5.5(b)) stays the backstop. The epic and
+    comment-only routes run no CI step
+    ([`skills/resolver/references/ci-watch.md`](../skills/resolver/references/ci-watch.md)).
 - **§5.5 evaluator.**
   - (a) The verdict-and-merge authority.
   - (b) Runs the health gate (CI plus the consuming repo's configured checks), caching the

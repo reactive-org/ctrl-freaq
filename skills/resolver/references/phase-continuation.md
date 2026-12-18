@@ -437,7 +437,8 @@ Desktop, `get_usage` with `session_id: "self"`, which returns `context.tokensUse
 path**. The coordinator never reads usage on the resolver's behalf.
 
 **Milestones**, and the `--point` each passes: a pass's prep (`start`), after each S5.1 round (`round`), and S5.2
-after the push (`end`). The script's `answer` point has no caller since the Review card retired (#257). Each reading goes through the script, which keeps
+after the push (`end`); on a final pass the CI step ([`ci-watch.md`](ci-watch.md)) takes two more `round` readings,
+before its fix-design dispatch (§6 step 3 there) and inside a fix cycle after its `code-review`'s fix round (§7 step 5). The script's `answer` point has no caller since the Review card retired (#257). Each reading goes through the script, which keeps
 this session's ledger (`<facts.scratch>/context-usage.jsonl`) and does the arithmetic; the session's **first**
 reading passes `--new-session`, because the scratch dir outlives the session. The `start` reading's `--phase` is
 S1's focus phase; the script pairs a pass's `start` with its next `end` whatever phase S4 settled on:
@@ -465,7 +466,8 @@ What each reading decides:
   resume, and the next session starts it from the tracker cursor (§4's `end` shape, without a phase line,
   since this pass shipped nothing). The changes round's `start` is the exception §4.1 step 2 names.
 - **`round`** — `wrap` → the 90% wrap-up, below. Any other band continues the loop: past 65% the phase is
-  finished, not abandoned.
+  finished, not abandoned. The CI step's reading before its fix-design dispatch is the exception: `wrap` there
+  dispatches and edits nothing, and its reproduced checks join that run's **Tests red** card (`ci-watch.md` §6).
 - **`end`** — §2 (`context`). A `wrap` reading here is a `context` end, not a wrap-up: the phase is complete
   and pushed.
 - **No-usage path** — no milestone ends a session on usage: phases run as §2 decides, a highlight continuing as
@@ -482,7 +484,9 @@ What each reading decides:
    ```
 
    (`<where it stopped>` says so when the wrap-up lands in a revision run, which builds no phase; record it
-   under the ledger's phase number — the last `kind: code-shipping` phase, `1` on a single-phase issue)
+   under the ledger's phase number — the last `kind: code-shipping` phase, `1` on a single-phase issue; a
+   wrap-up inside the CI step's fix cycle reads `CI fix for <check>` and opens the file afresh, since S5.2 already
+   posted and deleted the pass's, `ci-watch.md` §7)
 
    or, when the reading lands during a changes round (§4.1), or at its `start` (§4.1 step 2, the pending-round
    record),
@@ -492,7 +496,8 @@ What each reading decides:
    ```
 
    (`<entry SHA>` the round's base, §4.1 step 5's: the pushed head it started from), then close it with
-   `Review runs: phase <N> · <count> · interrupted` (`0` for a pending round). No `Checkpoint:` line.
+   `Review runs: phase <N> · <count> · interrupted` (`0` for a pending round; a CI-cycle wrap-up counts the cycle's
+   `code-review` runs, as any interrupted pass's count does). No `Checkpoint:` line.
 3. Post it, led by `<!-- review-loop:v1 -->`, on the PR when one exists, else on the issue (a fresh first
    phase opens its PR only at S5.2):
 
@@ -526,7 +531,10 @@ retire a record by its closed PR or report `head_contains`.
   phase still owes (its remaining `ships`; the plan's work on a single-phase issue) from the record's `note` and
   the local commits, then S5.1 as usual. Seed the loop from the record's own comment
   ([`review-fix-round.md`](review-fix-round.md) "Resume hint"). A `note` naming `notes held for phase <P>: <url>`
-  holds those notes again (§4.4), for `<P>`'s changes round once this phase ships.
+  holds those notes again (§4.4), for `<P>`'s changes round once this phase ships. A record whose `<where it
+  stopped>` reads `CI fix for <check>` (a trailing operator or decision-only phase left unticked, so the run is no
+  revision run) resumes the CI step's cycle, not a build: nothing to build, S5.1 at the final scope over the local
+  commits, then S5.2's push, which runs the CI step again ([`ci-watch.md`](ci-watch.md)).
 - `kind: build`, not `facts.revision.active`, not `head_contains` (the local commits are gone) → rebuild the
   phase from `facts.workspace.upstream_sha`, and say so in one line.
 - `kind: changes` → the changes round (§4.1 steps 3–6): its change set the notes from the comment the record's
@@ -597,7 +605,8 @@ highlight that goes on.
 - **Decisions and deviations** — every answer the operator gave on a card this session, every
   announced choice (`Did X because Y`), every override or failure record written to the PR body, and
   every place the build departs from the plan (a settled item fixed here, a refinement built on, a
-  `## Changes` entry built differently) — each with its reason. `None — built as planned.` when empty,
+  `## Changes` entry built differently) — each with its reason. On a final pass it names the CI step's outcome —
+  green, each fix with its commit, known failures, card answers — or the skip and its reason ([`ci-watch.md`](ci-watch.md) §9). `None — built as planned.` when empty,
   never omitted: a missing section reads as one left out.
 - **What to check** — for each phase this session highlighted, why (the trigger in plain words: the plan's checkpoint
   in §2.1's form with the category in plain words, the warning sign — which card rendered and why, which record was

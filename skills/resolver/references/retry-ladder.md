@@ -196,6 +196,8 @@ The summary at the handoff records which path was taken and why. The user picks;
 default. You are the main loop at both gates — ask via `AskUserQuestion` directly. At the §10.6 gate the
 card is `review-fix-round.md`'s **Verification failure** guard rail (`header: "Tests red"`), with these
 same three options.
+The resolver's CI step asks the same **Tests red** card about CI failures it will not fix automatically, with these
+three options and the meanings [`ci-watch.md`](ci-watch.md) §6 gives them (§7 step 2 for a fix cycle's gate).
 
 ## What the ladder is and isn't
 
@@ -211,3 +213,7 @@ It also doesn't count defect-injection runs. An injection run (inject → red �
 `review-fix-round.md`'s injection step) verifies the *test*, not the diff — it is *supposed* to go red. Only runs
 asserting the diff is green count toward the 3-run cap; without this exemption a routine injection cycle
 would spuriously trip the escalation.
+
+Nor does it count the CI step's reproduction run ([`ci-watch.md`](ci-watch.md) §6 step 2): it runs a failing CI
+check's tests locally to see them fail, so it is expected red, like an injection run. The ladder counts the §10.6
+gate runs of the fix that follows.

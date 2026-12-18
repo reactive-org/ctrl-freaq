@@ -1,0 +1,70 @@
+[
+ {
+  "argv": [
+   "pr",
+   "view",
+   "88",
+   "--repo",
+   "octo/widgets",
+   "--json",
+   "number,title,body,state,isDraft,author,baseRefName,headRefName,commits,additions,deletions,changedFiles,closingIssuesReferences,comments,reviews,latestReviews,reviewDecision,mergeStateStatus,mergeable,statusCheckRollup,headRefOid,url,labels"
+  ],
+  "stdout_file": "view_88.json",
+  "exit_code": 0
+ },
+ {
+  "argv": [
+   "api",
+   "graphql",
+   "-f",
+   "owner=octo",
+   "-f",
+   "name=widgets",
+   "-f",
+   "qualifiedName=refs/heads/main",
+   "-f",
+   "query=query($owner: String!, $name: String!, $qualifiedName: String!) { repository(owner: $owner, name: $name) { ref(qualifiedName: $qualifiedName) { target { oid ... on Commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { name status conclusion checkSuite { workflowRun { workflow { name } } } } ... on StatusContext { context state } } } } } } } } }"
+  ],
+  "stdout_file": "base.json",
+  "exit_code": 0
+ },
+ {
+  "argv": [
+   "run",
+   "view",
+   "--job",
+   "2",
+   "--log-failed",
+   "--repo",
+   "octo/widgets"
+  ],
+  "stdout_file": "job_2.log",
+  "exit_code": 0
+ },
+ {
+  "argv": [
+   "run",
+   "view",
+   "--job",
+   "3",
+   "--log-failed",
+   "--repo",
+   "octo/widgets"
+  ],
+  "stdout_file": "job_3.log",
+  "exit_code": 0
+ },
+ {
+  "argv": [
+   "run",
+   "view",
+   "--job",
+   "4",
+   "--log-failed",
+   "--repo",
+   "octo/widgets"
+  ],
+  "stdout_file": "job_4_error.txt",
+  "exit_code": 1
+ }
+]

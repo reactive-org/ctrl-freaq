@@ -46,6 +46,8 @@ delegation, the `Tests red` card on escalation, and never the full canonical sui
    135–200 s in one model turn on the inherited model. Every §8 dispatch carries it: this one, the re-dispatch in
    step 5, and retry-ladder run 3's. A dispatch written without the `model` key silently reverts to the inherited
    model.
+   The failing-tests dispatch ([`ci-watch.md`](ci-watch.md) §6 step 2, the CI step's local reproduction) is not a
+   §8 dispatch and carries no `model` pin: it maps named tests to a command rather than selecting from a diff.
 
    With no static checks declared, the dispatch is the only call, and the gate goes straight to step 5's print
    and run once the verdict is in.

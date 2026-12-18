@@ -1,7 +1,7 @@
 # Resolve spine — shared across the standard and story routes
 
 The code-shipping flow both `standard.md` and `story.md` run: distill state → plan summary → audit → plan-gate →
-doc grounding → code in the workspace → review loop → one push per phase + DoD projection → hand back to
+doc grounding → code in the workspace → review loop → one push per phase (a final pass's CI fixes excepted) + DoD projection → CI watch on the final pass → hand back to
 the routed playbook for its handoff. Type differences here are **facts** (`audit_ref`, the work
 workspace's `base_ref`, the handoff shape), never branches — the routed playbook (`standard.md` /
 `story.md`) reads this spine first, then emits its own handoff shape.
@@ -333,7 +333,7 @@ not tell a round of nits from a round of new bugs.
 ### S5.2 — Push the phase, once
 
 Every exit from S5.1 lands here — settle, **Accept current**, `budget`, or a terminating guard-rail answer — and this is the
-phase's **only** push: the loop commits locally and never pushes, because each per-round push started CI on code the
+phase's **only** push (a final pass's CI fixes excepted, [`ci-watch.md`](../references/ci-watch.md) §7): the loop commits locally and never pushes, because each per-round push started CI on code the
 next round was about to change. Uncommitted edits are never pushed. On the **final** pass (S5.1 "Scope"), a settle or
 **Accept current** exit first runs **finalisation** once (a `budget` exit too) — the security pass, then the polish triage, fixes landing
 in one more S5.1 round — per [`../references/finalisation.md`](../references/finalisation.md).
@@ -351,7 +351,7 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py create-pr <owner/repo> "<facts.scrat
   --head "<facts.workspace.branch>" [--draft] [--attach "<shot>"]...  # --draft: multi-phase (S4)
 ```
 
-`--base`/`--head` are always explicit facts from the workspace (never inferred from cwd). Continue mode (a non-final pass after its shipped-diff call, [`review-level.md`](../references/review-level.md) §5): when the
+On a standard or story final pass, start the CI step now — the PR exists — per [`ci-watch.md`](../references/ci-watch.md) §1–§2, so S5.2's remaining writes, S6 and S7 run while CI runs. `--base`/`--head` are always explicit facts from the workspace (never inferred from cwd). Continue mode (a non-final pass after its shipped-diff call, [`review-level.md`](../references/review-level.md) §5): when the
 loop changed the PR body (outstanding settled items, ledger entries or note rewrites, an `Accept current` or left-open override,
 `## Known failures`, `## Out-of-plan changes`, `## Decided deviations`, `## Design departures`) — and on every later phase, to refresh `## Risk` / `## How to revert`, and on every pass, to refresh the `Rigor:` line with that pass (`parse.py rigor-line`, [`review-level.md`](../references/review-level.md) §4; the epic route excepted) — stage the updated body and apply it with `edit-pr-body`. Both writes take one `--attach` per
 screenshot ([`pr-screenshots.md`](../references/pr-screenshots.md) §4). Either mode, the `## Polish` ledger
@@ -422,12 +422,12 @@ issue — one per **group** of related items — routes through the drafter prox
 
 ## Return to the routed playbook
 
-Capture the session's pushed range for the handoff's `Changes:` link: `facts.workspace.upstream_sha` as the session's **first** prep reported it (the session-entry pushed tip — its `facts.workspace.sha` unless an interrupted run left commits unpushed, which this session ships; a between-phase prep re-run moves the field, never this anchor) → `git rev-parse HEAD` in `facts.workspace.path`, read **after** the review loop settles and S5.2 has pushed — its fix rounds commit on top of the phase's work, so a HEAD read before the loop exits names a range that stops short of what this run actually shipped.
+On a standard or story final pass, first join the CI step per [`ci-watch.md`](../references/ci-watch.md) §4–§8; a re-route or card exit from it takes its existing exit. Capture the session's pushed range for the handoff's `Changes:` link: `facts.workspace.upstream_sha` as the session's **first** prep reported it (the session-entry pushed tip — its `facts.workspace.sha` unless an interrupted run left commits unpushed, which this session ships; a between-phase prep re-run moves the field, never this anchor) → `git rev-parse HEAD` in `facts.workspace.path`, read **after** the review loop settles and S5.2 has pushed — its fix rounds commit on top of the phase's work, so a HEAD read before the loop exits names a range that stops short of what this run actually shipped.
 
 A phase shipped and an unshipped phase remains: read [`../references/phase-continuation.md`](../references/phase-continuation.md) — it runs the next phase in this session (back to S1 after a fresh prep) or ends at the routed playbook's handoff; a re-route after the phase shipped is its re-route end (§2), which posts the phase review a trigger asks for before the re-route handoff.
 
 On a re-route exit (audit blocker → drafter, plan drift, a revision run's vetoed DoD or a finalisation
-Re-plan → planner, doc conflict → drafter), skip straight to the routed playbook's re-route handoff — no
+Re-plan → planner, a CI step re-route → planner, doc conflict → drafter), skip straight to the routed playbook's re-route handoff — no
 ready flip. Otherwise, multi-phase last-planned-phase shipped, or a revision run (S4): flip the PR draft →
 ready with `gh pr ready <N> --repo <owner/repo>` **immediately before** the handoff (without the flip the
 evaluator's draft-PR guard deadlocks the handoff). Then continue in the routed playbook (`standard.md` /
