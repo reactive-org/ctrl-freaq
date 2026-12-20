@@ -61,6 +61,7 @@ class VerdictRecordContractTests(unittest.TestCase):
         self.assertIn("**after S6**", when)
         self.assertIn("**before S7's post timing**", when)
         self.assertLess(when.index("**after S6**"), when.index("before S7's post timing, so"))
+        self.assertIn("The one exception is an APPROVE whose record no comment can hold", when)
 
     def test_the_approval_time_rule(self):
         rule = _section(self.text, "## The approval time", "## The recorded merge")
@@ -78,6 +79,10 @@ class VerdictRecordContractTests(unittest.TestCase):
         self.assertIn("as files, never on a shell line", merge)
         self.assertIn("With `--verdict APPROVE`, `render` requires `--merge`", merge)
         self.assertIn("it refuses `--merge`, `--approved-at` and the squash files", merge)
+        self.assertIn("refuses any other line break (a carriage return included)", merge)
+        # The record holds S6's choice; an epic's split card can merge otherwise until #287 moves it.
+        self.assertIn("**An epic-integration PR's split card.**", merge)
+        self.assertIn("nothing re-renders it", merge)
 
     def test_the_replace_count_and_void_rules(self):
         replace = _section(self.text, "## Replacing a record", "## Which record counts")
@@ -93,6 +98,7 @@ class VerdictRecordContractTests(unittest.TestCase):
         self.assertIn("An edited record never counts again", void)
         self.assertIn("**posts the COMMENT record as a new comment** with no `--delete-marker-id`", void)
         self.assertIn("With no counted record, a COMMENT writes nothing", void)
+        self.assertIn("among evaluators on a release carrying #286", void)
 
     def test_the_body_too_long_fallback_keeps_the_merge_fields(self):
         fallback = _section(self.text, "## The `BODY_TOO_LONG` fallback")
@@ -106,6 +112,15 @@ class VerdictRecordContractTests(unittest.TestCase):
         self.assertIn("it voids the counted record, if there is one", fallback)
         section = _section(_flat(BASE_UPDATE), "## §5 The verdict record", "## §6 What the summary")
         self.assertIn("A second `BODY_TOO_LONG` (the squash body alone passes the cap) writes no record", section)
+
+
+class ArchitectureRowTests(unittest.TestCase):
+    def test_the_286_entry_records_the_newly_required_flag_and_the_older_reader(self):
+        arch = _flat(REPO_ROOT / "docs" / "architecture.md")
+        entry = arch.split("#286 (2026-12-21) added", 1)[1].split(" | ", 1)[0]
+        self.assertIn("an APPROVE render without it, valid before, is a usage error", entry)
+        self.assertIn("reads a record carrying them as no record", entry)
+        self.assertIn("a squash `merge`'s body spilled per §3", entry)
 
 
 class BaseUpdateRendersItTests(unittest.TestCase):

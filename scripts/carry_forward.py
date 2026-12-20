@@ -9,7 +9,7 @@ a script fact, never the model's: the evaluator would otherwise be judging a mer
 Two things live here:
 
 - **The verdict record** — one PR comment marked :data:`VERDICT_MARKER`, written by the evaluator at
-  every APPROVE (and rewritten in place to ``COMMENT`` when a later verdict voids it). Its bytes are
+  every APPROVE (save one too long for any comment, ``skills/_shared/verdict-record.md``) (and rewritten in place to ``COMMENT`` when a later verdict voids it). Its bytes are
   this module's alone: :func:`render_record`, reached through the ``render`` CLI, writes it and
   :func:`parse_record` reads it back. It names the head it was reached at, the verdict, the rigor it
   ran at, a digest of the issues and plans it was judged against, up to three of the judgment
@@ -53,8 +53,8 @@ Usage::
 (exit 2, no envelope), and a failed write of ``--out`` a hard failure (exit 1, stderr, no envelope). With
 ``--verdict APPROVE``, ``--merge`` is required and ``--approved-at``, when absent, is stamped with the current UTC
 time; with ``--verdict COMMENT``, ``--merge``, ``--approved-at`` and the squash files are refused. The two squash
-files are required exactly when ``--merge squash``; the subject file may end in one newline and holds no other line
-break. Each refusal is a usage error.
+files are required exactly when ``--merge squash``; the subject file may end in one line feed (``\n``) and holds no
+other line break, a carriage return included. Each refusal is a usage error.
 """
 
 import argparse
@@ -72,6 +72,7 @@ from parse import RIGOR_LEVELS  # noqa: E402
 from pipelib import atomic, process, trust  # noqa: E402
 from pipelib.envelope import EXIT_OK, EXIT_USAGE_ERROR, emit_ok  # noqa: E402
 from pipelib.hashing import sha256_hex  # noqa: E402
+from pipelib.spill import spill_bytes  # noqa: E402
 
 VERDICT_MARKER = "<!-- evaluator-verdict:v1 -->"
 
@@ -549,6 +550,28 @@ def _stage_blocks(blocks, scratch_dir):
     return staged
 
 
+# The file a squash body too long to carry inline spills to: never `squash-body.md`, which S6 writes in the same dir.
+RECORDED_SQUASH_BODY = "recorded-squash-body.md"
+
+
+def _merge_fact(merge, scratch_dir):
+    """The fact's copy of a record's ``merge``: ``None`` and a non-squash merge as they are; a squash merge's body
+    through the spill rule (architecture.md §3) as ``body`` inline, or ``body_path`` under ``scratch_dir``
+    (:data:`RECORDED_SQUASH_BODY`), with ``body_bytes`` / ``body_mode`` — read it back with
+    ``pipelib.spill.read_section(merge, "body")``. The body is the PR author's ``## Summary``, so it never reaches the
+    envelope above the threshold. A stale spilled file is removed when this fact spills none."""
+    stale = Path(scratch_dir) / RECORDED_SQUASH_BODY
+    if merge is None or merge["strategy"] != "squash":
+        if stale.exists():
+            stale.unlink()
+        return dict(merge) if merge is not None else None
+    fact = {"strategy": "squash", "subject": merge["subject"]}
+    fact.update(spill_bytes(merge["body"].encode("utf-8"), "body", scratch_dir, filename=RECORDED_SQUASH_BODY))
+    if fact["body_mode"] != "path" and stale.exists():
+        stale.unlink()
+    return fact
+
+
 def _walk(git_dir, head_sha, recorded_head):
     """``[(commit, parents)]`` from ``head_sha`` back along first parents until the next one is
     ``recorded_head``, newest first; ``None`` when it is not reached within :data:`MAX_CHAIN` steps
@@ -651,7 +674,8 @@ def build_carry_forward(git_dir, base_ref, head_sha, pr_type, pr_number, comment
     their own. The chain walk (:func:`_chain_reason`) runs only on a non-epic-integration PR with a counted
     ``APPROVE`` record whose head is not ``head_sha``, so ``epic-integration`` and ``same-head`` stop only the
     walk; any git failure there reads ``history-unreadable``. ``inputs-changed`` and ``rigor-raised`` run whenever
-    there is a counted ``APPROVE`` record, whatever the chain found. ``reason`` is the list's first entry — the
+    there is a counted ``APPROVE`` record, whatever the chain found. The ``record``'s squash body follows the spill
+    rule (:func:`_merge_fact`). ``reason`` is the list's first entry — the
     member the checks named before the list existed — or ``None``, and ``holds`` is true exactly when the list is
     empty: only then is ``security_skip`` set or a carried block staged."""
     record, untrusted, other = find_record(comments, viewer)
@@ -661,14 +685,16 @@ def build_carry_forward(git_dir, base_ref, head_sha, pr_type, pr_number, comment
         notices.append(note)
     inputs, inputs_issues = inputs_digest(issues)
     approve = record is not None and record["verdict"] == "APPROVE"
+    merge_fact = _merge_fact(record["merge"] if record is not None else None, scratch_dir)
     fact = {
         "holds": False,
         "reason": None,
         "reasons": [],
         "record": (
-            {key: record[key] for key in
-             ("comment_id", "url", "head", "verdict", "rigor", "full_rules", "inputs", "carried_from",
-              "approved_at", "merge")}
+            dict({key: record[key] for key in
+                  ("comment_id", "url", "head", "verdict", "rigor", "full_rules", "inputs", "carried_from",
+                   "approved_at")},
+                 merge=merge_fact)
             if record is not None else None
         ),
         "recorded_head": record["head"] if record is not None else None,
@@ -747,9 +773,12 @@ def _approved_at_arg(value):
     return value
 
 
-def _read_text(parser, path):
+def _read_text(parser, path, raw=False):
+    """``path``'s text, or a usage error. ``raw`` turns off newline translation, so a ``\r`` reaches the caller as the
+    shell's ``$(cat …)`` would read it."""
     try:
-        return Path(path).read_text(encoding="utf-8")
+        with open(path, encoding="utf-8", newline="" if raw else None) as handle:
+            return handle.read()
     except (OSError, UnicodeDecodeError) as exc:
         parser.error("cannot read %s: %s" % (path, exc))
 
@@ -757,7 +786,8 @@ def _read_text(parser, path):
 def _merge_from_args(parser, args):
     """The recorded merge the arguments name (``None`` when none), after the CLI's pairing checks: APPROVE needs
     ``--merge``; COMMENT takes no ``--merge``, ``--approved-at`` or squash file; the squash files come exactly with
-    ``--merge squash``. The subject file may end in one newline and holds no other line break. Each refusal is a
+    ``--merge squash``. The subject file may end in one line feed and holds no other line break, a carriage
+    return included. Each refusal is a
     ``parser.error`` (exit 2), so no ``ValueError`` from :func:`render_record` reaches here as a traceback."""
     squash_files = args.squash_subject_file is not None or args.squash_body_file is not None
     if args.verdict == "COMMENT":
@@ -773,10 +803,9 @@ def _merge_from_args(parser, args):
         return {"strategy": args.merge, "subject": None, "body": None}
     if args.squash_subject_file is None or args.squash_body_file is None:
         parser.error("--merge squash requires --squash-subject-file and --squash-body-file")
-    subject = _read_text(parser, args.squash_subject_file)
-    if subject.endswith("\r\n"):
-        subject = subject[:-2]
-    elif subject.endswith("\n"):
+    subject = _read_text(parser, args.squash_subject_file, raw=True)
+    # One trailing line feed only, what the merge line's `$(cat …)` strips: a CRLF leaves a `\r`, refused below.
+    if subject.endswith("\n"):
         subject = subject[:-1]
     error = _subject_error(subject)
     if error:

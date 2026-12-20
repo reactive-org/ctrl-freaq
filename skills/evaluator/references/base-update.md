@@ -153,7 +153,8 @@ replaced, which record counts, how it is voided and the `BODY_TOO_LONG` fallback
 [`../../_shared/verdict-record.md`](../../_shared/verdict-record.md). This section keeps the evaluator's two
 commands, where each flag's value comes from, and when in the spine they run.
 
-**Every APPROVE writes it** (the shared file's "When it is written") — on every PR type, a carried APPROVE and an
+**Every APPROVE writes it** (the shared file's "When it is written"), save one whose record even the fallback
+cannot post (the last bullet below) — on every PR type, a carried APPROVE and an
 epic-integration PR's included — after S5.5 and S6, and **before S7's post timing**:
 
 ```bash

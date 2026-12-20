@@ -1,9 +1,9 @@
 # Verdict record — shared contract
 
 The **verdict record** is one PR comment marked `<!-- evaluator-verdict:v1 -->`. It records an APPROVE: the
-head it was reached at, how it was reached, when it was first approved and how the PR is to be merged. A later
-evaluation reads it to carry that verdict over a base-only update (`facts.carry_forward`, #255), and a skill
-that merges approved PRs reads what was approved and how to merge it. This file is the single source of truth
+head it was reached at, how it was reached, when it was first approved and the merge the evaluator's S6 decided. A
+later evaluation reads it to carry that verdict over a base-only update (`facts.carry_forward`, #255), and a skill
+that merges approved PRs (#287) reads what was approved and how to merge it. This file is the single source of truth
 for when a record is written, how it is replaced, which record counts and how it is voided. Every skill that
 writes or voids a record renders it. Today that is the evaluator, in
 [`../evaluator/references/base-update.md`](../evaluator/references/base-update.md) §5, which keeps the commands,
@@ -39,6 +39,8 @@ nothing (§ "Voiding").
 ## When it is written
 
 **Every APPROVE writes one**, on every PR type: a carried APPROVE and an epic-integration PR's APPROVE included.
+The one exception is an APPROVE whose record no comment can hold even without its carried blocks: it writes none
+and voids the counted record instead (§ "The `BODY_TOO_LONG` fallback", **When the fallback is refused too**).
 It is written once the verdict is settled and the merge is decided, and **before S7's post timing**:
 
 - **after S5.5**, whose answers can still turn the verdict;
@@ -67,11 +69,17 @@ opening prep's `null` after this session posted a record would stamp a second, l
 
 `--merge` is S6's strategy. On `squash`, the subject and the body reach `render` as files, never on a shell
 line: the subject is built from the PR title, and anyone who opens a PR writes the title. The writer stages the
-body and writes the one-line subject with the file-write tool. `render` strips one trailing newline from the
-subject file and refuses any other line break, and a blank subject. With `--verdict APPROVE`, `render` requires
+body and writes the one-line subject with the file-write tool. `render` strips one trailing line feed from the
+subject file and refuses any other line break (a carriage return included), and a blank subject, so the merge
+line's `$(cat …)` reads exactly the subject recorded. With `--verdict APPROVE`, `render` requires
 `--merge`. With `--verdict COMMENT`, it refuses `--merge`, `--approved-at` and the squash files. It requires the
 two squash files exactly when the strategy is `squash`. Each refusal is a usage error, so a record that would
 not parse is never written.
+
+**An epic-integration PR's split card.** S7-gate's **Approve (merge commit)** / **Approve (squash)** is asked after
+the record is written, and nothing re-renders it. So the record holds S6's strategy, and the evaluator merges with
+the operator's answer, which can differ. Nothing reads the record's merge until #287, which moves that card to the
+merger.
 
 ## Replacing a record
 
@@ -109,8 +117,9 @@ That edit is what voids it. An edited record never counts again, so it is no lon
 the next APPROVE posts a fresh record beside it, which stamps a fresh approval time. A counted record whose
 comment id is `null` (its URL carried no `#issuecomment-` fragment) cannot be edited. The void then **posts the
 COMMENT record as a new comment** with no `--delete-marker-id`, and the newest-wins read takes it over the
-APPROVE. With no counted record, a COMMENT writes nothing. So an older APPROVE never outlives a later COMMENT
-on the same PR, carried or not. An epic-integration PR's record is replaced and voided the same way.
+APPROVE. With no counted record, a COMMENT writes nothing. So among evaluators on a release carrying #286, an
+older APPROVE never outlives a later COMMENT on the same PR, carried or not; an older evaluator reads a record
+carrying the #286 lines as no record, so its COMMENT voids none (§ "What it holds", **An older reader**). An epic-integration PR's record is replaced and voided the same way.
 
 ## The `BODY_TOO_LONG` fallback
 

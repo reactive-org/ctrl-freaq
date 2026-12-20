@@ -20,6 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import carry_forward  # noqa: E402
+from pipelib import spill  # noqa: E402
 from tests.support import envelope_asserts, gitsandbox  # noqa: E402
 
 SCRIPT = REPO_ROOT / "scripts" / "carry_forward.py"
@@ -819,7 +820,33 @@ class ApprovedAtFactTests(_Sandbox):
         self.assertTrue(fact["holds"], fact)
         self.assertEqual(fact["approved_at"], APPROVED_AT)
         self.assertEqual(fact["record"]["approved_at"], APPROVED_AT)
-        self.assertEqual(fact["record"]["merge"], SQUASH)
+        merge = fact["record"]["merge"]
+        self.assertEqual((merge["strategy"], merge["subject"]), ("squash", SQUASH["subject"]))
+        self.assertEqual(merge["body_mode"], "inline")
+        self.assertEqual(spill.read_section(merge, "body"), SQUASH["body"])
+
+    def test_a_long_squash_body_spills_to_a_file_and_never_sits_inline(self):
+        self.merge_base()
+        with mock.patch.dict(os.environ, {spill.THRESHOLD_ENV_VAR: "1"}):
+            fact, _ = self.fact(comments=[self.record_comment(approved_at=APPROVED_AT, merge=SQUASH)])
+        merge = fact["record"]["merge"]
+        self.assertEqual(merge["body_mode"], "path")
+        self.assertNotIn("body", merge)
+        self.assertTrue(merge["body_path"].endswith(carry_forward.RECORDED_SQUASH_BODY))
+        self.assertNotEqual(Path(merge["body_path"]).name, "squash-body.md")  # S6's own file in the same dir
+        self.assertEqual(Path(merge["body_path"]).read_text(encoding="utf-8"), SQUASH["body"])
+        self.assertEqual(merge["body_bytes"], len(SQUASH["body"].encode("utf-8")))
+        # A later fact that spills nothing removes the file, so no stale body outlives it.
+        self.fact(comments=[self.record_comment(approved_at=APPROVED_AT, merge={"strategy": "merge"})])
+        self.assertFalse(Path(merge["body_path"]).exists())
+
+    def test_a_merge_or_rebase_record_keeps_no_subject_or_body(self):
+        self.merge_base()
+        for strategy in ("merge", "rebase"):
+            with self.subTest(strategy):
+                fact, _ = self.fact(comments=[self.record_comment(approved_at=APPROVED_AT,
+                                                                  merge={"strategy": strategy})])
+                self.assertEqual(fact["record"]["merge"], {"strategy": strategy, "subject": None, "body": None})
 
     def test_no_time_without_a_counted_approve(self):
         self.merge_base()
@@ -918,6 +945,7 @@ class RenderCliTests(unittest.TestCase):
             inner_break, _ = self._files(tmp, subject="one\ntwo\n", name="inner-break")
             crlf_inner, _ = self._files(tmp, subject="one\rtwo", name="carriage-return")
             blank, _ = self._files(tmp, subject="   \n", name="blank")
+            crlf, _ = self._files(tmp, subject="feat: one line (#286)\r\n", name="crlf")
             cases = {
                 "APPROVE without --merge": approve,
                 "COMMENT with --merge": comment + ["--merge", "merge"],
@@ -934,6 +962,9 @@ class RenderCliTests(unittest.TestCase):
                                                                crlf_inner, "--squash-body-file", body],
                 "a blank subject": approve + ["--merge", "squash", "--squash-subject-file", blank,
                                               "--squash-body-file", body],
+                # The merge line's `$(cat …)` keeps a `\r`, so a CRLF subject would merge unlike the record.
+                "a subject ending in CRLF": approve + ["--merge", "squash", "--squash-subject-file", crlf,
+                                                       "--squash-body-file", body],
                 "an unreadable subject file": approve + ["--merge", "squash", "--squash-subject-file",
                                                          str(Path(tmp) / "nope.txt"), "--squash-body-file", body],
                 "an unknown strategy": approve + ["--merge", "octopus"],
@@ -968,7 +999,7 @@ class RenderCliTests(unittest.TestCase):
     def test_a_given_approved_at_and_a_squash_are_written_as_given(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "record.md"
-            subject, body = self._files(tmp, subject="feat: record the merge (#286)\r\n",
+            subject, body = self._files(tmp, subject="feat: record the merge (#286)\n",
                                         body="Body with a fence:\n```\nx\n```\n")
             result = self._run(["render", "--head", HEAD_A, "--verdict", "APPROVE", "--rigor", "full",
                                 "--inputs", DIGEST, "--approved-at", APPROVED_AT, "--merge", "squash",

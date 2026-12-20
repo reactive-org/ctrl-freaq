@@ -1185,11 +1185,15 @@ class BaseUpdateTests(unittest.TestCase):
         # Validator 4's shape: every GitHub write goes through gh_persist.py.
         self.assertIn('gh_persist.py comment <owner/repo> pr <PR> "<facts.scratch>/verdict-record.md"', record)
         s5 = self.spine[self.spine.index("## S5 — Verdict"):self.spine.index("## S5.5 — Polish ledger")]
-        # The S5.5 answers can still turn the verdict, so the record waits for them (#255 R3.5), and since #286
-        # it records S6's merge, so it waits for S6 too.
-        self.assertIn("Once S5.5's answers have settled the verdict and S6 has decided the merge (after any "
-                      "confirmation S6 asked), and before S7's post timing, an APPROVE writes", s5)
         s6 = self.spine[self.spine.index("## S6 — Merge strategy"):self.spine.index("## S7 — Merge-approval gate")]
+        # The S5.5 answers can still turn the verdict, so the record waits for them (#255 R3.5), and since #286
+        # it records S6's merge, so it waits for S6 too: S5 points at S6, whose last step writes it.
+        self.assertIn("The verdict record waits for S5.5 and S6: S6's last step writes or voids it", s5)
+        self.assertIn("Once S5.5's answers have settled the verdict and S6 has decided the merge (after any "
+                      "confirmation S6 asked), and before S7's post timing, an APPROVE writes", s6)
+        self.assertLess(s6.index("**Merge-readiness flags**"), s6.index("**The verdict record.**"))
+        gate = self.spine[self.spine.index("**S7-gate**"):self.spine.index("**S7-merge**")]
+        self.assertIn("the verdict record keeps S6's strategy whichever is picked", gate)
         self.assertIn("write the composed subject, one line, to `<facts.scratch>/squash-subject.txt` with the "
                       "file-write tool, never on a shell line", s6)
         # The merge reads the subject from that file, so the PR title never reaches a shell line.
