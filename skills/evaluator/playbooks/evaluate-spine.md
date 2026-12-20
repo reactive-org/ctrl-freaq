@@ -330,11 +330,11 @@ on the card — run `--refresh --gated-head <gated head>`. Stop if `state` isn't
 `dismissed` entry's `thread.confirmed` is not `true` (name it); a `base-moved` on a standard or story PR updates the base and goes on from S3 at the new head, never merging in this pass ([`base-update.md`](../references/base-update.md) §1–§3); go to S7-skip if `merge_guard.skip_reason` is set,
 `mergeStateStatus` is DIRTY/BLOCKED, or the operator deferred the merge; a refresh that failed is a stop, never a
 merge. Print the command so it's visible in the transcript, then run it. This is the merge executor — there is no
-`gh_persist.py` merge op, so the merge runs as a direct `gh pr merge`, pinned so GitHub refuses any head but the gated one:
+`gh_persist.py` merge op, so the merge runs as a direct `gh pr merge`, pinned so GitHub refuses any head but the gated one. The squash subject comes from the file S6 wrote — never typed on the line, since the PR title it is built from is anyone's text; an epic's **Approve (squash)** over S6's merge commit composes and writes both files first, as S6 says:
 ```bash
 # squash (standard / story / single-commit epic):
 gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <gated head> \
-  --subject "<composed subject>" --body-file "<facts.scratch>/squash-body.md" [--delete-branch]
+  --subject "$(cat "<facts.scratch>/squash-subject.txt")" --body-file "<facts.scratch>/squash-body.md" [--delete-branch]
 # merge commit (multi-commit epic-integration):
 gh pr merge <PR> --repo <owner/repo> --merge --match-head-commit <gated head> [--delete-branch]
 ```

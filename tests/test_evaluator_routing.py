@@ -1192,6 +1192,12 @@ class BaseUpdateTests(unittest.TestCase):
         s6 = self.spine[self.spine.index("## S6 — Merge strategy"):self.spine.index("## S7 — Merge-approval gate")]
         self.assertIn("write the composed subject, one line, to `<facts.scratch>/squash-subject.txt` with the "
                       "file-write tool, never on a shell line", s6)
+        # The merge reads the subject from that file, so the PR title never reaches a shell line.
+        merge = self.spine[self.spine.index("**S7-merge**"):self.spine.index("**S7-skip**")]
+        self.assertIn('--subject "$(cat "<facts.scratch>/squash-subject.txt")"', merge)
+        self.assertNotIn('--subject "<composed subject>"', merge)
+        rendering = " ".join(self.RENDERINGS.read_text(encoding="utf-8").split())
+        self.assertIn('--subject "$(cat /tmp/gh-evaluator-287/squash-subject.txt)"', rendering)
         # A record too long for one comment is never carried: a carried S4 could not rebuild its plan-threads
         # list (#255 R3.1). The fallback keeps the approval time and the merge (#286).
         self.assertIn("re-renders with `--inputs none` and without the three block files", shared)

@@ -100,6 +100,12 @@ class VerdictRecordContractTests(unittest.TestCase):
         self.assertIn("**The fallback keeps the approval time and the recorded merge**", fallback)
         self.assertIn("the same `--approved-at`, `--merge` and squash files", fallback)
         self.assertIn("it can never be carried", fallback)
+        # A squash body alone can pass the cap: the second refusal has a defined route, never an improvised one.
+        self.assertIn("**When the fallback is refused too.**", fallback)
+        self.assertIn("A second `BODY_TOO_LONG` means no record can be written for this APPROVE", fallback)
+        self.assertIn("it voids the counted record, if there is one", fallback)
+        section = _section(_flat(BASE_UPDATE), "## §5 The verdict record", "## §6 What the summary")
+        self.assertIn("A second `BODY_TOO_LONG` (the squash body alone passes the cap) writes no record", section)
 
 
 class BaseUpdateRendersItTests(unittest.TestCase):

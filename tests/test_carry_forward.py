@@ -99,6 +99,7 @@ class RenderParseTests(unittest.TestCase):
             "a date only": good.replace(APPROVED_AT, "2026-12-20"),
             "not a real date": good.replace(APPROVED_AT, "2026-02-30T00:00:00Z"),
             "not a real hour": good.replace(APPROVED_AT, "2026-12-20T24:00:00Z"),
+            "fullwidth digits": good.replace(APPROVED_AT, "\uff12\uff10\uff12\uff16-12-20T18:49:50Z"),
             "an unknown strategy": plain.replace("- Merge: merge", "- Merge: fast-forward"),
             "squash without its subject": good.replace(subject_line, ""),
             "squash with a blank subject": good.replace(subject_line, "- Squash subject:    \n"),
@@ -122,6 +123,7 @@ class RenderParseTests(unittest.TestCase):
         cases = {
             "a bad time": {"approved_at": "2026-12-20 18:49:50"},
             "an unreal time": {"approved_at": "2026-02-30T00:00:00Z"},
+            "fullwidth digits": {"approved_at": "\uff12\uff10\uff12\uff16-12-20T18:49:50Z"},
             "a bad strategy": {"merge": {"strategy": "octopus"}},
             "not a dict": {"merge": "squash"},
             "squash without a body": {"merge": dict(SQUASH, body=None)},
@@ -930,6 +932,7 @@ class RenderCliTests(unittest.TestCase):
                 "a time with no Z": approve + ["--merge", "merge", "--approved-at", "2026-12-20T18:49:50"],
                 "a date only": approve + ["--merge", "merge", "--approved-at", "2026-12-20"],
                 "an unreal date": approve + ["--merge", "merge", "--approved-at", "2026-02-30T00:00:00Z"],
+                "fullwidth digits": approve + ["--merge", "merge", "--approved-at", "\uff12\uff10\uff12\uff16-12-20T18:49:50Z"],
             }
             for name, args in cases.items():
                 with self.subTest(name):

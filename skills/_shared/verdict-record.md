@@ -120,3 +120,10 @@ three block files, and posts that. **The fallback keeps the approval time and th
 `--approved-at`, `--merge` and squash files, because what was approved, and how to merge it, still has to be
 read. The record still replaces the old one, but it can never be carried, so the next base update evaluates in
 full. A record missing its blocks would carry an S4 whose plan-threads list no later run can rebuild.
+
+**When the fallback is refused too.** The squash body is the PR body's `## Summary`, which the PR's author writes,
+so it can be long enough on its own for the fallback record to pass the cap. A second `BODY_TOO_LONG` means no
+record can be written for this APPROVE, and the writer handles it without a card: it voids the counted record, if
+there is one, as § "Voiding" says, so no older record outlives this verdict; and it says in the review body that
+this APPROVE has no verdict record, so nothing carries it and nothing merges on it, and the next evaluation runs in
+full.

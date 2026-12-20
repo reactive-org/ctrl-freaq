@@ -185,7 +185,9 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py comment <owner/repo> pr <PR> "<facts
   record is ever replaced. The receipt's `comment_id` is the new record's.
 - A `BODY_TOO_LONG` decision from `comment` takes the shared file's fallback, not a card: the same render with
   `--inputs none` and without the three block files, keeping `--approved-at`, `--merge` and the squash files, then
-  the same `comment`.
+  the same `comment`. A second `BODY_TOO_LONG` (the squash body alone passes the cap) writes no record: void the
+  counted record, if any, with the COMMENT render below, and say in the review body that this APPROVE has no verdict
+  record (the shared file's "When the fallback is refused too").
 
 **A COMMENT voids the record** whenever one is counted (the shared file's "Voiding"): the evaluator's own COMMENT
 verdict, or the operator's **Needs Revision** / **Reject** at S7-gate. Render the same command with

@@ -129,7 +129,8 @@ _COMMENT_ID_RE = re.compile(r"#issuecomment-(\d+)$")
 _FIELD_RE = re.compile(r"^- ([A-Za-z][A-Za-z ]*): (.*)$")
 _FENCE_RE = re.compile(r"^(`{3,})$")
 _BLOCK_HEADING_RE = re.compile(r"^### (.+)$")
-_APPROVED_AT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+# ASCII digits only: `\d` matches every Unicode digit, and `strptime` accepts them, so a fullwidth time would pass.
+_APPROVED_AT_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
 _APPROVED_AT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 # Field label -> record key, in render order.
