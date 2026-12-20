@@ -824,13 +824,21 @@ class ApprovedAtFactTests(_Sandbox):
     def test_no_time_without_a_counted_approve(self):
         self.merge_base()
         cases = {
-            "no record": [],
-            "a COMMENT record": [self.record_comment(verdict="COMMENT")],
-            "an APPROVE written before #286": [self.record_comment()],
+            "no record": ([], None),
+            # The core accepts a time on a COMMENT (only the `render` CLI refuses it), so this record carries one and
+            # only the verdict check keeps it out of the fact.
+            "a COMMENT record carrying a time": (
+                [self.record_comment(verdict="COMMENT", approved_at=APPROVED_AT)], APPROVED_AT),
+            "an APPROVE written before #286": ([self.record_comment()], None),
         }
-        for name, comments in cases.items():
+        for name, (comments, recorded) in cases.items():
             with self.subTest(name):
-                self.assertIsNone(self.fact(comments=comments)[0]["approved_at"])
+                fact = self.fact(comments=comments)[0]
+                self.assertIsNone(fact["approved_at"])
+                if comments:
+                    self.assertEqual(fact["record"]["approved_at"], recorded)  # counted, with its own time
+                else:
+                    self.assertIsNone(fact["record"])
 
     def test_it_is_reported_before_any_check_fails(self):
         fact, _ = self.fact(head=self.recorded, comments=[self.record_comment(approved_at=APPROVED_AT)])
