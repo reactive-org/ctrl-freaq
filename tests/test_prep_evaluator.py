@@ -2528,8 +2528,9 @@ class CarryForwardFactTests(PrepEvaluatorSandboxTestCase):
         change(data)
         path.write_text(json.dumps(data), encoding="utf-8")
 
-    def _add_record(self, head, inputs, association="MEMBER"):
-        body = carry_forward.render_record(head, "APPROVE", "full", False, inputs)
+    def _add_record(self, head, inputs, association="MEMBER", approved_at=None):
+        merge = {"strategy": "squash", "subject": "fix: the widget (#88)", "body": "Fixes #42\n"} if approved_at else None
+        body = carry_forward.render_record(head, "APPROVE", "full", False, inputs, approved_at=approved_at, merge=merge)
 
         def mutate(fixtures):
             self._edit_json(fixtures / "view_88.json", lambda view: view["comments"].append({
@@ -2561,12 +2562,19 @@ class CarryForwardFactTests(PrepEvaluatorSandboxTestCase):
         first = self._run_mutated("prep_evaluator_happy_standard")
         fact = first["carry_forward"]
         self.assertEqual(fact["reason"], "no-record")
+        self.assertEqual(fact["reasons"], ["no-record"])  # #286
+        self.assertIsNone(fact["approved_at"])
         self.assertEqual(fact["inputs_issues"], [42])
         self.assertRegex(fact["inputs"], r"^[0-9a-f]{64}$")
 
-        second = self._run_mutated("prep_evaluator_happy_standard", self._add_record(recorded, fact["inputs"]))
+        second = self._run_mutated("prep_evaluator_happy_standard",
+                                   self._add_record(recorded, fact["inputs"], approved_at="2026-12-20T18:49:50Z"))
         fact = second["carry_forward"]
         self.assertTrue(fact["holds"], fact)
+        self.assertEqual(fact["reasons"], [])
+        self.assertEqual(fact["approved_at"], "2026-12-20T18:49:50Z")
+        self.assertEqual(fact["record"]["approved_at"], "2026-12-20T18:49:50Z")
+        self.assertEqual(fact["record"]["merge"]["strategy"], "squash")
         self.assertEqual(fact["recorded_head"], recorded)
         self.assertEqual([step["merge"] for step in fact["chain"]], [head])
         self.assertEqual(fact["record"]["comment_id"], 555)

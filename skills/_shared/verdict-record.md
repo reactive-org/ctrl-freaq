@@ -1,0 +1,122 @@
+# Verdict record — shared contract
+
+The **verdict record** is one PR comment marked `<!-- evaluator-verdict:v1 -->`. It records an APPROVE: the
+head it was reached at, how it was reached, when it was first approved and how the PR is to be merged. A later
+evaluation reads it to carry that verdict over a base-only update (`facts.carry_forward`, #255), and a skill
+that merges approved PRs reads what was approved and how to merge it. This file is the single source of truth
+for when a record is written, how it is replaced, which record counts and how it is voided. Every skill that
+writes or voids a record renders it. Today that is the evaluator, in
+[`../evaluator/references/base-update.md`](../evaluator/references/base-update.md) §5, which keeps the commands,
+where each flag's value comes from and when in its spine they run.
+
+## What it holds
+
+Its bytes are `carry_forward.py render`'s alone, and `carry_forward.parse_record` reads them back. No prompt
+writes, edits or restates a line of it. The fields, by name:
+
+- `Head` — the gated head the verdict was reached at, a full 40-hex SHA.
+- `Verdict` — `APPROVE`, or `COMMENT` once voided.
+- `Rigor` and `Full rules` — the rigor level the evaluation ran at and whether it ran on `full` rules.
+- `Inputs` — a digest of the issues and plans the verdict was judged against, or `none` when it can never be
+  carried.
+- `Carried from` — on a carried APPROVE, the head whose verdict it carried.
+- `Approved at` (#286) — when the PR was approved: ISO-8601 UTC, `Z`-suffixed, whole seconds.
+- `Merge` (#286) — the merge strategy the evaluator's S6 decided: `squash` or `merge`, or `rebase` only on S6's
+  clamp to what the repo allows. On `squash` the record also holds `Squash subject` (one line) and a
+  `squash-body` block (the squash commit's body, verbatim).
+- Up to three carried judgment files, each verbatim in its own block: the blast-radius judgment, the
+  out-of-plan triage and the plan-threads list.
+
+A record written before #286 has no `Approved at`, `Merge`, `Squash subject` or `squash-body`, and still parses,
+with `approved_at` and `merge` `null`. A record whose lines break their grammar does not parse, and reads as no
+record: nothing carries it and nothing merges on it.
+
+**An older reader.** A `carry_forward.py` from a release before #286 refuses any field label or block heading
+it does not know, so it reads a record carrying the #286 lines as no record. An evaluator on such a release
+never carries a newer record, and its COMMENT voids none, because with no counted record a COMMENT writes
+nothing (§ "Voiding").
+
+## When it is written
+
+**Every APPROVE writes one**, on every PR type: a carried APPROVE and an epic-integration PR's APPROVE included.
+It is written once the verdict is settled and the merge is decided, and **before S7's post timing**:
+
+- **after S5.5**, whose answers can still turn the verdict;
+- **after S6**, whose strategy, subject and body the record holds, after any confirmation S6 asked;
+- before S7's post timing, so a `base-moved` refresh at S7-gate step 1, which posts no review, still finds it.
+
+Nothing between S6 and S7's post timing can turn the verdict.
+
+## The approval time
+
+`Approved at` is a script fact on both sides. The prep reports `facts.carry_forward.approved_at`: the counted
+record's approval time when that record's verdict is `APPROVE`, otherwise `null` (no record, a `COMMENT` record,
+or an APPROVE written before #286). It is reported on every PR type, before any carry check. The writer passes it
+as `--approved-at` when it is non-null. When the flag is absent, `render` stamps the current UTC time.
+
+So the approval time is the first APPROVE's since the last void. Every later APPROVE that replaces a counted
+APPROVE keeps it, whether or not the verdict was carried. A void resets it, because a voided record never counts
+again (§ "Which record counts"). The writer never composes a time, and never decides in prose whether to keep
+one.
+
+**Read it from the latest full prep.** Always take the value from the session's latest full prep. After a base
+update, that is the full prep at the new head, which reads the record this session just posted. Passing the
+opening prep's `null` after this session posted a record would stamp a second, later time.
+
+## The recorded merge
+
+`--merge` is S6's strategy. On `squash`, the subject and the body reach `render` as files, never on a shell
+line: the subject is built from the PR title, and anyone who opens a PR writes the title. The writer stages the
+body and writes the one-line subject with the file-write tool. `render` strips one trailing newline from the
+subject file and refuses any other line break, and a blank subject. With `--verdict APPROVE`, `render` requires
+`--merge`. With `--verdict COMMENT`, it refuses `--merge`, `--approved-at` and the squash files. It requires the
+two squash files exactly when the strategy is `squash`. Each refusal is a usage error, so a record that would
+not parse is never written.
+
+## Replacing a record
+
+A new APPROVE record replaces the counted one: it is posted with `--delete-marker-id` set to the counted
+record's comment id, and `gh_persist.py` posts the new comment before it deletes the old one. Only a record
+this account wrote is ever replaced, and only when it has a REST comment id (`comment_id` non-null). The
+receipt's `comment_id` is the new record's. A second record survives when this account's delete failed, or
+when an APPROVE posted beside a record it could not replace. The newest-wins read below takes the later one
+either way.
+
+## Which record counts
+
+`carry_forward.find_record` counts one record per PR, and only one this account wrote:
+
+- written by this account (`author.login` is the viewer) **and** by a trusted author association (`OWNER`,
+  `MEMBER` or `COLLABORATOR`, `pipelib.trust`). The association is a further check, never the only one: anyone
+  can comment on a PR, and a record decides whether a whole evaluation and its security pass are skipped;
+- **never edited** (`includesCreatedEdit` false). An edit keeps the comment's author and `createdAt`, and anyone
+  with write access can edit another account's comment, so an edited body is no proof this account wrote it;
+- **parsing** (§ "What it holds");
+- the **newest by `createdAt`** of this account's trusted records. When that newest one is edited or does not
+  parse, no record counts: an older record never stands in for it.
+
+A marked comment by an untrusted author is counted in `facts.carry_forward.untrusted` (with a `MARKER_UNTRUSTED`
+notice), and one by another trusted login in `facts.carry_forward.other_account`. Neither is ever parsed.
+
+## Voiding
+
+**A COMMENT voids the record** whenever one is counted: the record the prep reported, or the record this
+session posted. That covers the evaluator's own COMMENT verdict and the operator's **Needs Revision** /
+**Reject** at S7-gate. The void renders a `COMMENT` record at the gated head with no blocks, no approval time and
+no merge, and **rewrites the counted record in place** with `gh_persist.py edit-comment`.
+
+That edit is what voids it. An edited record never counts again, so it is no longer the counted record, and
+the next APPROVE posts a fresh record beside it, which stamps a fresh approval time. A counted record whose
+comment id is `null` (its URL carried no `#issuecomment-` fragment) cannot be edited. The void then **posts the
+COMMENT record as a new comment** with no `--delete-marker-id`, and the newest-wins read takes it over the
+APPROVE. With no counted record, a COMMENT writes nothing. So an older APPROVE never outlives a later COMMENT
+on the same PR, carried or not. An epic-integration PR's record is replaced and voided the same way.
+
+## The `BODY_TOO_LONG` fallback
+
+When `gh_persist.py comment` returns a `BODY_TOO_LONG` decision (the carried blocks push the record past the
+per-comment cap), the writer handles it without a card. It re-renders with `--inputs none` and without the
+three block files, and posts that. **The fallback keeps the approval time and the recorded merge**: the same
+`--approved-at`, `--merge` and squash files, because what was approved, and how to merge it, still has to be
+read. The record still replaces the old one, but it can never be carried, so the next base update evaluates in
+full. A record missing its blocks would carry an S4 whose plan-threads list no later run can rebuild.

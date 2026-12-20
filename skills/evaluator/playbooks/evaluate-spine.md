@@ -220,7 +220,7 @@ finding (S4.5), as APPROVE counts it, unless its dismiss proposal waits on its t
 convention; `--request-changes` only on explicit user ask). When `HEALTH_OK == null` (skipped), proceed with the
 dimension-only verdict and carry `HEALTH_BODY` verbatim at the top of the review body.
 
-Once S5.5's answers have settled the verdict, and before S7's post timing, an APPROVE writes the `<!-- evaluator-verdict:v1 -->` verdict record and a COMMENT voids a counted one ([`base-update.md`](../references/base-update.md) §5). Compose the review body: `HEALTH_BODY`, the dimension-by-dimension assessment, then the `## DoD verification`
+Once S5.5's answers have settled the verdict and S6 has decided the merge (after any confirmation S6 asked), and before S7's post timing, an APPROVE writes the `<!-- evaluator-verdict:v1 -->` verdict record, which records S6's strategy, subject and body, and a COMMENT voids a counted one ([`base-update.md`](../references/base-update.md) §5). Compose the review body: `HEALTH_BODY`, the dimension-by-dimension assessment, then the `## DoD verification`
 and `## Security review` fragments when [`review-comment.md`](../references/review-comment.md) includes them.
 
 **Other gates** in this dimension (ask only when genuine): unresolved `/code-review` issues (`header: "Open
@@ -265,7 +265,7 @@ the PR title prefix, or issue labels when absent (bug/incomplete → `fix`; feat
 `feat`); **if the two disagree, confirm with the user** before composing. `<summary>` is the PR title
 stripped of an existing Conventional-Commits prefix **and** any trailing ` (#<n>)` (the double-suffix
 bug) before appending `(#<PR>)`. Body = the PR body's `## Summary` (or first paragraph) + `Fixes
-#<issue>` if not already present. Stage the body to `<facts.scratch>/squash-body.md`.
+#<issue>` if not already present. Stage the body to `<facts.scratch>/squash-body.md`, and write the composed subject, one line, to `<facts.scratch>/squash-subject.txt` with the file-write tool, never on a shell line — the PR title it is built from is anyone's text; the verdict record reads both ([`base-update.md`](../references/base-update.md) §5).
 
 **Merge-readiness flags** — surface these **alongside** the verdict, never let them block approval
 (code merit and merge-readiness are orthogonal; the verdict never consults `merge_guard`). From
