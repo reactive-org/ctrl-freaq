@@ -9,16 +9,23 @@ a script fact, never the model's: the evaluator would otherwise be judging a mer
 Two things live here:
 
 - **The verdict record** — one PR comment marked :data:`VERDICT_MARKER`, written by the evaluator at
-  every APPROVE (and rewritten in place to ``COMMENT`` when a later verdict voids it). Its bytes are
+  every APPROVE (save one too long for any comment, ``skills/_shared/verdict-record.md``) (and rewritten in place to ``COMMENT`` when a later verdict voids it). Its bytes are
   this module's alone: :func:`render_record`, reached through the ``render`` CLI, writes it and
   :func:`parse_record` reads it back. It names the head it was reached at, the verdict, the rigor it
-  ran at, a digest of the issues and plans it was judged against, and up to three of the judgment
-  files the next evaluation needs again (:data:`CARRIED_BLOCKS`), each verbatim in a fence.
+  ran at, a digest of the issues and plans it was judged against, up to three of the judgment
+  files the next evaluation needs again (:data:`CARRIED_BLOCKS`), each verbatim in a fence, and (#286) the
+  approval time and the merge the evaluator's S6 decided: ``Approved at`` (ISO-8601 UTC, ``Z``-suffixed, whole
+  seconds), ``Merge`` (one of :data:`MERGE_STRATEGIES`) and, on ``squash`` only, ``Squash subject`` plus the
+  ``squash-body`` block (:data:`MERGE_BLOCKS`). A record written before #286 has none of them and still parses,
+  with ``approved_at`` and ``merge`` ``None``. The contract — when the record is written, replaced, counted and
+  voided — is ``skills/_shared/verdict-record.md``.
 - **The fact** — :func:`build_carry_forward`, composed by ``prep_evaluator.py`` into
   ``facts.carry_forward``. It ``holds`` only when every commit between the recorded head and the
   current head is a clean merge of base commits that touch none of the PR's files (at the recorded head
   or the current one), no binding grounding doc and none of the doc catalogue's host files, and the record's inputs and rigor still match. Otherwise
-  ``reason`` names the first failing member of :data:`CARRY_REASONS`, in that order.
+  ``reasons`` lists every failing member of :data:`CARRY_REASONS`, in that order (#286), and ``reason`` is its first
+  entry — the member the checks named before ``reasons`` existed. ``approved_at`` is the counted APPROVE record's
+  approval time, which a later APPROVE that replaces it carries.
 
 **Whose record counts.** Only one this account wrote (``author.login == viewer``) whose author
 association is also trusted (``pipelib.trust``, #179): the association is a further check, never the
@@ -38,16 +45,23 @@ Usage::
 
     carry_forward.py render --head <sha> --verdict <APPROVE|COMMENT> --rigor <level> [--full-rules]
                             --inputs <hex|none> [--carried-from <sha>] [--judgment <path>]
-                            [--triage <path>] [--plan-threads <path>] --out <path>
+                            [--triage <path>] [--plan-threads <path>]
+                            [--approved-at <YYYY-MM-DDTHH:MM:SSZ>] [--merge <squash|merge|rebase>]
+                            [--squash-subject-file <path> --squash-body-file <path>] --out <path>
 
 ``render`` is always ``ok``; a malformed argument or an unreadable block file is a usage error
-(exit 2, no envelope), and a failed write of ``--out`` a hard failure (exit 1, stderr, no envelope).
+(exit 2, no envelope), and a failed write of ``--out`` a hard failure (exit 1, stderr, no envelope). With
+``--verdict APPROVE``, ``--merge`` is required and ``--approved-at``, when absent, is stamped with the current UTC
+time; with ``--verdict COMMENT``, ``--merge``, ``--approved-at`` and the squash files are refused. The two squash
+files are required exactly when ``--merge squash``; the subject file may end in one line feed (``\n``) and holds no
+other line break, a carriage return included. Each refusal is a usage error.
 """
 
 import argparse
 import json
 import re
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -58,6 +72,7 @@ from parse import RIGOR_LEVELS  # noqa: E402
 from pipelib import atomic, process, trust  # noqa: E402
 from pipelib.envelope import EXIT_OK, EXIT_USAGE_ERROR, emit_ok  # noqa: E402
 from pipelib.hashing import sha256_hex  # noqa: E402
+from pipelib.spill import spill_bytes  # noqa: E402
 
 VERDICT_MARKER = "<!-- evaluator-verdict:v1 -->"
 
@@ -68,7 +83,14 @@ VERDICTS = ("APPROVE", "COMMENT")
 # is not guaranteed to hold them. A closed set, in render order.
 CARRIED_BLOCKS = ("blast-radius-judgment", "out-of-plan-triage", "plan-threads")
 
-# Why the fact does not hold — a closed set, checked in this order; `reason` is the first that fails.
+# The merge the evaluator's S6 decided (#286), recorded for the merger: `rebase` only on S6's clamp.
+MERGE_STRATEGIES = ("squash", "merge", "rebase")
+
+# The record's blocks that are not carried judgment files: written after the carried blocks, never staged.
+MERGE_BLOCKS = ("squash-body",)
+
+# Why the fact does not hold — a closed set, in this order; `reasons` lists every one that fails, in this order,
+# and `reason` is the first.
 CARRY_REASONS = (
     "epic-integration",
     "no-record",
@@ -108,6 +130,9 @@ _COMMENT_ID_RE = re.compile(r"#issuecomment-(\d+)$")
 _FIELD_RE = re.compile(r"^- ([A-Za-z][A-Za-z ]*): (.*)$")
 _FENCE_RE = re.compile(r"^(`{3,})$")
 _BLOCK_HEADING_RE = re.compile(r"^### (.+)$")
+# ASCII digits only: `\d` matches every Unicode digit, and `strptime` accepts them, so a fullwidth time would pass.
+_APPROVED_AT_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
+_APPROVED_AT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 # Field label -> record key, in render order.
 _FIELDS = (
@@ -117,6 +142,9 @@ _FIELDS = (
     ("Full rules", "full_rules"),
     ("Inputs", "inputs"),
     ("Carried from", "carried_from"),
+    ("Approved at", "approved_at"),
+    ("Merge", "merge"),
+    ("Squash subject", "squash_subject"),
 )
 _REQUIRED = ("head", "verdict", "rigor", "full_rules", "inputs")
 
@@ -132,11 +160,71 @@ def _fence_for(text):
     return "`" * max(3, (max(runs) + 1) if runs else 3)
 
 
-def render_record(head, verdict, rigor, full_rules, inputs, carried_from=None, blocks=None):
+def valid_approved_at(value):
+    """Whether ``value`` is an approval time in the record's grammar: exactly ``YYYY-MM-DDTHH:MM:SSZ`` (UTC,
+    whole seconds) and a real date and time."""
+    if not isinstance(value, str) or not _APPROVED_AT_RE.match(value):
+        return False
+    try:
+        datetime.strptime(value, _APPROVED_AT_FORMAT)
+    except ValueError:
+        return False
+    return True
+
+
+def utc_now():
+    """The current UTC time in the record's ``Approved at`` grammar."""
+    return datetime.now(timezone.utc).strftime(_APPROVED_AT_FORMAT)
+
+
+def _subject_error(subject):
+    """Why ``subject`` is not a squash subject in the record's grammar, or ``None``: one line, not blank."""
+    if not isinstance(subject, str):
+        return "the squash subject must be a string, got %r" % (subject,)
+    if "\n" in subject or "\r" in subject:
+        return "the squash subject must be one line"
+    if not subject.strip():
+        return "the squash subject must not be blank"
+    return None
+
+
+def _merge_error(merge):
+    """Why ``merge`` (``{strategy, subject, body}``) is not a recorded merge in the record's grammar, or ``None``:
+    a strategy from :data:`MERGE_STRATEGIES`, a one-line subject and a body exactly when it is ``squash``."""
+    if not isinstance(merge, dict):
+        return "merge must be a dict with strategy, subject and body, got %r" % (merge,)
+    strategy, subject, body = merge.get("strategy"), merge.get("subject"), merge.get("body")
+    if strategy not in MERGE_STRATEGIES:
+        return "merge strategy must be one of %s, got %r" % ("/".join(MERGE_STRATEGIES), strategy)
+    if strategy != "squash":
+        if subject is not None or body is not None:
+            return "only a squash merge carries a subject and a body"
+        return None
+    if subject is None or body is None:
+        return "a squash merge needs both a subject and a body"
+    if not isinstance(body, str):
+        return "the squash body must be a string, got %r" % (body,)
+    return _subject_error(subject)
+
+
+def _fenced(name, text):
+    """The record lines of one block: blank line, ``### <name>``, a fence, the text, the same fence."""
+    if not text.endswith("\n"):
+        text += "\n"
+    fence = _fence_for(text)
+    return ["", "### %s" % name, fence, text + fence]
+
+
+def render_record(head, verdict, rigor, full_rules, inputs, carried_from=None, blocks=None,
+                  approved_at=None, merge=None):
     """The record body (str). ``blocks`` maps a :data:`CARRIED_BLOCKS` name to its file's text; each is
     written verbatim inside its own fence, in :data:`CARRIED_BLOCKS` order. A block that does not end in
     a newline gains one; that, and :func:`parse_record` reading CRLF line endings as LF, are the only changes
-    the round trip makes to it. Raises ``ValueError`` on a value
+    the round trip makes to it. ``approved_at`` (#286) is the approval time (:func:`valid_approved_at`);
+    ``merge`` the merge S6 decided, ``{strategy, subject, body}`` as :func:`parse_record` returns it — on
+    ``squash`` the subject is a field line and the body a ``squash-body`` block written after the carried
+    blocks, under the same fence rule. Either ``None`` writes no line, which is how a record written before
+    #286 reads. Raises ``ValueError`` on a value
     outside its grammar, so a record that would not parse is never rendered."""
     if not _SHA_RE.match(head or ""):
         raise ValueError("head must be a 40-character lowercase hex SHA, got %r" % head)
@@ -152,6 +240,12 @@ def render_record(head, verdict, rigor, full_rules, inputs, carried_from=None, b
     unknown = sorted(set(blocks) - set(CARRIED_BLOCKS))
     if unknown:
         raise ValueError("unknown block(s): %s" % ", ".join(unknown))
+    if approved_at is not None and not valid_approved_at(approved_at):
+        raise ValueError("approved_at must be YYYY-MM-DDTHH:MM:SSZ and a real UTC time, got %r" % (approved_at,))
+    if merge is not None:
+        error = _merge_error(merge)
+        if error:
+            raise ValueError(error)
     lines = [
         VERDICT_MARKER,
         _SENTENCE,
@@ -164,15 +258,17 @@ def render_record(head, verdict, rigor, full_rules, inputs, carried_from=None, b
     ]
     if carried_from is not None:
         lines.append("- Carried from: %s" % carried_from)
+    if approved_at is not None:
+        lines.append("- Approved at: %s" % approved_at)
+    if merge is not None:
+        lines.append("- Merge: %s" % merge["strategy"])
+        if merge["strategy"] == "squash":
+            lines.append("- Squash subject: %s" % merge["subject"])
     for name in CARRIED_BLOCKS:
-        if name not in blocks:
-            continue
-        text = blocks[name]
-        if not text.endswith("\n"):
-            text += "\n"
-        fence = _fence_for(text)
-        lines += ["", "### %s" % name, fence]
-        lines.append(text + fence)
+        if name in blocks:
+            lines += _fenced(name, blocks[name])
+    if merge is not None and merge["strategy"] == "squash":
+        lines += _fenced("squash-body", merge["body"])
     return "\n".join(lines) + "\n"
 
 
@@ -183,8 +279,15 @@ def parse_record(body):
     are ignored, and an edit that keeps the grammar (another valid SHA, a block removed) still parses — only this
     account's own comment counts as a record (:func:`find_record`), which is what keeps a stranger's edit out.
 
-    Returns ``{head, verdict, rigor, full_rules, inputs, carried_from, blocks}``: ``full_rules`` a bool,
-    ``carried_from`` ``None`` when absent, ``blocks`` a dict of the blocks present (name -> text)."""
+    The #286 lines fail closed the same way: an ``Approved at`` value that is not :func:`valid_approved_at`, a
+    ``Merge`` value outside :data:`MERGE_STRATEGIES`, ``squash`` missing its subject (or a blank one) or its
+    ``squash-body`` block, ``merge`` or ``rebase`` carrying either, or a subject or body with no ``Merge`` line.
+
+    Returns ``{head, verdict, rigor, full_rules, inputs, carried_from, blocks, approved_at, merge}``:
+    ``full_rules`` a bool, ``carried_from`` ``None`` when absent, ``blocks`` a dict of the :data:`CARRIED_BLOCKS`
+    present (name -> text), ``approved_at`` a str or ``None``, ``merge`` ``{strategy, subject, body}`` or ``None``
+    (``subject`` and ``body`` ``None`` unless the strategy is ``squash``). A record written before #286 has
+    ``approved_at`` and ``merge`` ``None``."""
     if not isinstance(body, str):
         return None
     lines = body.replace("\r\n", "\n").split("\n")
@@ -193,6 +296,7 @@ def parse_record(body):
     labels = dict(_FIELDS)
     fields = {}
     blocks = {}
+    merge_blocks = {}
     i = 1
     # The fields, with the one prose sentence and blank lines around them.
     while i < len(lines) and not lines[i].startswith("### "):
@@ -213,7 +317,14 @@ def parse_record(body):
             i += 1
             continue
         heading = _BLOCK_HEADING_RE.match(line)
-        if not heading or heading.group(1) not in CARRIED_BLOCKS or heading.group(1) in blocks:
+        name = heading.group(1) if heading else None
+        if name in CARRIED_BLOCKS:
+            target = blocks
+        elif name in MERGE_BLOCKS:
+            target = merge_blocks
+        else:
+            return None
+        if name in target:
             return None
         if i + 1 >= len(lines) or not _FENCE_RE.match(lines[i + 1]):
             return None
@@ -223,7 +334,7 @@ def parse_record(body):
             j += 1
         if j >= len(lines):
             return None
-        blocks[heading.group(1)] = "".join(text + "\n" for text in lines[i + 2:j])
+        target[name] = "".join(text + "\n" for text in lines[i + 2:j])
         i = j + 1
     if any(key not in fields for key in _REQUIRED):
         return None
@@ -236,6 +347,20 @@ def parse_record(body):
     carried_from = fields.get("carried_from")
     if carried_from is not None and not _SHA_RE.match(carried_from):
         return None
+    approved_at = fields.get("approved_at")
+    if approved_at is not None and not valid_approved_at(approved_at):
+        return None
+    strategy = fields.get("merge")
+    subject = fields.get("squash_subject")
+    body = merge_blocks.get("squash-body")
+    if strategy is None:
+        if subject is not None or body is not None:
+            return None
+        merge = None
+    else:
+        merge = {"strategy": strategy, "subject": subject, "body": body}
+        if _merge_error(merge):
+            return None
     return {
         "head": fields["head"],
         "verdict": fields["verdict"],
@@ -244,6 +369,8 @@ def parse_record(body):
         "inputs": fields["inputs"],
         "carried_from": carried_from,
         "blocks": blocks,
+        "approved_at": approved_at,
+        "merge": merge,
     }
 
 
@@ -423,6 +550,28 @@ def _stage_blocks(blocks, scratch_dir):
     return staged
 
 
+# The file a squash body too long to carry inline spills to: never `squash-body.md`, which S6 writes in the same dir.
+RECORDED_SQUASH_BODY = "recorded-squash-body.md"
+
+
+def _merge_fact(merge, scratch_dir):
+    """The fact's copy of a record's ``merge``: ``None`` and a non-squash merge as they are; a squash merge's body
+    through the spill rule (architecture.md §3) as ``body`` inline, or ``body_path`` under ``scratch_dir``
+    (:data:`RECORDED_SQUASH_BODY`), with ``body_bytes`` / ``body_mode`` — read it back with
+    ``pipelib.spill.read_section(merge, "body")``. The body is the PR author's ``## Summary``, so it never reaches the
+    envelope above the threshold. A stale spilled file is removed when this fact spills none."""
+    stale = Path(scratch_dir) / RECORDED_SQUASH_BODY
+    if merge is None or merge["strategy"] != "squash":
+        if stale.exists():
+            stale.unlink()
+        return dict(merge) if merge is not None else None
+    fact = {"strategy": "squash", "subject": merge["subject"]}
+    fact.update(spill_bytes(merge["body"].encode("utf-8"), "body", scratch_dir, filename=RECORDED_SQUASH_BODY))
+    if fact["body_mode"] != "path" and stale.exists():
+        stale.unlink()
+    return fact
+
+
 def _walk(git_dir, head_sha, recorded_head):
     """``[(commit, parents)]`` from ``head_sha`` back along first parents until the next one is
     ``recorded_head``, newest first; ``None`` when it is not reached within :data:`MAX_CHAIN` steps
@@ -441,43 +590,52 @@ def _walk(git_dir, head_sha, recorded_head):
 
 
 def _chain_reason(git_dir, base_ref, head_sha, recorded_head, binding_paths):
-    """``(reason | None, chain)`` for the commits between ``recorded_head`` and ``head_sha``: walk first,
-    then validate, each check over the whole chain before the next. Raises ``_GitFailure``."""
-    walk = _walk(git_dir, head_sha, recorded_head)
-    if walk is None:
-        return "not-on-chain", []
-    walk.reverse()  # oldest first
-    if any(len(parents) != 2 for _, parents in walk):
-        return "not-a-merge", []
-    chain = [{"merge": commit, "base_parent": parents[1]} for commit, parents in walk]
-    base_tip = _git(
-        git_dir, ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/%s^{commit}" % base_ref]
-    ).strip()
-    if not _SHA_RE.match(base_tip):
-        raise _GitFailure("the base's remote tip did not resolve")
-    for _commit, parents in walk:
-        if not _is_ancestor(git_dir, parents[1], base_tip):
-            return "parent-not-on-base", chain
-    for commit, parents in walk:
-        expected = _clean_merge_tree(git_dir, parents[0], parents[1])
-        if expected is None or expected != _tree(git_dir, commit):
-            return "resolved-conflict", chain
-    pr_paths, _merge_base, error = sensitive_paths.changed_paths_since(git_dir, base_tip, head=head_sha)
-    if error is not None:
-        raise _GitFailure(error)
-    sides = [_merge_sides(git_dir, parents[0], parents[1]) for _commit, parents in walk]
-    # The PR's files at the new head, and at the recorded head and every head between: a base commit that
-    # repeats the PR's change to a file (a cherry-pick) merges clean and drops that file out of the new head's
-    # set, so the new head alone would let the base's further edits to it through.
-    pr_files = set(pr_paths)
-    for pr_side, _base_side in sides:
-        pr_files |= pr_side
-    base_sides = [base_side for _pr_side, base_side in sides]
-    if any(_touches(paths, pr_files) for paths in base_sides):
-        return "base-touches-pr-file", chain
-    if any(_touches(paths, binding_paths) for paths in base_sides):
-        return "base-touches-grounding-doc", chain
-    return None, chain
+    """``(reasons, chain)`` for the commits between ``recorded_head`` and ``head_sha``: walk first, then validate.
+    ``not-on-chain`` and ``not-a-merge`` end the walk's later checks; ``parent-not-on-base``, ``resolved-conflict``,
+    ``base-touches-pr-file`` and ``base-touches-grounding-doc`` are each evaluated over the whole chain, whatever
+    the others found. A git failure adds ``history-unreadable`` and skips the checks not yet run. ``chain`` is
+    ``[]`` unless the walk completed and neither ``not-on-chain``, ``not-a-merge`` nor ``history-unreadable`` is
+    listed. Never raises a git failure."""
+    reasons = []
+    chain = []
+    try:
+        walk = _walk(git_dir, head_sha, recorded_head)
+        if walk is None:
+            return ["not-on-chain"], []
+        walk.reverse()  # oldest first
+        if any(len(parents) != 2 for _, parents in walk):
+            return ["not-a-merge"], []
+        chain = [{"merge": commit, "base_parent": parents[1]} for commit, parents in walk]
+        base_tip = _git(
+            git_dir, ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/%s^{commit}" % base_ref]
+        ).strip()
+        if not _SHA_RE.match(base_tip):
+            raise _GitFailure("the base's remote tip did not resolve")
+        if any(not _is_ancestor(git_dir, parents[1], base_tip) for _commit, parents in walk):
+            reasons.append("parent-not-on-base")
+        for commit, parents in walk:
+            expected = _clean_merge_tree(git_dir, parents[0], parents[1])
+            if expected is None or expected != _tree(git_dir, commit):
+                reasons.append("resolved-conflict")
+                break
+        pr_paths, _merge_base, error = sensitive_paths.changed_paths_since(git_dir, base_tip, head=head_sha)
+        if error is not None:
+            raise _GitFailure(error)
+        sides = [_merge_sides(git_dir, parents[0], parents[1]) for _commit, parents in walk]
+        # The PR's files at the new head, and at the recorded head and every head between: a base commit that
+        # repeats the PR's change to a file (a cherry-pick) merges clean and drops that file out of the new head's
+        # set, so the new head alone would let the base's further edits to it through.
+        pr_files = set(pr_paths)
+        for pr_side, _base_side in sides:
+            pr_files |= pr_side
+        base_sides = [base_side for _pr_side, base_side in sides]
+        if any(_touches(paths, pr_files) for paths in base_sides):
+            reasons.append("base-touches-pr-file")
+        if any(_touches(paths, binding_paths) for paths in base_sides):
+            reasons.append("base-touches-grounding-doc")
+    except (_GitFailure, UnicodeDecodeError, OSError):
+        return reasons + ["history-unreadable"], []
+    return reasons, chain
 
 
 def binding_paths_from(grounding_docs, hosts=(doc_catalogue.CATALOGUE_FILE,)):
@@ -508,23 +666,39 @@ def build_carry_forward(git_dir, base_ref, head_sha, pr_type, pr_number, comment
     whose ``HEAD`` the caller asserted is ``head_sha``; it never fetches.
 
     The record is looked up on every PR type before any other check, so an epic-integration PR's record
-    is still reported (and replaced or voided by the evaluator) though it is never carried. ``reason``
-    is ``None`` exactly when ``holds``. Any git failure reads ``history-unreadable``."""
+    is still reported (and replaced or voided by the evaluator) though it is never carried, and so is
+    ``approved_at``: the counted record's approval time when its verdict is ``APPROVE``, else ``None``.
+
+    ``reasons`` (#286) lists every failing :data:`CARRY_REASONS` member, in that order. The record checks
+    (``epic-integration``, ``no-record``, ``not-approve``, ``same-head``, ``no-inputs``) are each evaluated on
+    their own. The chain walk (:func:`_chain_reason`) runs only on a non-epic-integration PR with a counted
+    ``APPROVE`` record whose head is not ``head_sha``, so ``epic-integration`` and ``same-head`` stop only the
+    walk; any git failure there reads ``history-unreadable``. ``inputs-changed`` and ``rigor-raised`` run whenever
+    there is a counted ``APPROVE`` record, whatever the chain found. The ``record``'s squash body follows the spill
+    rule (:func:`_merge_fact`). ``reason`` is the list's first entry — the
+    member the checks named before the list existed — or ``None``, and ``holds`` is true exactly when the list is
+    empty: only then is ``security_skip`` set or a carried block staged."""
     record, untrusted, other = find_record(comments, viewer)
     notices = []
     note = trust.untrusted_notice(untrusted, VERDICT_MARKER, "PR #%s" % pr_number)
     if note:
         notices.append(note)
     inputs, inputs_issues = inputs_digest(issues)
+    approve = record is not None and record["verdict"] == "APPROVE"
+    merge_fact = _merge_fact(record["merge"] if record is not None else None, scratch_dir)
     fact = {
         "holds": False,
         "reason": None,
+        "reasons": [],
         "record": (
-            {key: record[key] for key in
-             ("comment_id", "url", "head", "verdict", "rigor", "full_rules", "inputs", "carried_from")}
+            dict({key: record[key] for key in
+                  ("comment_id", "url", "head", "verdict", "rigor", "full_rules", "inputs", "carried_from",
+                   "approved_at")},
+                 merge=merge_fact)
             if record is not None else None
         ),
         "recorded_head": record["head"] if record is not None else None,
+        "approved_at": record["approved_at"] if approve else None,
         "chain": [],
         "inputs": inputs,
         "inputs_issues": inputs_issues,
@@ -534,40 +708,39 @@ def build_carry_forward(git_dir, base_ref, head_sha, pr_type, pr_number, comment
         "other_account": other,
     }
 
-    def fail(reason, chain=None):
-        fact["reason"] = reason
-        if chain:
-            fact["chain"] = chain
-        return fact, notices
-
+    reasons = []
     if pr_type == "epic-integration":
-        return fail("epic-integration")
+        reasons.append("epic-integration")
     if record is None:
-        return fail("no-record")
-    if record["verdict"] != "APPROVE":
-        return fail("not-approve")
-    if record["head"] == head_sha:
-        return fail("same-head")
+        reasons.append("no-record")
+    elif record["verdict"] != "APPROVE":
+        reasons.append("not-approve")
+    if record is not None and record["head"] == head_sha:
+        reasons.append("same-head")
     if not inputs_issues:
-        return fail("no-inputs")
-    try:
-        reason, chain = _chain_reason(git_dir, base_ref, head_sha, record["head"], binding_paths)
-    except (_GitFailure, UnicodeDecodeError, OSError):
-        return fail("history-unreadable")
-    if reason is not None:
-        return fail(reason, chain)
-    if record["inputs"] == NO_INPUTS or record["inputs"] != inputs:
-        return fail("inputs-changed", chain)
-    level = (rigor_fact or {}).get("level")
-    if level not in RIGOR_LEVELS or _stricter(level, record["rigor"]):
-        return fail("rigor-raised", chain)
-    if (rigor_fact or {}).get("full_rules") and not record["full_rules"]:
-        return fail("rigor-raised", chain)
+        reasons.append("no-inputs")
+    chain = []
+    if approve and pr_type != "epic-integration" and record["head"] != head_sha:
+        chain_reasons, chain = _chain_reason(git_dir, base_ref, head_sha, record["head"], binding_paths)
+        reasons += chain_reasons
+    if approve:
+        if record["inputs"] == NO_INPUTS or record["inputs"] != inputs:
+            reasons.append("inputs-changed")
+        level = (rigor_fact or {}).get("level")
+        if (level not in RIGOR_LEVELS or _stricter(level, record["rigor"])
+                or ((rigor_fact or {}).get("full_rules") and not record["full_rules"])):
+            reasons.append("rigor-raised")
+
+    reasons = sorted(set(reasons), key=CARRY_REASONS.index)
+    fact["reasons"] = reasons
+    fact["reason"] = reasons[0] if reasons else None
+    fact["chain"] = chain
+    if reasons:
+        return fact, notices
 
     security = security or {}
     security_record = security.get("record") or {}
     fact["holds"] = True
-    fact["chain"] = chain
     fact["security_skip"] = bool(
         security.get("reviewed_sha") == record["head"]
         and self_review
@@ -594,6 +767,53 @@ def _inputs_arg(value):
     return value
 
 
+def _approved_at_arg(value):
+    if not valid_approved_at(value):
+        raise argparse.ArgumentTypeError("expected YYYY-MM-DDTHH:MM:SSZ, a real UTC time, got %r" % value)
+    return value
+
+
+def _read_text(parser, path, raw=False):
+    """``path``'s text, or a usage error. ``raw`` turns off newline translation, so a ``\r`` reaches the caller as the
+    shell's ``$(cat …)`` would read it."""
+    try:
+        with open(path, encoding="utf-8", newline="" if raw else None) as handle:
+            return handle.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        parser.error("cannot read %s: %s" % (path, exc))
+
+
+def _merge_from_args(parser, args):
+    """The recorded merge the arguments name (``None`` when none), after the CLI's pairing checks: APPROVE needs
+    ``--merge``; COMMENT takes no ``--merge``, ``--approved-at`` or squash file; the squash files come exactly with
+    ``--merge squash``. The subject file may end in one line feed and holds no other line break, a carriage
+    return included. Each refusal is a
+    ``parser.error`` (exit 2), so no ``ValueError`` from :func:`render_record` reaches here as a traceback."""
+    squash_files = args.squash_subject_file is not None or args.squash_body_file is not None
+    if args.verdict == "COMMENT":
+        if args.merge is not None or args.approved_at is not None or squash_files:
+            parser.error("--verdict COMMENT takes no --merge, --approved-at, --squash-subject-file or "
+                         "--squash-body-file")
+        return None
+    if args.merge is None:
+        parser.error("--verdict APPROVE requires --merge")
+    if args.merge != "squash":
+        if squash_files:
+            parser.error("--squash-subject-file and --squash-body-file come only with --merge squash")
+        return {"strategy": args.merge, "subject": None, "body": None}
+    if args.squash_subject_file is None or args.squash_body_file is None:
+        parser.error("--merge squash requires --squash-subject-file and --squash-body-file")
+    subject = _read_text(parser, args.squash_subject_file, raw=True)
+    # One trailing line feed only, what the merge line's `$(cat …)` strips: a CRLF leaves a `\r`, refused below.
+    if subject.endswith("\n"):
+        subject = subject[:-1]
+    error = _subject_error(subject)
+    if error:
+        parser.error("%s: %s" % (args.squash_subject_file, error))
+    body = _read_text(parser, args.squash_body_file)
+    return {"strategy": "squash", "subject": subject, "body": body}
+
+
 def main(argv):
     parser = argparse.ArgumentParser(prog="carry_forward.py", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="subcommand")
@@ -607,6 +827,11 @@ def main(argv):
     render.add_argument("--judgment", default=None, help="the blast-radius judgment file")
     render.add_argument("--triage", default=None, help="the out-of-plan triage file")
     render.add_argument("--plan-threads", default=None, help="the plan-threads file")
+    render.add_argument("--approved-at", type=_approved_at_arg, default=None,
+                        help="the approval time to carry; absent on an APPROVE, the current UTC time")
+    render.add_argument("--merge", choices=MERGE_STRATEGIES, default=None, help="the merge S6 decided")
+    render.add_argument("--squash-subject-file", default=None, help="the squash subject, one line")
+    render.add_argument("--squash-body-file", default=None, help="the squash body")
     render.add_argument("--out", required=True)
     if not argv:
         parser.print_usage(sys.stderr)
@@ -615,17 +840,18 @@ def main(argv):
     if args.subcommand != "render":
         parser.print_usage(sys.stderr)
         sys.exit(EXIT_USAGE_ERROR)
+    merge = _merge_from_args(parser, args)
+    approved_at = None
+    if args.verdict == "APPROVE":
+        approved_at = args.approved_at if args.approved_at is not None else utc_now()
     blocks = {}
     for name, path in (("blast-radius-judgment", args.judgment), ("out-of-plan-triage", args.triage),
                        ("plan-threads", args.plan_threads)):
         if path is None:
             continue
-        try:
-            blocks[name] = Path(path).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            parser.error("cannot read %s: %s" % (path, exc))
+        blocks[name] = _read_text(parser, path)
     body = render_record(args.head, args.verdict, args.rigor, args.full_rules, args.inputs,
-                         carried_from=args.carried_from, blocks=blocks)
+                         carried_from=args.carried_from, blocks=blocks, approved_at=approved_at, merge=merge)
     try:
         atomic.write_text(args.out, body, prefix=".verdict-record-")
     except OSError as exc:
@@ -639,6 +865,8 @@ def main(argv):
         "body_bytes": len(data),
         "body_sha256": sha256_hex(data),
         "blocks": [name for name in CARRIED_BLOCKS if name in blocks],
+        "approved_at": approved_at,
+        "merge": merge["strategy"] if merge is not None else None,
     })
     sys.exit(EXIT_OK)
 

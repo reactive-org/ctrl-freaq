@@ -143,18 +143,27 @@ full, as before:
 
 A carried verdict is the record's APPROVE only while every live gate passes; any of them can still make it COMMENT.
 When `holds` is `false` after an update, `facts.carry_forward.reason` says why (`not-a-merge`, `base-touches-pr-file`,
-`inputs-changed`, …) and the evaluation runs in full.
+`inputs-changed`, …) and the evaluation runs in full. `reason` is the first entry of `facts.carry_forward.reasons`, which
+lists every check that failed, in `carry_forward.CARRY_REASONS` order (#286).
 
 ## §5 The verdict record
 
-**Every APPROVE writes it** — on every PR type, a carried APPROVE and an epic-integration PR's included — after S5.5
-and **before S7's post timing**, so a `base-moved` refresh at S7-gate step 1, which posts no review, still finds it:
+The record's contract — what it holds, when it is written, the approval time and the recorded merge, how it is
+replaced, which record counts, how it is voided and the `BODY_TOO_LONG` fallback — is
+[`../../_shared/verdict-record.md`](../../_shared/verdict-record.md). This section keeps the evaluator's two
+commands, where each flag's value comes from, and when in the spine they run.
+
+**Every APPROVE writes it** (the shared file's "When it is written"), save one whose record even the fallback
+cannot post (the last bullet below) — on every PR type, a carried APPROVE and an
+epic-integration PR's included — after S5.5 and S6, and **before S7's post timing**:
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/scripts/carry_forward.py render --head <gated head> --verdict APPROVE \
   --rigor <facts.rigor.level> [--full-rules] --inputs <facts.carry_forward.inputs | none> \
   [--carried-from <facts.carry_forward.recorded_head>] [--judgment "<path>"] [--triage "<path>"] \
-  [--plan-threads "<path>"] --out "<facts.scratch>/verdict-record.md"
+  [--plan-threads "<path>"] [--approved-at <facts.carry_forward.approved_at>] --merge <S6's strategy> \
+  [--squash-subject-file "<facts.scratch>/squash-subject.txt" --squash-body-file "<facts.scratch>/squash-body.md"] \
+  --out "<facts.scratch>/verdict-record.md"
 ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py comment <owner/repo> pr <PR> "<facts.scratch>/verdict-record.md" \
   [--delete-marker-id <facts.carry_forward.record.comment_id>]
 ```
@@ -168,29 +177,32 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py comment <owner/repo> pr <PR> "<facts
   `<facts.scratch>/plan-threads.txt` — written by S4.6, or copied there from the carried ones (§4). Pass each one this
   session wrote or copied (never a file an earlier session left in the scratch dir), a carried APPROVE's included, so the next base update finds them again: without them `flags` takes no
   `--triage` and would re-cut or retire an accepted batch.
+- `--approved-at` when `facts.carry_forward.approved_at` is non-null, read from this session's latest full prep —
+  after a base update, the full prep at the new head (§3), never the opening prep's value; absent, `render` stamps
+  the current UTC time (the shared file's "The approval time").
+- `--merge` is S6's strategy (`squash` or `merge`, or `rebase` on its clamp); with `squash`, the two files S6 wrote:
+  the subject it composed and the body it staged (the shared file's "The recorded merge").
 - `--delete-marker-id` only when `facts.carry_forward.record` is set (its `comment_id` non-null): only this account's
   record is ever replaced. The receipt's `comment_id` is the new record's.
-- A `BODY_TOO_LONG` decision from `comment` — the blocks push the record past the per-comment cap — is handled here,
-  not on a card: re-render with `--inputs none` and without the three block files, and post that. The record still
-  replaces the old one, but it can never be carried, so the next base update evaluates in full: a record missing its
-  blocks would carry an S4 whose plan-threads list no later run can rebuild.
+- A `BODY_TOO_LONG` decision from `comment` takes the shared file's fallback, not a card: the same render with
+  `--inputs none` and without the three block files, keeping `--approved-at`, `--merge` and the squash files, then
+  the same `comment`. A second `BODY_TOO_LONG` (the squash body alone passes the cap) writes no record: void the
+  counted record, if any, with the COMMENT render below, and say in the review body that this APPROVE has no verdict
+  record (the shared file's "When the fallback is refused too").
 
-**A COMMENT voids the record** whenever one is counted — `facts.carry_forward.record`, or the record this session
-posted — whether the evaluator's own COMMENT verdict or the operator's **Needs Revision** / **Reject** at S7-gate.
-Render the same command with `--head <gated head> --verdict COMMENT` and no block files, then rewrite it in place:
+**A COMMENT voids the record** whenever one is counted (the shared file's "Voiding"): the evaluator's own COMMENT
+verdict, or the operator's **Needs Revision** / **Reject** at S7-gate. Render the same command with
+`--head <gated head> --verdict COMMENT` and no block files, `--approved-at`, `--merge` or squash files, then rewrite
+it in place:
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py edit-comment <owner/repo> <comment_id> "<facts.scratch>/verdict-record.md"
 ```
 
 `<comment_id>` is `facts.carry_forward.record.comment_id`, or the post receipt's `comment_id` for a record this
-session posted. A record anyone has edited — this void included — never counts again (`includesCreatedEdit`: an edit
-keeps the author, and write access can edit another account's comment), so it is no longer `facts.carry_forward.record`
-and the next APPROVE posts a fresh one beside it. A counted record whose `comment_id` is `null` (its URL carried no `#issuecomment-` fragment) cannot
-be edited: post the COMMENT record as a new comment instead (`gh_persist.py comment`, no `--delete-marker-id`), and
-the newest-wins read takes it over the APPROVE. With no counted record a COMMENT writes nothing. So an older APPROVE never outlives a later COMMENT
-on the same PR, carried or not. An epic-integration PR's record is replaced and voided the same way, and nothing
-reads it.
+session posted. When that id is `null`, post the COMMENT record with `gh_persist.py comment <owner/repo> pr <PR>
+"<facts.scratch>/verdict-record.md"` and no `--delete-marker-id` instead. With no counted record a COMMENT writes
+nothing.
 
 ## §6 What the summary and review say
 

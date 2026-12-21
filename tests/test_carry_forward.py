@@ -1,4 +1,4 @@
-"""Tests for scripts/carry_forward.py (#255): the evaluator's verdict record and the base-only-update
+"""Tests for scripts/carry_forward.py (#255, #286): the evaluator's verdict record and the base-only-update
 fact.
 
 The record half is pure (render / parse / find / digest). The fact half runs real git in a sandbox
@@ -20,6 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import carry_forward  # noqa: E402
+from pipelib import spill  # noqa: E402
 from tests.support import envelope_asserts, gitsandbox  # noqa: E402
 
 SCRIPT = REPO_ROOT / "scripts" / "carry_forward.py"
@@ -28,6 +29,9 @@ VIEWER = "pipeline-bot"
 HEAD_A = "a" * 40
 HEAD_B = "b" * 40
 DIGEST = "c" * 64
+APPROVED_AT = "2026-12-20T18:49:50Z"
+SQUASH = {"strategy": "squash", "subject": "feat(merger): record the merge (#286)",
+          "body": "Records the merge.\n\n```\na fence in the body\n```\n\nFixes #286\n"}
 
 
 def _comment(body, login=VIEWER, association="MEMBER", created="2026-12-01T00:00:00Z",
@@ -50,7 +54,90 @@ class RenderParseTests(unittest.TestCase):
         self.assertEqual(parsed, {
             "head": HEAD_A, "verdict": "APPROVE", "rigor": "medium", "full_rules": True,
             "inputs": DIGEST, "carried_from": HEAD_B, "blocks": blocks,
+            "approved_at": None, "merge": None,
         })
+
+    def test_the_approval_time_and_each_merge_strategy_round_trip(self):
+        blocks = {"plan-threads": "src/x.py:3 — built differently\n"}
+        for merge in (SQUASH, {"strategy": "merge", "subject": None, "body": None},
+                      {"strategy": "rebase", "subject": None, "body": None}):
+            with self.subTest(merge["strategy"]):
+                body = carry_forward.render_record(HEAD_A, "APPROVE", "full", False, DIGEST, blocks=blocks,
+                                                   approved_at=APPROVED_AT, merge=merge)
+                parsed = carry_forward.parse_record(body)
+                self.assertEqual(parsed["approved_at"], APPROVED_AT)
+                self.assertEqual(parsed["merge"], merge)
+                # The squash body is a record block, never a carried judgment file.
+                self.assertEqual(parsed["blocks"], blocks)
+
+    def test_the_squash_body_follows_the_carried_blocks_under_its_own_fence(self):
+        body = carry_forward.render_record(HEAD_A, "APPROVE", "full", False, DIGEST,
+                                           blocks={"plan-threads": "x\n"}, approved_at=APPROVED_AT, merge=SQUASH)
+        self.assertLess(body.index("### plan-threads"), body.index("### squash-body"))
+        self.assertIn("\n````\nRecords the merge.", body)  # one longer than the body's own fence
+        self.assertIn("- Approved at: %s\n- Merge: squash\n- Squash subject: %s\n" % (APPROVED_AT, SQUASH["subject"]),
+                      body)
+
+    def test_a_record_written_before_286_parses_with_no_approval_or_merge(self):
+        body = (carry_forward.VERDICT_MARKER + "\nThe evaluator's verdict.\n\n- Head: %s\n- Verdict: APPROVE\n"
+                "- Rigor: full\n- Full rules: no\n- Inputs: %s\n" % (HEAD_A, DIGEST))
+        parsed = carry_forward.parse_record(body)
+        self.assertIsNotNone(parsed)
+        self.assertIsNone(parsed["approved_at"])
+        self.assertIsNone(parsed["merge"])
+
+    def test_a_break_in_the_286_lines_reads_none(self):
+        good = carry_forward.render_record(HEAD_A, "APPROVE", "full", False, DIGEST,
+                                           approved_at=APPROVED_AT, merge=SQUASH)
+        plain = carry_forward.render_record(HEAD_A, "APPROVE", "full", False, DIGEST,
+                                            approved_at=APPROVED_AT, merge={"strategy": "merge"})
+        subject_line = "- Squash subject: %s\n" % SQUASH["subject"]
+        body_block = good[good.index("\n### squash-body"):]
+        bad = {
+            "a date with no Z": good.replace(APPROVED_AT, "2026-12-20T18:49:50"),
+            "fractional seconds": good.replace(APPROVED_AT, "2026-12-20T18:49:50.000Z"),
+            "an offset": good.replace(APPROVED_AT, "2026-12-20T18:49:50+00:00"),
+            "a date only": good.replace(APPROVED_AT, "2026-12-20"),
+            "not a real date": good.replace(APPROVED_AT, "2026-02-30T00:00:00Z"),
+            "not a real hour": good.replace(APPROVED_AT, "2026-12-20T24:00:00Z"),
+            "fullwidth digits": good.replace(APPROVED_AT, "\uff12\uff10\uff12\uff16-12-20T18:49:50Z"),
+            "an unknown strategy": plain.replace("- Merge: merge", "- Merge: fast-forward"),
+            "squash without its subject": good.replace(subject_line, ""),
+            "squash with a blank subject": good.replace(subject_line, "- Squash subject:    \n"),
+            "squash without its body": good.replace(body_block, "\n"),
+            "merge with a subject": plain.replace("- Merge: merge\n", "- Merge: merge\n" + subject_line),
+            "merge with a body": plain + body_block,
+            "rebase with a subject": plain.replace("- Merge: merge\n", "- Merge: rebase\n" + subject_line),
+            "a subject with no merge": plain.replace("- Merge: merge\n", subject_line),
+            "a body with no merge": plain.replace("- Merge: merge\n", "") + body_block,
+            "a duplicated merge": plain.replace("- Merge: merge\n", "- Merge: merge\n- Merge: merge\n"),
+            "a duplicated squash body": good + body_block,
+        }
+        self.assertIsNotNone(carry_forward.parse_record(good))
+        self.assertIsNotNone(carry_forward.parse_record(plain))
+        for name, body in bad.items():
+            with self.subTest(name):
+                self.assertNotIn(body, (good, plain))  # each case really edits the record
+                self.assertIsNone(carry_forward.parse_record(body))
+
+    def test_render_refuses_a_286_value_outside_its_grammar(self):
+        cases = {
+            "a bad time": {"approved_at": "2026-12-20 18:49:50"},
+            "an unreal time": {"approved_at": "2026-02-30T00:00:00Z"},
+            "fullwidth digits": {"approved_at": "\uff12\uff10\uff12\uff16-12-20T18:49:50Z"},
+            "a bad strategy": {"merge": {"strategy": "octopus"}},
+            "not a dict": {"merge": "squash"},
+            "squash without a body": {"merge": dict(SQUASH, body=None)},
+            "squash without a subject": {"merge": dict(SQUASH, subject=None)},
+            "a subject with a line feed": {"merge": dict(SQUASH, subject="one\ntwo")},
+            "a subject with a carriage return": {"merge": dict(SQUASH, subject="one\rtwo")},
+            "a blank subject": {"merge": dict(SQUASH, subject="   ")},
+            "merge with a subject": {"merge": {"strategy": "merge", "subject": "x", "body": None}},
+            "rebase with a body": {"merge": {"strategy": "rebase", "subject": None, "body": "x\n"}},
+        }
+        for name, kwargs in cases.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                carry_forward.render_record(HEAD_A, "APPROVE", "full", False, DIGEST, **kwargs)
 
     def test_a_block_holding_a_backtick_fence_round_trips_verbatim(self):
         text = "before\n```\ninner fence\n```\n````more````\nafter\n"
@@ -322,10 +409,19 @@ class _Sandbox(unittest.TestCase):
 
     # -- the call -----------------------------------------------------------------------------
     def record_comment(self, head=None, verdict="APPROVE", rigor="full", full_rules=False, inputs=None,
-                       blocks=None):
+                       blocks=None, approved_at=None, merge=None):
         body = carry_forward.render_record(head or self.recorded, verdict, rigor, full_rules,
-                                           inputs if inputs is not None else self.inputs, blocks=blocks)
+                                           inputs if inputs is not None else self.inputs, blocks=blocks,
+                                           approved_at=approved_at, merge=merge)
         return _comment(body)
+
+    def assertReasons(self, fact, expected):
+        """``reasons`` is exactly ``expected`` (in ``CARRY_REASONS`` order), ``reason`` its first entry, and
+        ``holds`` true exactly when it is empty (#286)."""
+        self.assertEqual(fact["reasons"], expected, fact)
+        self.assertEqual(fact["reason"], expected[0] if expected else None)
+        self.assertEqual(fact["holds"], not expected)
+        self.assertEqual(expected, sorted(expected, key=carry_forward.CARRY_REASONS.index))
 
     def fact(self, head=None, comments=None, issues=None, binding=None, rigor_fact=None, security=None,
              self_review=True, pr_type="standard"):
@@ -352,6 +448,7 @@ class BuildCarryForwardTests(_Sandbox):
         self.assertEqual(fact["inputs"], self.inputs)
         self.assertEqual(fact["inputs_issues"], [5])
         self.assertEqual(notices, [])
+        self.assertReasons(fact, [])
 
     def test_two_consecutive_base_updates_hold_as_a_two_step_chain(self):
         first = self.merge_base()
@@ -361,12 +458,16 @@ class BuildCarryForwardTests(_Sandbox):
         self.assertTrue(fact["holds"], fact)
         self.assertEqual([step["merge"] for step in fact["chain"]], [first, second])
         self.assertEqual(fact["chain"][1]["base_parent"], second_tip)
+        self.assertReasons(fact, [])
 
     def test_a_non_merge_commit_is_not_a_merge(self):
         self.merge_base()
         self.write("app2.py", "new\n")
         self.commit("a PR commit after the update")
         self.assertEqual(self.fact()[0]["reason"], "not-a-merge")
+        fact = self.fact()[0]
+        self.assertReasons(fact, ["not-a-merge"])
+        self.assertEqual(fact["chain"], [])
 
     def test_a_merge_whose_first_parent_is_the_base_is_not_on_chain(self):
         self.git("checkout", "-q", "-B", "reversed", "refs/remotes/origin/main")
@@ -374,6 +475,8 @@ class BuildCarryForwardTests(_Sandbox):
         fact, _ = self.fact()
         self.assertEqual(fact["reason"], "not-on-chain")
         self.assertFalse(fact["holds"])
+        self.assertReasons(fact, ["not-on-chain"])
+        self.assertEqual(fact["chain"], [])
 
     def test_a_second_parent_not_on_the_base_is_refused(self):
         self.git("checkout", "-q", "-B", "side", self.rev("refs/remotes/origin/main~1"))
@@ -383,6 +486,9 @@ class BuildCarryForwardTests(_Sandbox):
         self.git("checkout", "-q", "pr")
         self.git("merge", "-q", "--no-edit", "--no-ff", side)
         self.assertEqual(self.fact()[0]["reason"], "parent-not-on-base")
+        fact = self.fact()[0]
+        self.assertReasons(fact, ["parent-not-on-base", "base-touches-pr-file"])
+        self.assertEqual(len(fact["chain"]), 1)
 
     def test_a_hand_resolved_conflict_is_refused(self):
         self.write("shared.txt", "pr side\n")
@@ -397,6 +503,7 @@ class BuildCarryForwardTests(_Sandbox):
         self.git("commit", "-q", "--no-edit")
         fact, _ = self.fact(comments=[self.record_comment(head=recorded)])
         self.assertEqual(fact["reason"], "resolved-conflict")
+        self.assertReasons(fact, ["resolved-conflict", "base-touches-pr-file"])
 
     def test_an_edited_clean_merge_is_refused_too(self):
         self.git("merge", "-q", "--no-edit", "--no-ff", "--no-commit", self.rev("refs/remotes/origin/main"))
@@ -404,17 +511,20 @@ class BuildCarryForwardTests(_Sandbox):
         self.git("add", "app.py")
         self.git("commit", "-q", "--no-edit")
         self.assertEqual(self.fact()[0]["reason"], "resolved-conflict")
+        self.assertReasons(self.fact()[0], ["resolved-conflict"])
 
     def test_a_base_commit_touching_a_pr_file_is_refused(self):
         self.advance_base(None, None, edit=lambda: self.edit_line("app.py", 9, "line 10 (base)\n"))
         self.merge_base()
         self.assertEqual(self.fact()[0]["reason"], "base-touches-pr-file")
+        self.assertReasons(self.fact()[0], ["base-touches-pr-file"])
 
     def test_a_base_commit_touching_a_binding_doc_is_refused(self):
         self.advance_base("docs/prd.md", "# PRD v2\n")
         self.merge_base()
         fact, _ = self.fact(binding={"docs/README.md", "docs/prd.md"})
         self.assertEqual(fact["reason"], "base-touches-grounding-doc")
+        self.assertReasons(fact, ["base-touches-grounding-doc"])
 
     def test_a_base_commit_touching_a_dir_entry_member_is_refused(self):
         self.advance_base("docs/arch/new.md", "a new spoke\n")
@@ -466,6 +576,7 @@ class BuildCarryForwardTests(_Sandbox):
         changed = self.git("diff", "--name-only", "refs/remotes/origin/main", "HEAD").split()
         self.assertNotIn("app.py", changed)  # the new head's own set no longer names it
         self.assertEqual(self.fact()[0]["reason"], "base-touches-pr-file")
+        self.assertReasons(self.fact()[0], ["base-touches-pr-file"])
 
     def test_a_base_commit_touching_only_an_informative_doc_still_holds(self):
         self.advance_base("docs/notes.md", "notes v2\n")
@@ -475,24 +586,30 @@ class BuildCarryForwardTests(_Sandbox):
 
     def test_the_same_head_reads_same_head(self):
         self.assertEqual(self.fact(head=self.recorded)[0]["reason"], "same-head")
+        fact = self.fact(head=self.recorded)[0]
+        self.assertReasons(fact, ["same-head"])
+        self.assertEqual(fact["chain"], [])
 
     def test_an_empty_issue_set_reads_no_inputs(self):
         self.merge_base()
         fact, _ = self.fact(issues=[])
         self.assertEqual(fact["reason"], "no-inputs")
         self.assertEqual(fact["inputs"], "none")
+        self.assertReasons(fact, ["no-inputs", "inputs-changed"])
 
     def test_no_record_or_an_unparseable_one_reads_no_record(self):
         self.merge_base()
         self.assertEqual(self.fact(comments=[])[0]["reason"], "no-record")
         broken = _comment(carry_forward.VERDICT_MARKER + "\n- Head: nope\n")
         self.assertEqual(self.fact(comments=[broken])[0]["reason"], "no-record")
+        self.assertReasons(self.fact(comments=[])[0], ["no-record"])
 
     def test_a_comment_verdict_reads_not_approve(self):
         self.merge_base()
         fact, _ = self.fact(comments=[self.record_comment(verdict="COMMENT")])
         self.assertEqual(fact["reason"], "not-approve")
         self.assertEqual(fact["record"]["verdict"], "COMMENT")
+        self.assertReasons(fact, ["not-approve"])
 
     def test_a_missing_recorded_head_object_reads_history_unreadable(self):
         self.merge_base()
@@ -502,16 +619,21 @@ class BuildCarryForwardTests(_Sandbox):
         fact, _ = self.fact()
         self.assertEqual(fact["reason"], "history-unreadable")
         self.assertFalse(fact["holds"])
+        self.assertReasons(fact, ["history-unreadable"])
+        self.assertEqual(fact["chain"], [])
 
     def test_inputs_none_never_matches(self):
         self.merge_base()
         fact, _ = self.fact(comments=[self.record_comment(inputs="none")])
         self.assertEqual(fact["reason"], "inputs-changed")
+        self.assertReasons(fact, ["inputs-changed"])
+        self.assertEqual(len(fact["chain"]), 1)
 
     def test_changed_inputs_read_inputs_changed(self):
         self.merge_base()
         edited = [dict(self.issues[0], plan_body="plan five, revised")]
         self.assertEqual(self.fact(issues=edited)[0]["reason"], "inputs-changed")
+        self.assertReasons(self.fact(issues=edited)[0], ["inputs-changed"])
 
     def test_a_stricter_rigor_or_newly_full_rules_reads_rigor_raised(self):
         self.merge_base()
@@ -520,6 +642,7 @@ class BuildCarryForwardTests(_Sandbox):
         self.assertEqual(
             self.fact(rigor_fact={"level": "full", "full_rules": True})[0]["reason"], "rigor-raised")
         self.assertEqual(self.fact(rigor_fact={})[0]["reason"], "rigor-raised")  # unread level
+        self.assertReasons(self.fact(comments=medium)[0], ["rigor-raised"])
         # A level no stricter than the record's carries.
         self.assertTrue(self.fact(rigor_fact={"level": "medium", "full_rules": False})[0]["holds"])
 
@@ -581,10 +704,173 @@ class BuildCarryForwardTests(_Sandbox):
             fact, notices = self.fact(pr_type="epic-integration",
                                       comments=[self.record_comment(), stranger], issues=[])
         self.assertEqual(fact["reason"], "epic-integration")
+        # The record sits at the current head (the fixture never moved it) and the issue set is empty.
+        self.assertReasons(fact, ["epic-integration", "same-head", "no-inputs", "inputs-changed"])
         self.assertEqual(fact["record"]["comment_id"], 101)
         self.assertEqual(fact["record"]["head"], self.recorded)
         self.assertEqual(fact["untrusted"], 1)
         self.assertEqual(len(notices), 1)
+
+
+class CarryReasonsTests(_Sandbox):
+    """``reasons`` (#286): every failing ``CARRY_REASONS`` member, in that order, not only the first."""
+
+    def test_same_head_stops_only_the_walk(self):
+        edited = [dict(self.issues[0], plan_body="plan five, revised")]
+        fact, _ = self.fact(head=self.recorded, issues=edited)
+        self.assertReasons(fact, ["same-head", "inputs-changed"])
+        fact, _ = self.fact(head=self.recorded, comments=[self.record_comment(rigor="medium")])
+        self.assertReasons(fact, ["same-head", "rigor-raised"])
+        self.assertEqual(fact["chain"], [])
+
+    def test_the_record_checks_run_after_the_walk_stops(self):
+        self.merge_base()
+        self.write("app2.py", "new\n")
+        self.commit("a PR commit after the update")
+        edited = [dict(self.issues[0], plan_body="plan five, revised")]
+        fact, _ = self.fact(issues=edited)
+        self.assertReasons(fact, ["not-a-merge", "inputs-changed"])
+        self.assertEqual(fact["chain"], [])
+
+    def test_a_parent_off_the_base_and_a_resolved_conflict_are_both_listed(self):
+        self.git("checkout", "-q", "-B", "side", self.rev("refs/remotes/origin/main~1"))
+        self.write("side.txt", "side\n")
+        self.commit("not on the base")
+        side = self.rev("HEAD")
+        self.git("checkout", "-q", "pr")
+        self.git("merge", "-q", "--no-edit", "--no-ff", "--no-commit", side)
+        self.write("extra.txt", "made inside the merge\n")
+        self.git("add", "extra.txt")
+        self.git("commit", "-q", "--no-edit")
+        fact, _ = self.fact()
+        # The side branch's side.txt is also a path the PR now changes against the base tip.
+        self.assertReasons(fact, ["parent-not-on-base", "resolved-conflict", "base-touches-pr-file"])
+        self.assertEqual(len(fact["chain"]), 1)
+
+    def test_a_base_touching_a_pr_file_and_a_binding_doc_lists_both(self):
+        def edit():
+            self.edit_line("app.py", 9, "line 10 (base)\n")
+            self.write("docs/prd.md", "# PRD v2\n")
+        self.advance_base(None, None, edit=edit)
+        self.merge_base()
+        fact, _ = self.fact(binding={"docs/README.md", "docs/prd.md"})
+        self.assertReasons(fact, ["base-touches-pr-file", "base-touches-grounding-doc"])
+
+    def test_a_git_failure_still_lists_the_record_checks_and_empties_the_chain(self):
+        self.merge_base()
+        loose = self.dir / ".git" / "objects" / self.recorded[:2] / self.recorded[2:]
+        loose.unlink()
+        fact, _ = self.fact(comments=[self.record_comment(rigor="medium")])
+        self.assertReasons(fact, ["history-unreadable", "rigor-raised"])
+        self.assertEqual(fact["chain"], [])
+
+    def test_a_git_failure_after_a_chain_reason_keeps_both(self):
+        self.merge_base()
+
+        def failing(*args):
+            raise carry_forward._GitFailure("merge-tree failed")
+
+        # An ancestry check that finds the parent off the base, then a git failure in the next check.
+        with mock.patch.object(carry_forward, "_is_ancestor", return_value=False), \
+                mock.patch.object(carry_forward, "_clean_merge_tree", side_effect=failing):
+            fact, _ = self.fact()
+        self.assertReasons(fact, ["parent-not-on-base", "history-unreadable"])
+        self.assertEqual(fact["chain"], [])
+
+    def test_an_epic_integration_pr_lists_its_record_checks_and_runs_no_git(self):
+        with tempfile.TemporaryDirectory() as not_a_repo:
+            edited = [dict(self.issues[0], plan_body="plan five, revised")]
+            with mock.patch.object(carry_forward.process, "run", side_effect=AssertionError("git ran")):
+                no_record, _ = carry_forward.build_carry_forward(
+                    not_a_repo, "main", HEAD_B, "epic-integration", 9, [], VIEWER, self.issues,
+                    {"docs/README.md"}, {"level": "full", "full_rules": False}, {}, True, self.scratch)
+                changed, _ = carry_forward.build_carry_forward(
+                    not_a_repo, "main", HEAD_B, "epic-integration", 9,
+                    [self.record_comment(approved_at=APPROVED_AT)], VIEWER, edited,
+                    {"docs/README.md"}, {"level": "full", "full_rules": False}, {}, True, self.scratch)
+        self.assertReasons(no_record, ["epic-integration", "no-record"])
+        self.assertReasons(changed, ["epic-integration", "inputs-changed"])
+        self.assertEqual(changed["approved_at"], APPROVED_AT)
+
+    def test_no_record_and_no_inputs_are_both_listed(self):
+        self.merge_base()
+        self.assertReasons(self.fact(comments=[], issues=[])[0], ["no-record", "no-inputs"])
+
+    def test_no_partial_carry_when_only_a_later_check_fails(self):
+        self.merge_base()
+        blocks = {"blast-radius-judgment": "## Judgment\nverdict: hold\n"}
+        marked = {"reviewed_sha": self.recorded, "record": {"basis": "marker"}}
+        held, _ = self.fact(comments=[self.record_comment(blocks=blocks)], security=marked)
+        self.assertReasons(held, [])
+        self.assertTrue(held["security_skip"])
+        self.assertIsNotNone(held["carried"]["blast-radius-judgment"])
+        fact, _ = self.fact(comments=[self.record_comment(blocks=blocks, rigor="medium")], security=marked)
+        self.assertReasons(fact, ["rigor-raised"])
+        self.assertEqual(len(fact["chain"]), 1)  # the walk completed: its chain is still reported
+        self.assertFalse(fact["security_skip"])
+        self.assertEqual(fact["carried"], {name: None for name in carry_forward.CARRIED_BLOCKS})
+
+
+class ApprovedAtFactTests(_Sandbox):
+    """``facts.carry_forward.approved_at`` and the record's ``approved_at`` / ``merge`` (#286)."""
+
+    def test_the_counted_approves_time_and_merge_are_reported(self):
+        self.merge_base()
+        fact, _ = self.fact(comments=[self.record_comment(approved_at=APPROVED_AT, merge=SQUASH)])
+        self.assertTrue(fact["holds"], fact)
+        self.assertEqual(fact["approved_at"], APPROVED_AT)
+        self.assertEqual(fact["record"]["approved_at"], APPROVED_AT)
+        merge = fact["record"]["merge"]
+        self.assertEqual((merge["strategy"], merge["subject"]), ("squash", SQUASH["subject"]))
+        self.assertEqual(merge["body_mode"], "inline")
+        self.assertEqual(spill.read_section(merge, "body"), SQUASH["body"])
+
+    def test_a_long_squash_body_spills_to_a_file_and_never_sits_inline(self):
+        self.merge_base()
+        with mock.patch.dict(os.environ, {spill.THRESHOLD_ENV_VAR: "1"}):
+            fact, _ = self.fact(comments=[self.record_comment(approved_at=APPROVED_AT, merge=SQUASH)])
+        merge = fact["record"]["merge"]
+        self.assertEqual(merge["body_mode"], "path")
+        self.assertNotIn("body", merge)
+        self.assertTrue(merge["body_path"].endswith(carry_forward.RECORDED_SQUASH_BODY))
+        self.assertNotEqual(Path(merge["body_path"]).name, "squash-body.md")  # S6's own file in the same dir
+        self.assertEqual(Path(merge["body_path"]).read_text(encoding="utf-8"), SQUASH["body"])
+        self.assertEqual(merge["body_bytes"], len(SQUASH["body"].encode("utf-8")))
+        # A later fact that spills nothing removes the file, so no stale body outlives it.
+        self.fact(comments=[self.record_comment(approved_at=APPROVED_AT, merge={"strategy": "merge"})])
+        self.assertFalse(Path(merge["body_path"]).exists())
+
+    def test_a_merge_or_rebase_record_keeps_no_subject_or_body(self):
+        self.merge_base()
+        for strategy in ("merge", "rebase"):
+            with self.subTest(strategy):
+                fact, _ = self.fact(comments=[self.record_comment(approved_at=APPROVED_AT,
+                                                                  merge={"strategy": strategy})])
+                self.assertEqual(fact["record"]["merge"], {"strategy": strategy, "subject": None, "body": None})
+
+    def test_no_time_without_a_counted_approve(self):
+        self.merge_base()
+        cases = {
+            "no record": ([], None),
+            # The core accepts a time on a COMMENT (only the `render` CLI refuses it), so this record carries one and
+            # only the verdict check keeps it out of the fact.
+            "a COMMENT record carrying a time": (
+                [self.record_comment(verdict="COMMENT", approved_at=APPROVED_AT)], APPROVED_AT),
+            "an APPROVE written before #286": ([self.record_comment()], None),
+        }
+        for name, (comments, recorded) in cases.items():
+            with self.subTest(name):
+                fact = self.fact(comments=comments)[0]
+                self.assertIsNone(fact["approved_at"])
+                if comments:
+                    self.assertEqual(fact["record"]["approved_at"], recorded)  # counted, with its own time
+                else:
+                    self.assertIsNone(fact["record"])
+
+    def test_it_is_reported_before_any_check_fails(self):
+        fact, _ = self.fact(head=self.recorded, comments=[self.record_comment(approved_at=APPROVED_AT)])
+        self.assertReasons(fact, ["same-head"])
+        self.assertEqual(fact["approved_at"], APPROVED_AT)
 
 
 class RenderCliTests(unittest.TestCase):
@@ -599,7 +885,7 @@ class RenderCliTests(unittest.TestCase):
             out = Path(tmp) / "record.md"
             result = self._run(["render", "--head", HEAD_A, "--verdict", "APPROVE", "--rigor", "full",
                                 "--full-rules", "--inputs", DIGEST, "--carried-from", HEAD_B,
-                                "--judgment", str(judgment), "--out", str(out)])
+                                "--judgment", str(judgment), "--merge", "merge", "--out", str(out)])
             self.assertEqual(result.returncode, 0, msg=result.stderr)
             env = json.loads(result.stdout)
             envelope_asserts.assert_full_envelope_conformance(env)
@@ -609,12 +895,14 @@ class RenderCliTests(unittest.TestCase):
             self.assertEqual(parsed["carried_from"], HEAD_B)
             self.assertTrue(parsed["full_rules"])
             self.assertEqual(parsed["blocks"]["blast-radius-judgment"], "## Judgment\nverdict: hold\n")
+            self.assertEqual(parsed["merge"], {"strategy": "merge", "subject": None, "body": None})
+            self.assertEqual(env["merge"], "merge")
 
     def test_a_failed_write_is_a_hard_failure_not_a_usage_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "no-such-dir" / "record.md"
             result = self._run(["render", "--head", HEAD_A, "--verdict", "APPROVE", "--rigor", "full",
-                                "--inputs", "none", "--out", str(out)])
+                                "--inputs", "none", "--merge", "merge", "--out", str(out)])
             self.assertEqual(result.returncode, 1, msg=result.stdout + result.stderr)
             self.assertEqual(result.stdout.strip(), "")
             self.assertIn("cannot write", result.stderr)
@@ -622,12 +910,13 @@ class RenderCliTests(unittest.TestCase):
     def test_a_malformed_argument_is_a_usage_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = str(Path(tmp) / "record.md")
-            base = ["render", "--verdict", "APPROVE", "--rigor", "full", "--inputs", "none", "--out", out]
+            base = ["render", "--verdict", "APPROVE", "--rigor", "full", "--inputs", "none", "--merge", "merge",
+                    "--out", out]
             cases = {
                 "short head": base + ["--head", "abc"],
                 "no head": base,
                 "bad inputs": ["render", "--head", HEAD_A, "--verdict", "APPROVE", "--rigor", "full",
-                               "--inputs", "zz", "--out", out],
+                               "--inputs", "zz", "--merge", "merge", "--out", out],
                 "missing block file": base + ["--head", HEAD_A, "--triage", str(Path(tmp) / "nope.md")],
                 "no subcommand": [],
             }
@@ -637,6 +926,100 @@ class RenderCliTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 2, msg=result.stdout + result.stderr)
                     self.assertEqual(result.stdout.strip(), "")
             self.assertFalse(Path(out).exists())
+
+    def _files(self, tmp, subject="feat: record the merge (#286)\n", body="Body.\n\nFixes #286\n", name="squash"):
+        subject_file = Path(tmp) / ("%s-subject.txt" % name)
+        body_file = Path(tmp) / ("%s-body.md" % name)
+        subject_file.write_text(subject, encoding="utf-8")
+        body_file.write_text(body, encoding="utf-8")
+        return str(subject_file), str(body_file)
+
+    def test_the_merge_pairing_rules_are_usage_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = str(Path(tmp) / "record.md")
+            subject, body = self._files(tmp)
+            approve = ["render", "--head", HEAD_A, "--verdict", "APPROVE", "--rigor", "full", "--inputs", "none",
+                       "--out", out]
+            comment = ["render", "--head", HEAD_A, "--verdict", "COMMENT", "--rigor", "full", "--inputs", "none",
+                       "--out", out]
+            inner_break, _ = self._files(tmp, subject="one\ntwo\n", name="inner-break")
+            crlf_inner, _ = self._files(tmp, subject="one\rtwo", name="carriage-return")
+            blank, _ = self._files(tmp, subject="   \n", name="blank")
+            crlf, _ = self._files(tmp, subject="feat: one line (#286)\r\n", name="crlf")
+            cases = {
+                "APPROVE without --merge": approve,
+                "COMMENT with --merge": comment + ["--merge", "merge"],
+                "COMMENT with --approved-at": comment + ["--approved-at", APPROVED_AT],
+                "COMMENT with a squash subject file": comment + ["--squash-subject-file", subject],
+                "COMMENT with a squash body file": comment + ["--squash-body-file", body],
+                "squash without a subject file": approve + ["--merge", "squash", "--squash-body-file", body],
+                "squash without a body file": approve + ["--merge", "squash", "--squash-subject-file", subject],
+                "merge with squash files": approve + ["--merge", "merge", "--squash-subject-file", subject,
+                                                      "--squash-body-file", body],
+                "a subject with an inner line break": approve + ["--merge", "squash", "--squash-subject-file",
+                                                                 inner_break, "--squash-body-file", body],
+                "a subject with a carriage return": approve + ["--merge", "squash", "--squash-subject-file",
+                                                               crlf_inner, "--squash-body-file", body],
+                "a blank subject": approve + ["--merge", "squash", "--squash-subject-file", blank,
+                                              "--squash-body-file", body],
+                # The merge line's `$(cat …)` keeps a `\r`, so a CRLF subject would merge unlike the record.
+                "a subject ending in CRLF": approve + ["--merge", "squash", "--squash-subject-file", crlf,
+                                                       "--squash-body-file", body],
+                "an unreadable subject file": approve + ["--merge", "squash", "--squash-subject-file",
+                                                         str(Path(tmp) / "nope.txt"), "--squash-body-file", body],
+                "an unknown strategy": approve + ["--merge", "octopus"],
+                "a time with no Z": approve + ["--merge", "merge", "--approved-at", "2026-12-20T18:49:50"],
+                "a date only": approve + ["--merge", "merge", "--approved-at", "2026-12-20"],
+                "an unreal date": approve + ["--merge", "merge", "--approved-at", "2026-02-30T00:00:00Z"],
+                "fullwidth digits": approve + ["--merge", "merge", "--approved-at", "\uff12\uff10\uff12\uff16-12-20T18:49:50Z"],
+            }
+            for name, args in cases.items():
+                with self.subTest(name):
+                    result = self._run(args)
+                    self.assertEqual(result.returncode, 2, msg=result.stdout + result.stderr)
+                    self.assertEqual(result.stdout.strip(), "")
+                    self.assertNotIn("Traceback", result.stderr)
+            self.assertFalse(Path(out).exists())
+
+    def test_with_no_approved_at_the_current_utc_time_is_stamped(self):
+        from datetime import datetime, timezone
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "record.md"
+            before = datetime.now(timezone.utc).replace(microsecond=0)
+            result = self._run(["render", "--head", HEAD_A, "--verdict", "APPROVE", "--rigor", "full",
+                                "--inputs", "none", "--merge", "rebase", "--out", str(out)])
+            after = datetime.now(timezone.utc)
+            self.assertEqual(result.returncode, 0, msg=result.stderr)
+            stamped = carry_forward.parse_record(out.read_text(encoding="utf-8"))["approved_at"]
+            self.assertRegex(stamped, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+            when = datetime.strptime(stamped, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            self.assertTrue(before <= when <= after, (before, when, after))
+            self.assertEqual(json.loads(result.stdout)["approved_at"], stamped)
+
+    def test_a_given_approved_at_and_a_squash_are_written_as_given(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "record.md"
+            subject, body = self._files(tmp, subject="feat: record the merge (#286)\n",
+                                        body="Body with a fence:\n```\nx\n```\n")
+            result = self._run(["render", "--head", HEAD_A, "--verdict", "APPROVE", "--rigor", "full",
+                                "--inputs", DIGEST, "--approved-at", APPROVED_AT, "--merge", "squash",
+                                "--squash-subject-file", subject, "--squash-body-file", body, "--out", str(out)])
+            self.assertEqual(result.returncode, 0, msg=result.stderr)
+            parsed = carry_forward.parse_record(out.read_text(encoding="utf-8"))
+            self.assertEqual(parsed["approved_at"], APPROVED_AT)
+            self.assertEqual(parsed["merge"], {"strategy": "squash", "subject": "feat: record the merge (#286)",
+                                               "body": "Body with a fence:\n```\nx\n```\n"})
+            self.assertEqual(parsed["blocks"], {})
+
+    def test_a_comment_record_carries_no_time_or_merge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "record.md"
+            result = self._run(["render", "--head", HEAD_A, "--verdict", "COMMENT", "--rigor", "full",
+                                "--inputs", "none", "--out", str(out)])
+            self.assertEqual(result.returncode, 0, msg=result.stderr)
+            parsed = carry_forward.parse_record(out.read_text(encoding="utf-8"))
+            self.assertIsNone(parsed["approved_at"])
+            self.assertIsNone(parsed["merge"])
 
 
 if __name__ == "__main__":

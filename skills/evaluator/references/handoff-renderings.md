@@ -175,7 +175,7 @@ runs it themselves when the blocker clears, and GitHub refuses it if the head ha
 
 **Next:** clear the branch protection, then run the merge yourself:
 
-    gh pr merge 287 --repo owner/repo --squash --match-head-commit abc1234def5678abc1234def5678abc1234def56 --subject "feat: add CSV export (#287)" --body-file /tmp/gh-evaluator-287/squash-body.md --delete-branch
+    gh pr merge 287 --repo owner/repo --squash --match-head-commit abc1234def5678abc1234def5678abc1234def56 --subject "$(cat /tmp/gh-evaluator-287/squash-subject.txt)" --body-file /tmp/gh-evaluator-287/squash-body.md --delete-branch
 
 **Why:** the PR is approved on its merits but `mergeStateStatus == BLOCKED` — branch protection is holding the merge (a required check or review). Clear it (`gh pr view 287 --json mergeStateStatus`), then run the command above. `--match-head-commit` pins it to the head that was reviewed: if anyone pushes first, GitHub refuses the merge and the PR needs a fresh evaluation. No follow-up skill — once the merge lands, GitHub auto-closes the issue.
 ```

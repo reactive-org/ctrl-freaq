@@ -220,7 +220,7 @@ finding (S4.5), as APPROVE counts it, unless its dismiss proposal waits on its t
 convention; `--request-changes` only on explicit user ask). When `HEALTH_OK == null` (skipped), proceed with the
 dimension-only verdict and carry `HEALTH_BODY` verbatim at the top of the review body.
 
-Once S5.5's answers have settled the verdict, and before S7's post timing, an APPROVE writes the `<!-- evaluator-verdict:v1 -->` verdict record and a COMMENT voids a counted one ([`base-update.md`](../references/base-update.md) §5). Compose the review body: `HEALTH_BODY`, the dimension-by-dimension assessment, then the `## DoD verification`
+The verdict record waits for S5.5 and S6: S6's last step writes or voids it. Compose the review body: `HEALTH_BODY`, the dimension-by-dimension assessment, then the `## DoD verification`
 and `## Security review` fragments when [`review-comment.md`](../references/review-comment.md) includes them.
 
 **Other gates** in this dimension (ask only when genuine): unresolved `/code-review` issues (`header: "Open
@@ -265,14 +265,14 @@ the PR title prefix, or issue labels when absent (bug/incomplete → `fix`; feat
 `feat`); **if the two disagree, confirm with the user** before composing. `<summary>` is the PR title
 stripped of an existing Conventional-Commits prefix **and** any trailing ` (#<n>)` (the double-suffix
 bug) before appending `(#<PR>)`. Body = the PR body's `## Summary` (or first paragraph) + `Fixes
-#<issue>` if not already present. Stage the body to `<facts.scratch>/squash-body.md`.
+#<issue>` if not already present. Stage the body to `<facts.scratch>/squash-body.md`, and write the composed subject, one line, to `<facts.scratch>/squash-subject.txt` with the file-write tool, never on a shell line — the PR title it is built from is anyone's text; the verdict record reads both ([`base-update.md`](../references/base-update.md) §5).
 
 **Merge-readiness flags** — surface these **alongside** the verdict, never let them block approval
 (code merit and merge-readiness are orthogonal; the verdict never consults `merge_guard`). From
 `facts.merge_guard` / `pr.mergeStateStatus` / `reviewDecision` (also raised in `attention`):
 `merge_guard.base_moved` → "the base moved — a standard or story PR brings it in itself at the next check point ([`base-update.md`](../references/base-update.md) §1); an epic-integration PR skips as `base-moved` until the branch is
 updated and re-gated"; `DIRTY` → "conflicts — resolve before merging"; `BLOCKED` → "merge blocked by branch protection";
-`REVIEW_REQUIRED` owed to another reviewer → "approval will post, but merge may be gated."
+`REVIEW_REQUIRED` owed to another reviewer → "approval will post, but merge may be gated." **The verdict record.** Once S5.5's answers have settled the verdict and S6 has decided the merge (after any confirmation S6 asked), and before S7's post timing, an APPROVE writes the `<!-- evaluator-verdict:v1 -->` verdict record, which records S6's strategy, subject and body, and a COMMENT voids a counted one ([`base-update.md`](../references/base-update.md) §5). This runs on every verdict; a COMMENT's void needs no strategy.
 
 ## S7 — Merge-approval gate and merge
 
@@ -312,7 +312,7 @@ canonical state). The self-approval downgrade is the exception: it stays ready f
 2. **Ask** (`header: "Approve PR"`): the `question` names the PR and its `url`, a one-line verdict + strategy
    recap, and — when the opening prep's `forced_ask` (a refresh carries no `config`) — each of its `matches`
    pairs (or its `error`). Fixed option set: **Approve** (for epic-integration, split into **Approve (merge
-   commit)** / **Approve (squash)** to capture the mode); **Needs Revision**; **Reject**. A default step 1 set, else the run's verdict, is the card's recommendation: that option (on a split card, the Approve naming the recap's strategy) goes first, marked per [`../../_shared/asking-the-user.md`](../../_shared/asking-the-user.md) "Honest options", the rest in this order. The tool's "Other"
+   commit)** / **Approve (squash)** to capture the mode; the verdict record keeps S6's strategy whichever is picked, [`verdict-record.md`](../../_shared/verdict-record.md) "The recorded merge"); **Needs Revision**; **Reject**. A default step 1 set, else the run's verdict, is the card's recommendation: that option (on a split card, the Approve naming the recap's strategy) goes first, marked per [`../../_shared/asking-the-user.md`](../../_shared/asking-the-user.md) "Honest options", the rest in this order. The tool's "Other"
    covers "approve but merge manually later." The operator's decision is authoritative and may override the
    verdict. The polish ledger is already decided (S5.5); the card does not re-ask it.
 3. **Post the review as the operator's decision** — the deferred S7-post, with an operator-attribution
@@ -330,11 +330,11 @@ on the card — run `--refresh --gated-head <gated head>`. Stop if `state` isn't
 `dismissed` entry's `thread.confirmed` is not `true` (name it); a `base-moved` on a standard or story PR updates the base and goes on from S3 at the new head, never merging in this pass ([`base-update.md`](../references/base-update.md) §1–§3); go to S7-skip if `merge_guard.skip_reason` is set,
 `mergeStateStatus` is DIRTY/BLOCKED, or the operator deferred the merge; a refresh that failed is a stop, never a
 merge. Print the command so it's visible in the transcript, then run it. This is the merge executor — there is no
-`gh_persist.py` merge op, so the merge runs as a direct `gh pr merge`, pinned so GitHub refuses any head but the gated one:
+`gh_persist.py` merge op, so the merge runs as a direct `gh pr merge`, pinned so GitHub refuses any head but the gated one. The squash subject comes from the file S6 wrote — never typed on the line, since the PR title it is built from is anyone's text; an epic's **Approve (squash)** over S6's merge commit composes and writes both files first, as S6 says:
 ```bash
 # squash (standard / story / single-commit epic):
 gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <gated head> \
-  --subject "<composed subject>" --body-file "<facts.scratch>/squash-body.md" [--delete-branch]
+  --subject "$(cat "<facts.scratch>/squash-subject.txt")" --body-file "<facts.scratch>/squash-body.md" [--delete-branch]
 # merge commit (multi-commit epic-integration):
 gh pr merge <PR> --repo <owner/repo> --merge --match-head-commit <gated head> [--delete-branch]
 ```

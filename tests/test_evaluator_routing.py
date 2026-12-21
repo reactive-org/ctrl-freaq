@@ -42,6 +42,7 @@ SKILL_DIR = REPO_ROOT / "skills" / "evaluator"
 ROUTER = SKILL_DIR / "SKILL.md"
 PLAYBOOKS_DIR = SKILL_DIR / "playbooks"
 GH_PERSIST = SCRIPTS_DIR / "gh_persist.py"
+SHARED_VERDICT_RECORD = REPO_ROOT / "skills" / "_shared" / "verdict-record.md"
 
 sys.path.insert(0, str(SCRIPTS_DIR))
 
@@ -1166,21 +1167,47 @@ class BaseUpdateTests(unittest.TestCase):
         self.assertIn("with `Reviewed:` set to the new gated head", carried)
 
     def test_the_record_is_written_on_every_approve_before_s7_post_timing(self):
+        # #286: the command lines and their flag sources stay in §5; the rules live in the shared contract.
         record = self._section("## §5 The verdict record", "## §6 What the summary")
+        shared = " ".join(SHARED_VERDICT_RECORD.read_text(encoding="utf-8").split())
+        self.assertIn("[`../../_shared/verdict-record.md`](../../_shared/verdict-record.md)", record)
         self.assertIn("**Every APPROVE writes it**", record)
-        self.assertIn("**before S7's post timing**", record)
+        self.assertIn("**Every APPROVE writes one**", shared)
+        for text in (record, shared):
+            self.assertIn("**before S7's post timing**", text)
         self.assertIn("carry_forward.py render --head <gated head> --verdict APPROVE", record)
         self.assertIn("**`--inputs none`** when the issues the verdict was judged against are not exactly "
                       "`facts.carry_forward.inputs_issues`", record)
+        # #286: the render line records S6's merge and carries the counted approval time.
+        self.assertIn("[--approved-at <facts.carry_forward.approved_at>] --merge <S6's strategy>", record)
+        self.assertIn('[--squash-subject-file "<facts.scratch>/squash-subject.txt" '
+                      '--squash-body-file "<facts.scratch>/squash-body.md"]', record)
         # Validator 4's shape: every GitHub write goes through gh_persist.py.
         self.assertIn('gh_persist.py comment <owner/repo> pr <PR> "<facts.scratch>/verdict-record.md"', record)
         s5 = self.spine[self.spine.index("## S5 — Verdict"):self.spine.index("## S5.5 — Polish ledger")]
-        # The S5.5 answers can still turn the verdict, so the record waits for them (#255 R3.5).
-        self.assertIn("Once S5.5's answers have settled the verdict, and before S7's post timing, an APPROVE writes", s5)
+        s6 = self.spine[self.spine.index("## S6 — Merge strategy"):self.spine.index("## S7 — Merge-approval gate")]
+        # The S5.5 answers can still turn the verdict, so the record waits for them (#255 R3.5), and since #286
+        # it records S6's merge, so it waits for S6 too: S5 points at S6, whose last step writes it.
+        self.assertIn("The verdict record waits for S5.5 and S6: S6's last step writes or voids it", s5)
+        self.assertIn("Once S5.5's answers have settled the verdict and S6 has decided the merge (after any "
+                      "confirmation S6 asked), and before S7's post timing, an APPROVE writes", s6)
+        self.assertLess(s6.index("**Merge-readiness flags**"), s6.index("**The verdict record.**"))
+        gate = self.spine[self.spine.index("**S7-gate**"):self.spine.index("**S7-merge**")]
+        self.assertIn("the verdict record keeps S6's strategy whichever is picked", gate)
+        self.assertIn("write the composed subject, one line, to `<facts.scratch>/squash-subject.txt` with the "
+                      "file-write tool, never on a shell line", s6)
+        # The merge reads the subject from that file, so the PR title never reaches a shell line.
+        merge = self.spine[self.spine.index("**S7-merge**"):self.spine.index("**S7-skip**")]
+        self.assertIn('--subject "$(cat "<facts.scratch>/squash-subject.txt")"', merge)
+        self.assertNotIn('--subject "<composed subject>"', merge)
+        rendering = " ".join(self.RENDERINGS.read_text(encoding="utf-8").split())
+        self.assertIn('--subject "$(cat /tmp/gh-evaluator-287/squash-subject.txt)"', rendering)
         # A record too long for one comment is never carried: a carried S4 could not rebuild its plan-threads
-        # list (#255 R3.1).
-        self.assertIn("re-render with `--inputs none` and without the three block files", record)
-        self.assertIn("it can never be carried, so the next base update evaluates in full", record)
+        # list (#255 R3.1). The fallback keeps the approval time and the merge (#286).
+        self.assertIn("re-renders with `--inputs none` and without the three block files", shared)
+        self.assertIn("it can never be carried, so the next base update evaluates in full", shared)
+        self.assertIn("**The fallback keeps the approval time and the recorded merge**", shared)
+        self.assertIn("keeping `--approved-at`, `--merge` and the squash files", record)
 
     def test_the_carried_line_follows_the_fact_not_the_session(self):
         # A carry can hold on an opening prep with no update this session (#255 R3.10).
@@ -1201,8 +1228,14 @@ class BaseUpdateTests(unittest.TestCase):
         self.assertIn("**Needs Revision** / **Reject** at S7-gate", record)
         self.assertIn("gh_persist.py edit-comment <owner/repo> <comment_id>", record)
         self.assertIn("With no counted record a COMMENT writes nothing", record)
-        # A record with no REST id is superseded by a newer COMMENT record, never left standing (#255 R4.4).
-        self.assertIn("post the COMMENT record as a new comment instead", record)
+        # A record with no REST id is superseded by a newer COMMENT record, never left standing (#255 R4.4): the
+        # rule lives in the shared contract (#286), the command in §5.
+        shared = " ".join(SHARED_VERDICT_RECORD.read_text(encoding="utf-8").split())
+        self.assertIn("**posts the COMMENT record as a new comment** with no `--delete-marker-id`", shared)
+        self.assertIn("**A COMMENT voids the record** whenever one is counted", shared)
+        self.assertIn("With no counted record, a COMMENT writes nothing", shared)
+        self.assertIn("When that id is `null`, post the COMMENT record with `gh_persist.py comment <owner/repo> pr "
+                      "<PR> \"<facts.scratch>/verdict-record.md\"` and no `--delete-marker-id` instead", record)
         gate = self.spine[self.spine.index("**S7-gate**"):self.spine.index("**S7-merge**")]
         self.assertIn("Needs Revision / Reject → void the verdict record", gate)
 
