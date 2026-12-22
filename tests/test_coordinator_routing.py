@@ -33,7 +33,7 @@ BRIEF = SKILL_DIR / "references" / "stage-brief.md"
 
 # A new tool — no v1 counterpart, so no ≤half-v1 metric (prd §10's bar is a pipeline-stage bar).
 # Growth ceiling only, for the largest loaded set (router + spine + epic.md).
-LOADED_SET_CEILING = 260
+LOADED_SET_CEILING = 262
 
 
 def _iter_md(dir_path):
@@ -426,7 +426,7 @@ class ReviewSessionTests(unittest.TestCase):
                       "and `the evaluator of #<N> waits at its Threads card while you run", self.brief)
         self.assertNotIn("Review card", self.brief)
         # #264: the review walk prints each item's excerpt before its card and offers no "more".
-        review = self.brief[self.brief.index("## The review brief"):]
+        review = self.brief[self.brief.index("## The review brief"):self.brief.index("## The merger brief")]
         self.assertIn("— and the brief, each item's excerpt and captures, and any block the card relies on, print in "
                       "the same message as the card.", review)
         self.assertNotIn('and the evidence for "more", print in', review)
@@ -439,6 +439,70 @@ class ReviewSessionTests(unittest.TestCase):
         self.assertIn('Any other card no thread owns keeps "more", so its evidence for "more" prints in the same '
                       'message too.', review)
         self.assertIn("its end wakes no §2–§3 check: it writes no handoff", self.spine)
+
+
+class MergerSessionTests(unittest.TestCase):
+    """#287: an approved PR into the default branch is offered to the merger, a standalone tool the coordinator starts
+    like a review session — no stage, its own brief, and its end read from the facts."""
+
+    def setUp(self):
+        self.router = _flat(ROUTER.read_text(encoding="utf-8"))
+        spine = _flat((PLAYBOOKS_DIR / SPINE).read_text(encoding="utf-8"))
+        self.spine = spine
+        self.merger = spine[spine.index("**While a merger runs**"):]
+        self.raw_brief = BRIEF.read_text(encoding="utf-8")
+        self.raw_brief = self.raw_brief[self.raw_brief.index("## The merger brief"):]
+        self.brief = _flat(self.raw_brief)
+
+    def test_an_approved_pr_is_never_a_fresh_evaluators(self):
+        self.assertIn("**The merger**, from the project root, when the PR is approved and into the default branch "
+                      "(#287; spine §6): never a fresh evaluator there. Else **the evaluator**", self.router)
+        self.assertNotIn("approved", prep_coordinator.STAGES)
+        for name in ROUTABLE:
+            playbook = _flat((PLAYBOOKS_DIR / name).read_text(encoding="utf-8"))
+            self.assertIn("the evaluator, then the merger)", playbook, name)
+        self.assertIn("A story's PR is merged by its evaluator, so a story never reaches the merger.",
+                      _flat((PLAYBOOKS_DIR / "single.md").read_text(encoding="utf-8")))
+
+    def test_the_brief_can_start_it(self):
+        head = (ROUTER.parent.parent / "merger" / "SKILL.md").read_text(encoding="utf-8").split("\n---", 1)[0]
+        self.assertNotIn("disable-model-invocation", head)
+        self.assertIn('(a merger: its "The merger brief")', self.spine)
+
+    def test_it_holds_the_issue_the_close_and_the_archive_point(self):
+        self.assertIn("start no stage and no review for that issue while it runs", self.router)
+        self.assertIn("and no merger is running for its PR (it works in that worktree from the root)", self.router)
+        self.assertIn("and its merger sessions — only when no session this run started waits on the operator", self.router)
+        self.assertIn("start nothing for that issue and close nothing there until it ends", self.merger)
+
+    def test_its_end_is_read_from_the_facts(self):
+        self.assertIn("its end wakes §1, then this instead of §2–§3", self.merger)
+        self.assertIn("the facts say where the PR stands, and win where the two differ", self.merger)
+        # Each place a run can leave a PR, with what comes next.
+        for state in ("**Merged** → the close (§4)", "**Back in draft** → the resolver `next` names",
+                      "**Ready, no longer approved** → the evaluator", "**Still approved, not merged** → nothing was lost"):
+            self.assertIn(state, self.merger)
+        # A PR that cannot pass yet is not sent straight back into the loop it came from.
+        self.assertIn("a `Your step` card for it comes before the start, with `Start anyway`", self.merger)
+        self.assertIn("passed over, a `Your step` card with what the summary says clears it", self.merger)
+        self.assertIn("(after a merger run that left its PR approved, §6 comes first)", self.spine)
+        # A merged PR whose slices or findings were never dealt with is finished before its worktree closes.
+        self.assertIn("offer `/ctrl-freaq:merger #<PR>` in `routes.merger` once more: on a merged PR it does only that",
+                      self.merger)
+
+    def test_a_held_target_is_the_mergers_own_card(self):
+        self.assertIn("**Wait** on a target another merger holds", self.merger)
+        self.assertIn("Never take over a held target yourself: that answer is on the merger's own card.", self.merger)
+
+    def test_the_merger_brief(self):
+        self.assertEqual(set(re.findall(r"<<([a-z_]+)>>", self.raw_brief)),
+                         {"command", "folder", "number", "approval", "voice_path", "contract_path"})
+        for literal in ("not a pipeline stage", "Merge only the PR the command names",
+                        'which opens with "merger · #<<number>> · <step>"',
+                        "send your plain summary to the coordinator verbatim, as one message",
+                        "The coordinator's address is the sender of the first message you receive",
+                        "Start no session, open or close no worktree, and evaluate nothing"):
+            self.assertIn(literal, self.brief)
 
 
 class StackAgnosticTests(unittest.TestCase):

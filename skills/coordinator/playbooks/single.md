@@ -8,7 +8,7 @@ deliverable slices (its slices are phases on its one branch, not separate loops)
 
 ```
 needs-plan ─▶ needs-workspace ─▶ resolving (re-entered after each session that ends before the last phase)
-   ─▶ pr-ready ─▶ merged-needs-close ─▶ terminal
+   ─▶ pr-ready (the evaluator, then the merger) ─▶ merged-needs-close ─▶ terminal
 ```
 
 Prep derives every arrow; this list is for telling the operator where the run is, never for
@@ -30,6 +30,9 @@ choosing a stage yourself.
   phase, and the stage becomes `pr-ready`.
 - **A soft-reject** flips the PR back to draft with every phase ticked — `resolving` again, as a
   revision run. A re-plan the evaluator asks for arrives only in its handoff (spine §3).
+- **The merge** (#287). A PR into the default branch ends its evaluation approved, not merged: the stage stays
+  `pr-ready` and `next` becomes `/ctrl-freaq:merger #<PR>` from the project root, which merges this issue's PR and
+  no other (spine §6). A story's PR is merged by its evaluator, so a story never reaches the merger.
 - **Research, slicing and design** are detours the planner asks for in its handoff (planner → researcher,
   planner → slicer, planner → designer); they come back to the planner (spine §3).
 

@@ -208,7 +208,9 @@ waits for it, each update gets its own and none is held (`review owed:` retired 
 resolver ends with the resolver its next step again, that restart's button carries every highlight review of the issue
 not yet started, never advising the operator to hold the resolver for one (coordinate-spine §4) — while the
 evaluator's review runs beside its waiting card and holds that issue's next stage. Either counts for the close guard
-and the archive point, and gets its own brief (`stage-brief.md` "The review brief"). A planner handoff that names `/ctrl-freaq:designer` is a re-route the
+and the archive point, and gets its own brief (`stage-brief.md` "The review brief"). A ready PR into the default branch whose verdict record approves it
+(`unit.pr.approved` / `epic.integration.approved`, through `carry_forward.approved_record`, #287) stays at `pr-ready` with the merger
+as its `next`, from the project root (`routes.merger`): no stage either, with its own brief, and nothing starts for that issue while it runs. A planner handoff that names `/ctrl-freaq:designer` is a re-route the
 relay carries, like the researcher's: the coordinator starts the designer in `routes.designer` (#205) — the
 unit's own worktree when one is open, else the project root, never the epic worktree. When the
 `<!-- ui-prototype -->` block puts the prototype on the issue's branch, the planner's handoff names
@@ -300,8 +302,8 @@ decomposition. The stage/tool split is load-bearing, not cosmetic:
   session-per-skill is the deliberate context-isolation choice, and the handoff's `Why:` line is
   the load-bearing carrier of *why* the regression happened. Only the operator-invoked
   `coordinator` may start a stage session, on the operator's word, each in its own fresh session
-  (architecture.md §12; a stage never does) — and, on the operator's click, a review session (#172),
-  which is not a stage.
+  (architecture.md §12; a stage never does) — and, on the operator's click, a review session (#172) or a merger session (#287),
+  neither of them a stage.
 - A standalone tool runs only on explicit invocation, is report-then-apply (nothing changes without
   the operator seeing the proposal), and ends with a **plain summary**, not a handoff. Tools that
   edit tracked files (`setup`, `question-sweep`, `doc-reviewer`) stage edits in a workspace and

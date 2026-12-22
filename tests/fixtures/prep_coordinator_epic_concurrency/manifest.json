@@ -254,5 +254,17 @@
         ],
         "stdout_file": "board_history.json",
         "exit_code": 0
+    },
+    {
+        "argv": [
+            "pr",
+            "view",
+            "160",
+            "--repo",
+            "octo/widgets",
+            "--json",
+            "number,title,body,state,isDraft,author,baseRefName,headRefName,commits,additions,deletions,changedFiles,closingIssuesReferences,comments,reviews,latestReviews,reviewDecision,mergeStateStatus,mergeable,statusCheckRollup,headRefOid,url,labels"
+        ],
+        "stdout_file": "pr_view_160.json"
     }
 ]
