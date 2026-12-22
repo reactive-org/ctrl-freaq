@@ -1911,6 +1911,10 @@ class RefreshModeTests(unittest.TestCase):
         self.assertEqual([item for item in envelope["attention"] if "catalogue" in item], [])
         # #255: the base-only-update fact reads the checkout's history, so a refresh never computes it.
         self.assertIsNone(envelope["carry_forward"])
+        # #287: the router names each of these as a full prep's alone; `root.path` is wherever the refresh ran.
+        self.assertIsNone(envelope["rigor"])
+        self.assertIsNone(envelope["catalogue_check"])
+        self.assertEqual(envelope["root"]["path"], str(Path(outside_any_repo).resolve()))
 
     def test_refresh_still_re_derives_ci_and_health_cache(self):
         result = self._run(

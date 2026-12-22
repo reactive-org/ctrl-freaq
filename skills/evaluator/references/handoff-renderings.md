@@ -7,7 +7,7 @@ against the rubric, then emit the matching shape, filling the snapshot from the 
 run's results (the review verdict, the cache comment's SHA, the merge command's outcome).
 Next-command skills are namespaced `/ctrl-freaq:<name>` (`planner`, `resolver`, `slicer`,
 `evaluator`, `merger`, `workspace-open`, `workspace-close`). **`Workspace:` lines** (v3's "start the next session
-here" carrier) substitute `<workspace-path>` from `facts.workspace.path`; the two story-merge
+here" carrier) substitute `<workspace-path>` from `facts.workspace.path` and the project root from `facts.root.path`, both the latest full prep's (SKILL.md §1): the last prep before a handoff is usually a `--refresh`, which carries no `workspace` and whose `root.path` is this PR's worktree; the two story-merge
 forward routes instead name the **parent epic's** worktree (`.worktrees/epic/<N>-<slug>` under
 the project root — the next session grounds/integrates on the epic branch; tell the operator to
 open it with `/ctrl-freaq:workspace-open <epic>` if absent). The worked standard-terminal

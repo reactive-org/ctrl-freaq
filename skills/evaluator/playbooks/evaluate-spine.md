@@ -6,7 +6,7 @@ the threads' post, the threads gate and the verdict waiting for its CI join. PR-
 (`pr_type`, `merged_by`, `base_ref`, escalation, `config.merge_policy`), never branches — the post-merge *actions* that differ live
 in the routed playbook (`standard.md` / `story.md` / `epic-integration.md`), which reads this spine first, then continues.
 
-All facts named below come from the prep facts block (SKILL.md §1). All GitHub writes go through
+All facts named below come from the prep facts block (SKILL.md §1, which also says which facts a later `--refresh` never replaces). All GitHub writes go through
 `${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py` with a staged body path (SKILL.md §3). The run scratch
 dir is `facts.scratch`.
 

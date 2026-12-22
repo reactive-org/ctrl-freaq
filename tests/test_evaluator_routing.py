@@ -1190,6 +1190,22 @@ class DefaultBranchSplitTests(unittest.TestCase):
             if "gh pr merge" in shape or "skipped (base-moved)" in shape:
                 self.assertNotIn("base main", shape)
 
+    def test_a_refresh_never_answers_for_what_only_a_full_prep_reads(self):
+        # Review of phase 4: the record and the void now follow a `--refresh`, which reports `carry_forward` and `rigor`
+        # null. Read as answers, they write an uncarriable approval, or leave an older approval standing.
+        router = self._flat(ROUTER)
+        rule = _between(router, "**A refresh reads GitHub, never the checkout.**", "Every other fact is the newest")
+        for fact in ("rigor", "carry_forward", "config", "workspace", "grounding_docs", "catalogue_check", "design.block",
+                     "design.fidelity", "epic", "root.path"):
+            self.assertIn("`%s`" % fact, rule)
+        record = _between(self._flat(self.REFS / "base-update.md"), "## §5 The verdict record", "## §6 What the summary")
+        self.assertIn("value in this section and §6 is the latest full prep's**", record)
+        self.assertIn('never "no counted record"', record)
+        # A record this session posted replaced the one the full prep reported, so the receipt's id comes first.
+        self.assertIn("is the post receipt's `comment_id` when this session posted a record since its latest full prep, "
+                      "else `facts.carry_forward.record.comment_id`", record)
+        self.assertIn("both the latest full prep's (SKILL.md §1)", self._flat(self.REFS / "handoff-renderings.md"))
+
     def test_the_router_names_the_fact_and_the_merger(self):
         router = self._flat(ROUTER)
         self.assertIn("`merged_by` (#287: which skill merges this PR", router)

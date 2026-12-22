@@ -189,6 +189,11 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py comment <owner/repo> pr <PR> "<facts
   [--delete-marker-id <facts.carry_forward.record.comment_id>]
 ```
 
+**Every `facts.rigor` and `facts.carry_forward` value in this section and §6 is the latest full prep's** (SKILL.md §1):
+after a base update, the full prep at the new head (§3), never an earlier one. The `--refresh` just before the record or
+the void reports both `null`. That `null` is never `--inputs none`, never "no counted record", and never S7's
+`Inputs: none` stop.
+
 - `--full-rules` when `facts.rigor.full_rules`.
 - **`--inputs none`** when the issues the verdict was judged against are not exactly
   `facts.carry_forward.inputs_issues` — the S2 `Issue link` card answered **Intentionally standalone** or named
@@ -198,8 +203,7 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py comment <owner/repo> pr <PR> "<facts
   `<facts.scratch>/plan-threads.txt` — written by S4.6, or copied there from the carried ones (§4). Pass each one this
   session wrote or copied (never a file an earlier session left in the scratch dir), a carried APPROVE's included, so the next base update finds them again: without them `flags` takes no
   `--triage` and would re-cut or retire an accepted batch.
-- `--approved-at` when `facts.carry_forward.approved_at` is non-null, read from this session's latest full prep —
-  after a base update, the full prep at the new head (§3), never the opening prep's value; absent, `render` stamps
+- `--approved-at` when `facts.carry_forward.approved_at` is non-null; absent, `render` stamps
   the current UTC time (the shared file's "The approval time").
 - `--merge` is S6's strategy (`squash` or `merge`, or `rebase` on its clamp); with `squash`, the two files S6 wrote:
   the subject it composed and the body it staged (the shared file's "The recorded merge").
@@ -222,8 +226,8 @@ it in place:
 ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py edit-comment <owner/repo> <comment_id> "<facts.scratch>/verdict-record.md"
 ```
 
-`<comment_id>` is `facts.carry_forward.record.comment_id`, or the post receipt's `comment_id` for a record this
-session posted. When that id is `null`, post the COMMENT record with `gh_persist.py comment <owner/repo> pr <PR>
+`<comment_id>` is the post receipt's `comment_id` when this session posted a record since its latest full prep, else
+`facts.carry_forward.record.comment_id`. When that id is `null`, post the COMMENT record with `gh_persist.py comment <owner/repo> pr <PR>
 "<facts.scratch>/verdict-record.md"` and no `--delete-marker-id` instead. With no counted record a COMMENT writes
 nothing.
 
