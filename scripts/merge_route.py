@@ -25,7 +25,7 @@ tested again before the answer: a ``check`` can wait minutes, and a run whose lo
 be told to merge.
 
 State lives in ``<scratch>/pr-<N>/``: ``state.json`` (the two counts, which a new token resets),
-``checks.json`` (the CI checks an updated head must show again, per token), ``check.json`` (the
+``checks.json`` (the CI checks an updated head must show again), ``check.json`` (the
 whole facts block an answer was derived from, ``evidence_path``), the squash subject and body to merge with, and the
 stderr of a read that failed. Only the compact answer reaches stdout.
 
@@ -82,7 +82,7 @@ LEAVE_REASONS = (
 # Why a PR goes back to the resolver.
 EJECT_REASONS = ("ci-red", "local-gate-red", "conflict", "base-moved")
 
-# Base updates of one PR in one run, and consecutive reads of one head with no check registered.
+# Base updates of one PR in one run, and consecutive reads of one head with a check still missing.
 BASE_UPDATE_BOUND = 3
 UNREGISTERED_BOUND = 3
 
@@ -238,13 +238,26 @@ def _check_names(rollup):
     return {ci_failures._head_entry_key(entry) for entry in rollup or []}
 
 
-def _expected_checks(folder, token):
-    """The checks the PR's head had before this run updated it, or an empty set when it was not updated or had none."""
+def _expected_checks(folder, worktree):
+    """The checks the head before this one had, when this head is the base update made on it, else an empty set.
+
+    They belong to the head and not to the run that made it: a run that died after its push leaves the next one the
+    same half-registered checks. :func:`build_update` names the updated head, which is its merge commit's first
+    parent."""
     try:
         kept = json.loads((folder / "checks.json").read_text(encoding="utf-8"))
-        return {tuple(name) for name in kept["names"]} if kept["token"] == token else set()
+        names = {tuple(name) for name in kept["names"]}
+        return names if workspace._git_stdout(["rev-parse", "HEAD^1"], worktree) == kept["head"] else set()
     except (OSError, ValueError, KeyError, TypeError):
         return set()
+
+
+def _fetch(worktree, *branches):
+    """Fetch ``branches`` from ``origin``; a failure is a failed read."""
+    fetched = workspace._git(["fetch", "origin", *branches], worktree)
+    if fetched.returncode != 0:
+        sys.stderr.write(fetched.stderr)
+        raise _Unread("%s could not be fetched" % " and ".join(branches))
 
 
 def _late_checks(repo, number, root, expected, pr, facts):
@@ -263,10 +276,10 @@ def _late_checks(repo, number, root, expected, pr, facts):
     if not late or facts["ci"]["class"] in ("pending", "red"):
         return late, set()  # a running rollup still grows, and a red one is already decided
     for _ in range(ci_rollup.EXPECT_CI_TRIES):
+        time.sleep(ci_rollup.EXPECT_CI_DELAY)
         missing = absent(read_pr(repo, number, cwd=root))
         if not missing:
             break
-        time.sleep(ci_rollup.EXPECT_CI_DELAY)
     return late, missing
 
 
@@ -632,8 +645,6 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
     if reason is not None:
         return _answer(number, "pass-over", None, [(reason, None)], **_pr_extra(pr, worktree=worktree)), []
 
-    expected = _expected_checks(folder, token)
-
     def gather():
         facts, notices, decision = _assemble(repo, number, root, worktree, folder, after_push, expect_ci)
         if decision is not None:
@@ -641,16 +652,17 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
         conversation = load_thread(facts["sections"])
         fresh = {"isCrossRepository": pr["isCrossRepository"], "headRefName": facts["pr"]["headRefName"],
                  "headRefOid": facts["pr"]["headRefOid"], "reviewDecision": facts["pr"]["reviewDecision"]}
-        fetched = workspace._git(["fetch", "origin", target], worktree)
-        if fetched.returncode != 0:
-            sys.stderr.write(fetched.stderr)
-            raise _Unread("the tip of %s" % target)
+        record = carry_forward.approved_record(conversation, facts["current_user"])
+        # At the head it was approved at, the evaluator has already judged that head's CI whole.
+        approved_here = record is not None and record["head"] == facts["pr"]["headRefOid"]
+        expected = set() if approved_here else _expected_checks(folder, worktree)
+        _fetch(worktree, target)
         tip = workspace._git_stdout(["rev-parse", "refs/remotes/origin/%s" % target], worktree)
         late, missing = _late_checks(repo, number, root, expected, pr, facts)
         return {
             "decision": None, "facts": facts, "notices": notices, "conversation": conversation,
             "counted": carry_forward.find_record(conversation, facts["current_user"])[0],
-            "record": carry_forward.approved_record(conversation, facts["current_user"]),
+            "record": record,
             "pass_reason": read_pass_reason(root, fresh)[1],
             "tip_missing": workspace.contains_commit(worktree, tip) is not True,
             "late": bool(late), "missing": bool(missing) or any(
@@ -689,9 +701,6 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
         updates=state["updates"], unregistered=state["unregistered"], cache_green=read["cache_green"],
         tip_missing=read["tip_missing"], late_checks=read["late"], local_gate=local_gate,
     )
-    if step == "update":
-        names = expected | (_check_names(pr["statusCheckRollup"]) if pr["headRefOid"] == head else set())
-        _write_json(folder / "checks.json", {"token": token, "names": sorted(names, key=str)})
     if outcome in ("merge", "ask"):
         extra["merge"] = _merge_fact(record, facts["merge_config"], folder)
     return _answer(number, step, outcome, reasons, **extra), read["notices"]
@@ -733,8 +742,14 @@ def build_update(repo, number, target, token, root, folder):
     state = _read_state(folder, token)
     if state["updates"] >= BASE_UPDATE_BOUND:
         return answer("route", "leave", [("update-bound", None)], **extra)
+    # Fetched here first, and twice if need be: inside `sync-base` one dropped connection is a refusal.
+    fetched, why = _read_twice(lambda: _fetch(worktree, pr["headRefName"], target) or True, errors)
+    if fetched is None:
+        return answer("route", "leave", [("update-refused", why)], "refused", **extra)
     state["updates"] += 1
     _write_json(folder / "state.json", state)
+    names = _check_names(pr["statusCheckRollup"]) | _expected_checks(folder, worktree)
+    _write_json(folder / "checks.json", {"head": pr["headRefOid"], "names": sorted(names, key=str)})
 
     log = io.StringIO()
     try:
@@ -814,9 +829,18 @@ def _unfiled_polish(body, covers):
 
 def build_post_merge(repo, number, target, root, folder):
     """What PR ``number`` still owes once merged into ``target``: ``(payload, notices)``. ``merged`` false, with
-    nothing owed, on a PR that is not. ``trusted`` is whether the PR body's findings may be filed: this account's PR,
+    nothing owed, on a PR that is not, and ``None``, with a ``POST_MERGE_UNREAD`` notice, when it could not be read:
+    the merge has already happened, so the caller asks again rather than stopping. ``trusted`` is whether the PR body's findings may be filed: this account's PR,
     or a trusted author's. Raises :class:`_Decision` on ``AUTH_REQUIRED``."""
-    pr = read_pr(repo, number, cwd=root)
+    def read():
+        return read_pr(repo, number, cwd=root), prep_evaluator._fetch_current_user(root)
+
+    owed, why = _read_twice(read, folder / "unread.txt")
+    if owed is None:
+        return {"pr": number, "merged": None}, ["POST_MERGE_UNREAD: #%d: %s" % (number, why)]
+    pr, (viewer, decision) = owed
+    if decision is not None:
+        raise _Decision(decision)
     merged = pr["state"] == "MERGED" and pr["baseRefName"] == target
     payload = {"pr": number, "url": pr["url"], "state": pr["state"], "base": pr["baseRefName"], "merged": merged,
                "merge_commit": (pr["mergeCommit"] or {}).get("oid"), "issues": [], "slices": [], "to_file": [],
@@ -825,9 +849,6 @@ def build_post_merge(repo, number, target, root, folder):
     notices = []
     if not merged:
         return payload, notices
-    viewer, decision = prep_evaluator._fetch_current_user(root)
-    if decision is not None:
-        raise _Decision(decision)
     trusted = (pr["author"] or {}).get("login") == viewer
     if not trusted:
         association = prep_evaluator._fetch_pr_author_association(repo, number, root)

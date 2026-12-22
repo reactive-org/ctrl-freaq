@@ -482,9 +482,12 @@ class LateCheckTests(MergerSandbox):
         self.assertEqual(merge_route._read_state(folder, self.token)["unregistered"], 0)
         pr.rollup = GREEN + [self.SUITE]
         self.assertEqual(check()["outcome"], "merge")
-        # Another run never saw the head before the update, and expects nothing of this one.
+        # A run that takes over after the push finds the same half-registered checks.
         pr.rollup = GREEN
-        self.assertEqual(check("another run")["outcome"], "merge")
+        self.assertEqual(check("another run")["step"], "wait-ci")
+        # A check that never comes back holds no approval given at this head.
+        self.approve(pr, "2026-12-21T10:00:00Z")
+        self.assertEqual(check()["outcome"], "merge")
 
 
 class MismatchTests(unittest.TestCase):
@@ -590,6 +593,27 @@ class UpdateTests(MergerSandbox):
         self.assertIn("no pushes today", answer["details"]["update-refused"])
         self.assertEqual(git(["rev-parse", "HEAD"], self.worktree(self.pr)), head)
 
+    def test_a_dropped_fetch_is_tried_again_before_it_costs_the_approval(self):
+        self.push_to_main({"other.txt": "x\n"})
+        real, failures = workspace._git, []
+
+        def flaky(times):
+            def git_call(argv, cwd):
+                if argv[0] == "fetch" and len(failures) < times:
+                    failures.append(argv)
+                    return mock.Mock(returncode=128, stdout="", stderr="connection dropped\n")
+                return real(argv, cwd)
+            return git_call
+
+        def update(times):
+            failures.clear()
+            with self.in_process(), mock.patch.object(workspace, "_git", flaky(times)):
+                return merge_route.build_update(REPO, 1, "main", self.token, str(self.root), self.scratch / "pr-1")
+
+        self.assertEqual(update(2)["reasons"], ["update-refused"])
+        self.assertFalse((self.scratch / "pr-1" / "state.json").exists())
+        self.assertEqual(update(1)["result"], "pushed")
+
     def test_a_refusal_and_a_hard_exit_leave(self):
         folder = self.scratch / "pr-1"
 
@@ -600,6 +624,7 @@ class UpdateTests(MergerSandbox):
         for core, said in ((mock.Mock(return_value=(None, [], {"summary": "no worktree"})), "no worktree"),
                            (hard_exit, "fetch failed")):
             with mock.patch.object(merge_route, "read_pr", return_value=self._view(self.pr)), \
+                    mock.patch.object(merge_route, "_fetch"), \
                     mock.patch.object(workspace, "_build_sync_base", core), redirect_stderr(io.StringIO()):
                 answer = merge_route.build_update(REPO, 1, "main", "t", str(self.root), folder)
             self.assertEqual((answer["outcome"], answer["reasons"], answer["details"]),
@@ -669,6 +694,13 @@ class PostMergeTests(MergerSandbox):
             self._answers = lambda: ((argv, association if ".author_association" in argv else answer)
                                      for argv, answer in real())
             self.assertEqual(self.route("post-merge", pr)["trusted"], trusted)
+
+    def test_a_failed_read_after_the_merge_still_answers(self):
+        pr = self.merged()
+        self.gh_fail = [["pr", "view"]]
+        owed = self.route("post-merge", pr)
+        self.assertEqual((owed["merged"], len(owed["notices"])), (None, 1))
+        self.assertTrue(owed["notices"][0].startswith("POST_MERGE_UNREAD: #1: "))
 
     def test_a_pr_not_merged_into_this_target_owes_nothing(self):
         pr = self.merged()
