@@ -117,7 +117,7 @@ gh pr merge <N> --repo <owner/repo> --rebase --match-head-commit <head> [--delet
 
 `--delete-branch` only when `merge.delete_branch` is true. Never `--auto`.
 
-- **Exit 0** → §6.
+- **Exit 0** → §6, which reads whether it merged.
 - **Any other exit** → keep `gh`'s output and run `check` once more, with the same flags. The same outcome at the
   same head → run the merge once more; refused again, the PR leaves with the reason `merge-refused`, `gh`'s output as
   its detail ([`../references/leaving-the-queue.md`](../references/leaving-the-queue.md)). For an `ask`, that second
@@ -164,7 +164,9 @@ holds the checks an updated head still has to show, which the next run reads.
 
 **The summary**, in this order, leaving out what is empty:
 
-- **Merged** — each PR, linked, with how it merged, or that it had merged outside this run, and what was filed or closed after it.
+- **Merged** — each PR a read showed as merged, linked, with how it merged, or that it had merged outside this run, and what was filed or closed after it.
+- **Merge not confirmed** — each PR whose merge command succeeded but whose result could not be read: that it may be
+  merged or only queued on GitHub, its approval kept, and `/ctrl-freaq:merger #<N>` once it has merged.
 - **Went back** — each PR that left: why, that its approval was removed, and its next command.
 - **Passed over** — each with its reason and what clears it, the approval kept. A PR GitHub took but has not merged
   goes here. So does one closed, or moved to another branch, during the run: say which.
@@ -172,7 +174,7 @@ holds the checks an updated head still has to show, which the next run reads.
   line. Say it whether or not a card did.
 - **Not reached** — on a run that stopped early: which PRs, that their approvals stand, and why it stopped.
 - **Not done** — findings of a PR whose author is not trusted or could not be read, any item whose filing failed, and every other write that
-  failed, with its error: a slice still open, a PR body not updated (with the issue links), an approval that could not
+  failed, with its error: a slice still open, what a merged PR owes that could not be read, a PR body not updated (with the issue links), an approval that could not
   be removed and still stands.
 - **Not checked** — each script notice, in plain words, and a merge that only the declared checks tested, naming the
   commands that ran.

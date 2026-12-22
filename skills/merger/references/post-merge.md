@@ -8,16 +8,24 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/merge_route.py post-merge <owner/repo> <N> --targe
   --scratch-dir "<scratch>" --root "<facts.root>"
 ```
 
-- **`merged` null** → the PR could not be read. Run it once more, whoever merged it. Still null → say that the PR has
-  merged, that what it owes is unfinished, and that `/ctrl-freaq:merger #<N>` finishes it. Then go on.
+**What shows that a PR merged** is a read: `merged` true here, a `check` that answered `gone` with `state` `MERGED` and
+`base` the target, or a `left_out` reason of `merged`. This run's own `gh pr merge` exiting 0 is not one: it also exits 0
+when it only added the PR to GitHub's own merge queue.
+
+- **`merged` null** → the PR could not be read. Run it once more, whoever merged it. Still null → go by what an earlier
+  read showed, then go on:
+  - one showed it merged → say that it has merged, that what it owes is unfinished, and that `/ctrl-freaq:merger #<N>`
+    finishes it;
+  - none did → say that the merge command succeeded but its result could not be read, so the PR may be merged or only
+    queued on GitHub. Never list it as merged, leave its approval as it stands, and say to look at the PR on GitHub:
+    `/ctrl-freaq:merger #<N>` finishes what it owes once it has merged.
 - **`merged` false right after this run's own merge** → GitHub may lag: run it once more. Still false with `state`
-  `OPEN` → the PR is **not merged**. `gh pr merge` also exits 0 when it only added the PR to GitHub's own merge queue.
-  Say so, never list it as merged, leave its approval as it stands, and name `/ctrl-freaq:merger #<N>` for what it
+  `OPEN` → the PR is **not merged**. Say that GitHub took it but has not merged it, never list it as merged, leave its approval as it stands, and name `/ctrl-freaq:merger #<N>` for what it
   owes once it has merged. Then go on.
 - **`merged` false otherwise** → do nothing for it, and report the `state` and `base` it reads.
 - **`merged` true** → the two steps below.
 
-A lost lock here leaves the same work unfinished: the summary names that command. The summary also says what each notice
+A lost lock or a hard failure here leaves the PR as a second null does: report it by the same two cases. The summary also says what each notice
 left undone: `POST_MERGE_UNREAD`, `PR_AUTHOR_ASSOCIATION_UNAVAILABLE`, `SLICES_UNREAD`, `SLICES_ELSEWHERE`,
 `WORKTREE_UNREAD`.
 

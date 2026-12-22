@@ -246,7 +246,6 @@ class StepAndOutcomeTests(unittest.TestCase):
         self.assertIn("give each the host's longest timeout", flat)
         self.assertIn("Run `check` next, whichever call it was", flat)
 
-
     def test_a_ci_watch_that_returns_at_once_is_paced(self):
         (watch,) = _calls("gh pr checks")
         self.assertTrue(watch.endswith("; sleep 60"), watch)
@@ -328,6 +327,14 @@ class PostMergeTests(unittest.TestCase):
     def test_a_pr_github_only_queued_is_never_reported_as_merged(self):
         self.assertIn("Still false with `state` `OPEN` → the PR is **not merged**.", self.flat)
         self.assertIn("never list it as merged, leave its approval as it stands", self.flat)
+
+    def test_an_unread_result_is_never_reported_as_merged(self):
+        self.assertIn("This run's own `gh pr merge` exiting 0 is not one", self.flat)
+        self.assertIn("the merge command succeeded but its result could not be read", self.flat)
+        self.assertNotIn("Still null → say that the PR has merged", self.flat)
+        end = _section(_flat(FLOW), "**The summary**")
+        self.assertIn("**Merge not confirmed**", end)
+        self.assertIn("each PR a read showed as merged", end)
 
     def test_nothing_is_filed_from_an_untrusted_body(self):
         self.assertIn("**`trusted` false → file none**", self.flat)
