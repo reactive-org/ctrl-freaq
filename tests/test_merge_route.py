@@ -18,7 +18,9 @@ import carry_forward  # noqa: E402
 import gh_pr_gather  # noqa: E402
 import merge_route  # noqa: E402
 import merger_lock  # noqa: E402
+import rigor  # noqa: E402
 import workspace  # noqa: E402
+from pipelib import process  # noqa: E402
 from tests.support.mergersandbox import GREEN, REPO, MergerSandbox, git, issue_node  # noqa: E402
 
 HEAD = "a" * 40
@@ -484,6 +486,51 @@ class AuthorTrustedTests(unittest.TestCase):
         self.assertEqual(self.read([], forced_ask=None), (False, 0))
 
 
+class DroppedReadTests(MergerSandbox):
+    """Each read the evaluator's assembly degrades, dropped once and twice, in the real assembly."""
+
+    def drops(self, matches, rows):
+        self.push_to_main({"CLAUDE.md": "<!-- ctrl-freaq-rigor -->\n- default: medium\n- floor: medium\n"
+                                        "<!-- /ctrl-freaq-rigor -->\n"})
+        pr = self.open_pr(1)
+        pr.author = "someone"
+        self.approve(pr, rigor="medium")
+        self.prep()
+        real = process.run
+        for failing, outcome, reasons in rows:
+            seen = []
+
+            def run(argv, *args, **kwargs):
+                if matches(argv):
+                    seen.append(argv)
+                    if len(seen) - 1 in failing:
+                        return process.CommandResult(1, "", "dropped")
+                return real(argv, *args, **kwargs)
+
+            with self.subTest(failing=failing), self.in_process(), mock.patch.object(process, "run", run):
+                answer = merge_route.build_check(REPO, 1, "main", self.token, str(self.root), self.scratch / "pr-1")[0]
+                self.assertEqual((answer["outcome"], answer["reasons"]), (outcome, reasons))
+
+    RAISED = ["same-head", "rigor-raised"]
+
+    def test_the_review_threads(self):
+        self.drops(lambda argv: "reviewThreads" in argv[-1],
+                   [({0}, "merge", []), ({0, 1}, "leave", ["threads-unread"])])
+
+    def test_the_rigor_labels(self):
+        query = "query=" + rigor.labels_query(REPO, 101, True)
+        self.drops(lambda argv: argv[-1] == query, [({0}, "merge", []), ({0, 1}, "leave", self.RAISED)])
+
+    def test_the_authors_association(self):
+        self.drops(lambda argv: argv[-1] == ".author_association",
+                   [({0}, "merge", []), ({0, 1}, "leave", self.RAISED)])
+
+    def test_the_two_base_fetches(self):
+        self.drops(lambda argv: argv[:4] == ["git", "fetch", "origin", "main"],
+                   [({0}, "merge", []), ({0, 2}, "leave", self.RAISED),
+                    ({1}, "merge", []), ({1, 3}, "leave", self.RAISED)])
+
+
 class LostLockTests(MergerSandbox):
     def setUp(self):
         super().setUp()
@@ -625,17 +672,48 @@ class MismatchTests(unittest.TestCase):
 
     PUSHED = {"code": "WORKSPACE_MISMATCH", "context": {"head_sha": HEAD}, "summary": "s"}
 
-    def assemble(self, decisions, after_push):
-        with mock.patch.object(merge_route.prep_evaluator, "assemble_facts",
-                               side_effect=[(None, [], d) if d else ({"ok": 1}, [], None) for d in decisions]) as call:
-            facts, _notices, decision = merge_route._assemble(REPO, 1, "r", "w", Path("s"), after_push, False)
+    FACTS = {"config": {"sensitive_paths": None}, "carry_forward": None}
+    DROPPED = "REVIEW_THREADS_UNAVAILABLE: x"
+
+    def assemble(self, answers, after_push=None):
+        """``answers``: a decision, ``None`` for clean facts, or the notice of a dropped read."""
+        returns = [(None, [], a) if isinstance(a, dict) else (self.FACTS, [a] if a else [], None) for a in answers]
+        with mock.patch.object(merge_route.prep_evaluator, "assemble_facts", side_effect=returns) as call:
+            facts, notices, decision = merge_route._assemble(REPO, 1, "r", "w", Path("s"), after_push, False)
+        self.notices = notices
         return facts, decision, call.call_count
 
     def test_a_mismatch_naming_the_pushed_head_is_read_once_more(self):
-        self.assertEqual(self.assemble([self.PUSHED, None], HEAD), ({"ok": 1}, None, 2))
+        self.assertEqual(self.assemble([self.PUSHED, None], HEAD), (self.FACTS, None, 2))
         self.assertEqual(self.assemble([self.PUSHED, self.PUSHED], HEAD), (None, self.PUSHED, 2))
         self.assertEqual(self.assemble([self.PUSHED], None), (None, self.PUSHED, 1))
         self.assertEqual(self.assemble([self.PUSHED], OTHER), (None, self.PUSHED, 1))
+
+    def test_facts_holding_a_dropped_read_are_assembled_once_more(self):
+        self.assertEqual(self.assemble([self.DROPPED, None]), (self.FACTS, None, 2))
+        self.assertEqual(self.notices, [])
+        self.assertEqual(self.assemble([self.DROPPED, self.DROPPED]), (self.FACTS, None, 2))
+        self.assertEqual(self.notices, [self.DROPPED])
+        # A lag comes back before the other reads are made, so it does not use up their second try.
+        self.assertEqual(self.assemble([self.PUSHED, self.DROPPED, None], HEAD), (self.FACTS, None, 3))
+        self.assertEqual(self.assemble([self.DROPPED, self.PUSHED]), (None, self.PUSHED, 2))
+        with self.assertRaises(merge_route._Decision):
+            self.assemble([self.DROPPED, {"code": "AUTH_REQUIRED", "context": {}, "summary": "s"}])
+
+    def test_which_reads_another_try_can_clear(self):
+        def dropped(*notices, error=None, reasons=()):
+            return merge_route._dropped_read({"config": {"sensitive_paths": {"error": error}},
+                                              "carry_forward": {"reasons": list(reasons)}}, list(notices))
+
+        for name in merge_route._DROPPED_READS:
+            self.assertTrue(dropped("DOC_CATALOGUE_ABSENT", name + ": why"))
+        self.assertTrue(dropped("RIGOR_BLOCK_CHANGED: not compared: git fetch origin main failed: x"))
+        self.assertTrue(dropped(error="git fetch origin main failed: x"))
+        self.assertTrue(dropped(reasons=["history-unreadable"]))
+        self.assertFalse(dropped())
+        self.assertFalse(merge_route._dropped_read(self.FACTS, []))
+        self.assertFalse(dropped("REVIEW_THREADS_TRUNCATED: x", "RIGOR_BLOCK_CHANGED: the branch changes it",
+                                 error='unreadable declaration: "x"', reasons=["same-head"]))
 
 
 class MismatchAnswerTests(MergerSandbox):

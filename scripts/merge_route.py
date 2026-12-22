@@ -15,7 +15,8 @@ Subcommands, all ``merge_route.py <subcommand> <owner/repo> [<PR>] --target <bra
 - ``release`` gives the target's lock back.
 
 **Nothing merges on an unread fact.** ``merge`` is reached only by falling through every rule. A fact missing from the
-assembled block, and a read that failed twice, is ``leave`` (``gate-unread``).
+assembled block, and a read that failed twice, is ``leave`` (``gate-unread``). The evaluator's assembly turns some failed
+reads into a strict value and a notice: those facts are assembled once more before they can cost an approval.
 
 **Only ``leave`` and ``eject`` remove an approval**, and this script removes none itself: it writes nothing to GitHub
 but ``update``'s push. ``pass-over`` and ``gone`` leave the record standing.
@@ -54,6 +55,7 @@ import merger_lock  # noqa: E402
 import parse  # noqa: E402
 import prep_evaluator  # noqa: E402
 import review_threads  # noqa: E402
+import rigor  # noqa: E402
 import workspace  # noqa: E402
 from pipelib import atomic, process, trust  # noqa: E402
 from pipelib.decisions import AUTH_REQUIRED, TARGET_LOCKED, WORKSPACE_MISMATCH, needs_decision  # noqa: E402
@@ -610,21 +612,46 @@ def _read_twice(read, errors_path):
     return None, "%s; see %s" % (why, errors_path)
 
 
+# The notices by which the evaluator's assembly says a GitHub read failed and a strict value stands in for it.
+_DROPPED_READS = (review_threads.REVIEW_THREADS_UNAVAILABLE, review_threads.THREAD_PERMISSION_UNAVAILABLE,
+                  rigor.RIGOR_LABELS_UNREAD, prep_evaluator.PR_AUTHOR_ASSOCIATION_UNAVAILABLE)
+# How `sensitive_paths.changed_paths` words a failed fetch, in its own error and in the rigor block's notice. Its other
+# errors (a declaration no pattern can be read from, no merge base) read the same every time.
+_FETCH_FAILED = "git fetch origin "
+
+
+def _dropped_read(facts, notices):
+    """Whether ``facts`` hold a strict value only because a read failed that another try can clear. Pure."""
+    sensitive = facts["config"]["sensitive_paths"] or {}
+    return (any(notice.startswith(_DROPPED_READS) for notice in notices)
+            or any(notice.startswith(rigor.RIGOR_BLOCK_CHANGED) and _FETCH_FAILED in notice for notice in notices)
+            or (sensitive.get("error") or "").startswith(_FETCH_FAILED)
+            or "history-unreadable" in (facts["carry_forward"] or {}).get("reasons", ()))
+
+
 def _assemble(repo, number, root, worktree, folder, after_push, expect_ci):
-    """``(facts, notices, decision)`` from the evaluator's assembly, a ``WORKSPACE_MISMATCH`` naming the head this run
-    just pushed read once more: GitHub lagged past the bounded wait."""
-    for last in (False, True):
+    """``(facts, notices, decision)`` from the evaluator's assembly, run once more, whole, for each of two failures that
+    come back as values: a ``WORKSPACE_MISMATCH`` naming the head this run just pushed (GitHub lagged past the bounded
+    wait), and facts holding a dropped read (:func:`_dropped_read`). A second drop is returned as it is, so its own gate
+    names it. Each has its own try, since a mismatch comes back before the other reads are made."""
+    retried = set()
+    while True:
         facts, notices, decision = prep_evaluator.assemble_facts(
             str(number), repo, root=root, scratch_dir=str(folder), cwd=worktree, after_push=after_push,
             expect_ci=expect_ci,
         )
+        again = None
         if decision is None:
-            return facts, notices, None
-        if decision["code"] == AUTH_REQUIRED:
+            if _dropped_read(facts, notices):
+                again = "dropped"
+        elif decision["code"] == AUTH_REQUIRED:
             raise _Decision(decision)
-        if (last or after_push is None or decision["code"] != WORKSPACE_MISMATCH
-                or decision["context"].get("head_sha") != after_push):
-            return None, notices, decision
+        elif (after_push is not None and decision["code"] == WORKSPACE_MISMATCH
+              and decision["context"].get("head_sha") == after_push):
+            again = "lagged"
+        if again is None or again in retried:
+            return facts, notices, decision
+        retried.add(again)
 
 
 def _record_fact(record):
