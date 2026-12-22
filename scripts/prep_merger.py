@@ -83,7 +83,9 @@ def _unqueueable(pr, target):
 
 
 def _entry(pr, record, root):
-    """One queue entry. ``merge`` leaves the squash body out: ``merge_route.py check`` writes it to a file."""
+    """One queue entry. ``merge`` leaves the squash body out: ``merge_route.py check`` writes it to a file.
+    ``inputs_recorded`` is false on an approval that recorded no issue or plan (``Inputs: none``): a later edit to one
+    cannot be noticed, and a standard PR with it merges only at the approved head."""
     worktree, reason = merge_route.read_pass_reason(root, pr)
     return {
         "number": pr["number"], "title": pr["title"], "url": pr["url"], "head": pr["headRefOid"],
@@ -91,7 +93,7 @@ def _entry(pr, record, root):
         "pr_type": prep_evaluator._detect_pr_type(pr["baseRefName"], pr["headRefName"], pr["baseRefName"]),
         "approved_at": record["approved_at"],
         "merge": {"strategy": record["merge"]["strategy"], "subject": record["merge"]["subject"]},
-        "record": merge_route._record_fact(record),
+        "record": merge_route._record_fact(record), "inputs_recorded": record["inputs"] != carry_forward.NO_INPUTS,
         "worktree": worktree, "runnable": reason is None, "pass_reason": reason,
     }
 

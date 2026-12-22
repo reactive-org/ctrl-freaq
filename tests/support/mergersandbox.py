@@ -55,6 +55,7 @@ class PR:
         self.body = "Fixes #%d\n" % issue
         self.issue_body = "## Definition of done\n- [ ] It works\n"
         self.sub_issues = []
+        self.unlinked = False  # closes no issue
         self.closes_elsewhere = []  # closing references to issues of other repositories
         self.issue_labels = []
         self.issue_title = "Issue %d" % issue
@@ -166,7 +167,8 @@ class MergerSandbox(unittest.TestCase):
             "number": pr.number, "title": pr.title, "body": pr.body, "state": pr.state, "isDraft": pr.draft,
             "author": {"login": pr.author}, "baseRefName": pr.base, "headRefName": pr.branch, "headRefOid": head,
             "isCrossRepository": pr.cross, "commits": [{"oid": head}], "additions": 1, "deletions": 0,
-            "changedFiles": 1, "closingIssuesReferences": [issue_node(pr.issue)] + pr.closes_elsewhere, "comments": pr.comments,
+            "changedFiles": 1, "comments": pr.comments,
+            "closingIssuesReferences": ([] if pr.unlinked else [issue_node(pr.issue)]) + pr.closes_elsewhere,
             "reviews": [], "latestReviews": [], "reviewDecision": pr.review_decision,
             "mergeStateStatus": pr.merge_state, "mergeable": "MERGEABLE", "statusCheckRollup": pr.rollup,
             "url": "https://github.com/%s/pull/%d" % (REPO, pr.number), "labels": [],

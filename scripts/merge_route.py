@@ -94,6 +94,9 @@ _LOCAL_GATE_RE = re.compile(r"^(pass|fail)@([0-9a-f]{40})$")
 # The marketplace `code-review` command's comment, with or without its heading; "No issues found" never matches.
 _CODE_REVIEW_RE = re.compile(r"\A\s*(?:#+[ \t]*Code review[ \t]*\r?\n)?\s*Found [1-9][0-9]* issues?:", re.IGNORECASE)
 _ALL_GREEN = "all green ✅"
+# Beside `inputs-changed` when nothing changed: such an approval always reads so.
+_NO_INPUTS_DETAIL = ("the approval recorded no issue or plan, so it holds only at the head it was given at, with the "
+                     "target's tip in it")
 # A polish note's `group: <filing group>`, wherever the note's writer put it: after `auto: `, a `;`, a ` · ` or a ` — `.
 _GROUP_RE = re.compile(r"(?:^|[\s;])group:\s*(.+?)\s*(?:;| · | — |$)")
 
@@ -331,7 +334,24 @@ def _code_review_open(conversation, since):
             if (not c.get("createdAt") or c["createdAt"] >= since) and _CODE_REVIEW_RE.match(c.get("body") or "")]
 
 
-def _live_gates(facts, record, conversation, flags):
+def uncovered_reasons(reasons, inputs, tip_missing):
+    """Why the approval does not cover a standard PR as it stands: ``[]`` when it does, else ``reasons`` unchanged.
+
+    ``reasons`` is ``facts.carry_forward.reasons`` and ``inputs`` the record's. An approval that recorded no issue or
+    plan (``Inputs: none``) always reads ``inputs-changed``, so without this exception it could never merge, and
+    neither could the next one. It covers the head it was given at, while the target's tip is in that head
+    (``tip_missing`` false, from the tip as ``git`` just fetched it), and no other head: it can never be carried. What
+    that gives up is noticing an issue edited or linked since. An approval that did record them keeps the plain rule.
+    Pure."""
+    if reasons in ([], ["same-head"]):
+        return []
+    if (inputs == carry_forward.NO_INPUTS and "same-head" in reasons and not tip_missing
+            and set(reasons) <= {"same-head", "no-inputs", "inputs-changed"}):
+        return []
+    return reasons
+
+
+def _live_gates(facts, record, conversation, flags, author_trusted):
     """``[(reason, detail)]`` for every live gate that fails at this head: the evaluator's
     ``skills/evaluator/references/base-update.md`` §4 "Still run at the new head" list. A missing fact raises
     :class:`_Unread`."""
@@ -388,16 +408,17 @@ def _live_gates(facts, record, conversation, flags):
         elif flags["new"] or flags["untriaged"]:
             failed.append(("new-flags", ", ".join(flags["new"] + flags["untriaged"])))
         # A sensitive match puts the record on `full` rules, so a forced ask first seen here has already failed
-        # carry-forward. What is left is a record on `full` rules for another reason: an untrusted author's PR.
+        # carry-forward (`rigor-raised`), and one seen before was asked on the evaluator's Approve card. Below `full`,
+        # one other thing puts a record on `full` rules and so hides which it was: an author who is not trusted.
         policy = _need(facts, "config", "merge_policy").get(facts["pr_type"], "ask")
         if (_need(facts, "config", "sensitive_paths", "forced_ask") and policy == "auto"
-                and not _need(facts, "self_review") and _need(facts, "rigor", "level") != "full"):
+                and _need(record, "rigor") != "full" and not author_trusted):
             failed.append(("forced-ask", None))
     return failed
 
 
-def derive_route(facts, *, pass_reason, record, conversation, flags, updates, unregistered, cache_green,
-                 tip_missing=False, late_checks=False, local_gate=None):
+def derive_route(facts, *, pass_reason, record, conversation, flags, updates, unregistered, cache_green, tip_missing,
+                 author_trusted, late_checks=False, local_gate=None):
     """``(step, outcome | None, [(reason, detail)])``: the route table, the first rule that matches deciding.
 
     ``facts`` is ``prep_evaluator.assemble_facts``' block. The rest is what it does not carry: ``pass_reason`` from
@@ -405,20 +426,21 @@ def derive_route(facts, *, pass_reason, record, conversation, flags, updates, un
     comments; ``flags`` from :func:`rerun_flags`, or ``{"unread": why}``, ``None`` unless the approval carried to a
     moved head; the two counts; ``cache_green``, whether the evaluator's health cache reads all green at this head;
     ``tip_missing``, whether the head lacks the target's tip as ``git`` just fetched it, since GitHub's compare can lag
-    the merge before this one; ``late_checks``, whether a check of the head before the update was not registered yet
-    (:func:`_late_checks`); ``local_gate``, the ``(result, head)`` the run passed back.
+    the merge before this one; ``author_trusted``, from :func:`_author_trusted`; ``late_checks``, whether a check of the
+    head before the update was not registered yet (:func:`_late_checks`); ``local_gate``, the ``(result, head)`` the run
+    passed back.
 
     Rules 3 and 4 come before the base update and CI, so a PR that cannot merge costs no CI wait. Every later check
     reads them again, so they hold at the head that merges. Pure."""
     try:
         return _derive(facts, pass_reason, record, conversation, flags, updates, unregistered, cache_green,
-                       tip_missing, late_checks, local_gate)
+                       tip_missing, author_trusted, late_checks, local_gate)
     except _Unread as exc:
         return "route", "leave", [("gate-unread", str(exc))]
 
 
 def _derive(facts, pass_reason, record, conversation, flags, updates, unregistered, cache_green, tip_missing,
-            late_checks, local_gate):
+            author_trusted, late_checks, local_gate):
     # 1. No longer open.
     if _need(facts, "target", "state") != "OPEN":
         return "gone", None, []
@@ -444,12 +466,14 @@ def _derive(facts, pass_reason, record, conversation, flags, updates, unregister
         if record["head"] != head:
             return "route", "leave", [("head-moved", None)]
     else:
-        reasons = _need(facts, "carry_forward", "reasons")
-        if reasons not in ([], ["same-head"]):
-            return "route", "leave", [(reason, None) for reason in reasons]
+        inputs = _need(record, "inputs")
+        reasons = uncovered_reasons(_need(facts, "carry_forward", "reasons"), inputs, tip_missing)
+        if reasons:
+            unrecorded = {"inputs-changed": _NO_INPUTS_DETAIL} if inputs == carry_forward.NO_INPUTS else {}
+            return "route", "leave", [(reason, unrecorded.get(reason)) for reason in reasons]
 
     # 4. The live gates.
-    failed = _live_gates(facts, record, conversation, flags)
+    failed = _live_gates(facts, record, conversation, flags, author_trusted)
     if failed:
         return "route", "leave", failed
 
@@ -550,6 +574,21 @@ def _cache_green(facts):
         return False
     lines = (read_section(facts["sections"], "marker_comment") or "").splitlines()
     return len(lines) > 1 and _ALL_GREEN in lines[1]
+
+
+def _author_trusted(facts, repo, number, root):
+    """Whether the PR's author is this account or a trusted one, for the forced-ask gate alone.
+
+    The evaluator's assembly skips the association once a sensitive match has set ``full_rules``, which is when that
+    gate needs it. So a missing one is read here, only on a forced ask and once more on a failure; still unread is not
+    trusted."""
+    if facts["self_review"]:
+        return True
+    association = facts["pr"]["author_association"]
+    if association is None and facts["config"]["sensitive_paths"]["forced_ask"]:
+        association = (prep_evaluator._fetch_pr_author_association(repo, number, root)
+                       or prep_evaluator._fetch_pr_author_association(repo, number, root))
+    return trust.is_trusted(association)
 
 
 def _read_twice(read, errors_path):
@@ -699,7 +738,8 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
     step, outcome, reasons = derive_route(
         facts, pass_reason=read["pass_reason"], record=record, conversation=read["conversation"], flags=flags,
         updates=state["updates"], unregistered=state["unregistered"], cache_green=read["cache_green"],
-        tip_missing=read["tip_missing"], late_checks=read["late"], local_gate=local_gate,
+        tip_missing=read["tip_missing"], author_trusted=_author_trusted(facts, repo, number, root),
+        late_checks=read["late"], local_gate=local_gate,
     )
     if outcome in ("merge", "ask"):
         extra["merge"] = _merge_fact(record, facts["merge_config"], folder)

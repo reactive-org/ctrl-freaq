@@ -2,6 +2,7 @@
 a real git origin and worktrees, with GitHub's answers rebuilt from the origin before every call
 (tests/support/mergersandbox.py). Each later merger story adds its rule's scenario here."""
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -59,6 +60,18 @@ class RuleOneTests(MergerRunCase):
         self.assertEqual(answer["record"]["comment_id"], 1000)
         self.assertIsNone(answer["merge"])
 
+    def test_an_approval_that_recorded_no_inputs_merges_at_its_own_head(self):
+        for number, unlinked in ((1, False), (2, True)):
+            pr = self.open_pr(number)
+            pr.unlinked = unlinked
+            self.approve(pr, inputs="none")
+        self.assertEqual([entry["inputs_recorded"] for entry in self.prep()["queue"]], [False, False])
+        for number, reasons in ((1, ["same-head", "inputs-changed"]), (2, ["same-head", "no-inputs", "inputs-changed"])):
+            answer = self.route("check", self.prs[number])
+            self.assertRoutes(answer, "route", "merge")
+            evidence = json.loads(Path(answer["evidence_path"]).read_text(encoding="utf-8"))
+            self.assertEqual(evidence["facts"]["carry_forward"]["reasons"], reasons)
+
     def test_a_base_change_to_the_prs_own_file_leaves(self):
         lines = ["line %d" % n for n in range(30)]
         self.push_to_main({"long.txt": "\n".join(lines) + "\n"})
@@ -114,6 +127,19 @@ class QueueTests(MergerRunCase):
         self.assertRoutes(self.route("check", second), "gone")
         merged = git(["ls-tree", "--name-only", "refs/heads/main"], self.origin.path).splitlines()
         self.assertLessEqual({"file1.txt", "file2.txt"}, set(merged))
+
+    def test_an_approval_that_recorded_no_inputs_leaves_unpushed_once_the_merge_before_it_moves_its_base(self):
+        first, second = self.open_pr(1), self.open_pr(2)
+        self.approve(first, "2026-12-20T10:00:00Z")
+        self.approve(second, "2026-12-20T11:00:00Z", inputs="none")
+        self.prep()
+        self.merge(first)
+        head = self.remote(second.branch)
+        for self.stale_compare in (False, True):
+            answer = self.route("check", second)
+            self.assertRoutes(answer, "route", "leave", ["same-head", "inputs-changed"])
+            self.assertIn("recorded no issue or plan", answer["details"]["inputs-changed"])
+        self.assertEqual(self.remote(second.branch), head)
 
     def test_a_merge_githubs_compare_has_not_caught_up_with_still_moves_the_base(self):
         first, second = self.open_pr(1), self.open_pr(2)

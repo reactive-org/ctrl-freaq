@@ -46,8 +46,6 @@ def clean_facts():
         "security": {"entries": [], "unparsed": [], "dismissals_trusted": True},
         "blocked_by": {"42": []},
         "design": None,
-        "self_review": True,
-        "rigor": {"level": "full"},
     }
 
 
@@ -66,6 +64,10 @@ def _drop(facts, path):
 
 
 MOVED = {"carry_forward": {"holds": True, "reasons": []}}
+FORCED = dict(MOVED, **{"config.sensitive_paths.forced_ask": True})
+RECORD = {"head": HEAD, "created_at": SINCE, "inputs": "d" * 64, "rigor": "full"}
+UNRECORDED = dict(RECORD, inputs=carry_forward.NO_INPUTS)
+MEDIUM = dict(RECORD, rigor="medium")
 INTEGRATION = {"pr_type": "epic-integration",
                "carry_forward": {"holds": False, "reasons": ["epic-integration", "same-head"]}}
 
@@ -76,9 +78,9 @@ class RouteTableTests(unittest.TestCase):
         for path, value in (changes or {}).items():
             _set(facts, path, value)
         moved = facts["carry_forward"]["holds"] if facts["carry_forward"] else False
-        args = dict(pass_reason=None, record={"head": HEAD, "created_at": SINCE}, conversation=[],
+        args = dict(pass_reason=None, record=RECORD, conversation=[],
                     flags={"new": [], "untriaged": []} if moved else None, updates=0, unregistered=0,
-                    cache_green=False)
+                    cache_green=False, tip_missing=False, author_trusted=True)
         args.update(inputs)
         step, outcome, reasons = merge_route.derive_route(facts, **args)
         return step, outcome, [reason for reason, _detail in reasons]
@@ -119,9 +121,38 @@ class RouteTableTests(unittest.TestCase):
         both = ["same-head", "inputs-changed"]
         self.assertEqual(self.derive({"carry_forward.reasons": both}), ("route", "leave", both))
 
+    def test_an_approval_with_no_inputs_covers_its_own_head_only(self):
+        same, changed, none = "same-head", "inputs-changed", "no-inputs"
+        covered = ([same, changed], [same, none, changed])
+        for reasons in covered:
+            facts = {"carry_forward.reasons": reasons}
+            self.assertEqual(self.derive(facts, record=UNRECORDED), ("route", "merge", []))
+            # The same reasons on an approval that did record its issue: that issue changed.
+            self.assertEqual(self.derive(facts), ("route", "leave", reasons))
+            # Bringing the base in would make a head it can never be carried to, so nothing is pushed.
+            self.assertEqual(self.derive(facts, record=UNRECORDED, tip_missing=True), ("route", "leave", reasons))
+            # GitHub's compare lagging behind a head that holds the tip costs a read, not the approval.
+            self.assertEqual(self.derive(dict(facts, **{"merge_guard.base_moved": True}), record=UNRECORDED),
+                             ("update", None, []))
+            # It covers the inputs alone: every live gate is still read.
+            self.assertEqual(self.derive(dict(facts, **{"pr.reviewDecision": "CHANGES_REQUESTED"}),
+                                         record=UNRECORDED), ("route", "leave", ["changes-requested"]))
+        for reasons in ([changed], [none, changed], [same, changed, "rigor-raised"], [same, changed, "not-on-chain"]):
+            self.assertEqual(self.derive({"carry_forward.reasons": reasons}, record=UNRECORDED),
+                             ("route", "leave", reasons))
+
+    def test_what_an_approval_with_no_inputs_says_is_not_that_an_issue_changed(self):
+        facts = dict(clean_facts(), carry_forward={"holds": False, "reasons": ["same-head", "inputs-changed"]})
+        args = dict(pass_reason=None, conversation=[], flags=None, updates=0, unregistered=0, cache_green=False,
+                    tip_missing=True, author_trusted=True)
+        details = dict(merge_route.derive_route(facts, record=UNRECORDED, **args)[2])
+        self.assertIn("recorded no issue or plan", details["inputs-changed"])
+        self.assertIsNone(details["same-head"])
+        self.assertIsNone(dict(merge_route.derive_route(facts, record=RECORD, **args)[2])["inputs-changed"])
+
     def test_an_integration_pr_asks_at_its_recorded_head_only(self):
         self.assertEqual(self.derive(INTEGRATION), ("route", "ask", []))
-        self.assertEqual(self.derive(INTEGRATION, record={"head": OTHER, "created_at": SINCE}),
+        self.assertEqual(self.derive(INTEGRATION, record=dict(RECORD, head=OTHER)),
                          ("route", "leave", ["head-moved"]))
         self.assertEqual(self.derive(dict(INTEGRATION, **{"merge_guard.base_moved": True})),
                          ("route", "eject", ["base-moved"]))
@@ -154,8 +185,8 @@ class RouteTableTests(unittest.TestCase):
             ("design-check-owed", dict(MOVED, design={"check": "run"}), {}),
             ("new-flags", MOVED, {"flags": {"new": ["sensitive:x"], "untriaged": []}}),
             ("new-flags", MOVED, {"flags": {"new": [], "untriaged": ["x.py"]}}),
-            ("forced-ask", dict(MOVED, **{"config.sensitive_paths.forced_ask": True, "self_review": False,
-                                          "rigor.level": "medium"}), {}),
+            ("forced-ask", FORCED, {"record": MEDIUM, "author_trusted": False}),
+            ("forced-ask", FORCED, {"record": dict(RECORD, rigor="light"), "author_trusted": False}),
         )
         for reason, changes, inputs in rows:
             with self.subTest(reason, changes=changes):
@@ -172,8 +203,7 @@ class RouteTableTests(unittest.TestCase):
         gate_free = [_thread(state="accepted"), _thread(replaced=True), _thread(retired={"at": "x"}),
                      _thread(advisory=True), _thread(advisory=True, state="superseded")]
         dismissed = {"id": "SEC-1", "disposition": "dismissed"}
-        forced = dict(MOVED, **{"config.sensitive_paths.forced_ask": True, "self_review": False,
-                                "rigor.level": "medium"})
+        untrusted = {"record": MEDIUM, "author_trusted": False}
         rows = (
             ({"review_threads.threads": gate_free}, {}),
             ({"highlights.phases": [phase, dict(phase, thread="F2", reviewed=False)]}, {}),
@@ -183,9 +213,11 @@ class RouteTableTests(unittest.TestCase):
             ({}, {"conversation": [old, clear, quoted]}),
             ({"design": {"check": "run"}}, {}),  # at the approved head the evaluator's own check stands
             (dict(MOVED, design={"check": "none"}), {}),
-            (dict(forced, self_review=True), {}),
-            (dict(forced, **{"config.merge_policy": {}}), {}),
-            (dict(forced, **{"rigor.level": "full"}), {}),
+            (FORCED, dict(untrusted, author_trusted=True)),
+            (FORCED, dict(untrusted, record=RECORD)),
+            (dict(FORCED, **{"config.merge_policy": {}}), untrusted),
+            (dict(FORCED, carry_forward={"holds": False, "reasons": ["same-head"]}), untrusted),
+            (MOVED, untrusted),
         )
         for changes, inputs in rows:
             with self.subTest(changes, **inputs):
@@ -255,14 +287,12 @@ class RouteTableTests(unittest.TestCase):
                          ("wait-ci", None, []))
 
     def test_no_fact_the_table_reads_can_go_missing_and_still_merge(self):
-        # At a moved head, by another author, below `full`, on a planned UI issue: the rows that read the most.
+        # At a moved head, below `full`, on a forced ask and a planned UI issue: the rows that read the most.
         full = clean_facts()
-        for path, value in dict(MOVED, self_review=False, design={"check": "none"},
-                                **{"rigor.level": "medium", "config.sensitive_paths.forced_ask": True,
-                                   "config.merge_policy": {"standard": "ask"}}).items():
+        for path, value in dict(FORCED, design={"check": "none"}).items():
             _set(full, path, value)
-        args = dict(pass_reason=None, record={"head": HEAD, "created_at": SINCE}, conversation=[],
-                    flags={"new": [], "untriaged": []}, updates=0, unregistered=0, cache_green=False)
+        args = dict(pass_reason=None, record=MEDIUM, conversation=[], flags={"new": [], "untriaged": []}, updates=0,
+                    unregistered=0, cache_green=False, tip_missing=False, author_trusted=True)
         self.assertEqual(merge_route.derive_route(full, **args), ("route", "merge", []))
         paths = [
             "target", "target.state", "pr_type", "pr", "pr.headRefOid", "pr.isDraft", "pr.reviewDecision",
@@ -278,9 +308,12 @@ class RouteTableTests(unittest.TestCase):
             with self.subTest(path):
                 step, outcome, reasons = merge_route.derive_route(facts, **args)
                 self.assertEqual((step, outcome, reasons[0][0]), ("route", "leave", "gate-unread"))
-        for name, value in (("flags", None), ("record", {"head": HEAD, "created_at": None})):
-            with self.subTest(name):
-                self.assertEqual(merge_route.derive_route(full, **dict(args, **{name: value}))[1], "leave")
+        missing = [("flags", None)] + [("record", {k: v for k, v in MEDIUM.items() if k != key})
+                                       for key in ("created_at", "inputs", "rigor")]
+        for name, value in missing:
+            with self.subTest(name, value=value):
+                _step, outcome, reasons = merge_route.derive_route(full, **dict(args, **{name: value}))
+                self.assertEqual((outcome, reasons[0][0]), ("leave", "gate-unread"))
 
     def test_every_reason_is_one_the_code_gives_but_the_two_the_prompt_decides(self):
         source = (REPO_ROOT / "scripts" / "merge_route.py").read_text(encoding="utf-8")
@@ -416,6 +449,27 @@ class CheckReadTests(CheckCase):
                 self.assertEqual(self.route("check", self.pr)["step"], step)
 
 
+class AuthorTrustedTests(unittest.TestCase):
+    """The author read behind the forced-ask gate, which the evaluator's assembly skips on a sensitive match."""
+
+    def read(self, answers, self_review=False, association=None, forced_ask=True):
+        facts = {"self_review": self_review, "pr": {"author_association": association},
+                 "config": {"sensitive_paths": {"forced_ask": forced_ask}}}
+        with mock.patch.object(merge_route.prep_evaluator, "_fetch_pr_author_association",
+                               side_effect=answers) as fetch:
+            return merge_route._author_trusted(facts, REPO, 1, "."), fetch.call_count
+
+    def test_the_association_is_read_only_on_a_forced_ask_and_again_on_a_failure(self):
+        self.assertEqual(self.read(["MEMBER"]), (True, 1))
+        self.assertEqual(self.read(["CONTRIBUTOR"]), (False, 1))
+        self.assertEqual(self.read([None, "OWNER"]), (True, 2))
+        self.assertEqual(self.read([None, None]), (False, 2))
+        self.assertEqual(self.read([], self_review=True), (True, 0))
+        self.assertEqual(self.read([], association="COLLABORATOR"), (True, 0))
+        self.assertEqual(self.read([], association="NONE"), (False, 0))
+        self.assertEqual(self.read([], forced_ask=False), (False, 0))
+
+
 class LostLockTests(MergerSandbox):
     def setUp(self):
         super().setUp()
@@ -548,6 +602,7 @@ class NewFlagTests(MergerSandbox):
         self.push_to_main({"CLAUDE.md": "<!-- pr-evaluator-sensitive-paths -->\n- `infra/`\n"
                                         "<!-- /pr-evaluator-sensitive-paths -->\n"})
         pr = self.open_pr(1, {"infra/a.txt": "a\n"})
+        pr.author = "someone"  # so the forced ask reads who that is
         self.approve(pr, full_rules=True)
         self.prep()
         self.assertEqual(self.route("check", pr)["outcome"], "merge")

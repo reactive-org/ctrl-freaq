@@ -36,7 +36,7 @@ class QueueTests(MergerSandbox):
             "merge": {"strategy": "squash", "subject": "fix: change 2 (#2)"},
             "record": {"comment_id": 2000, "url": "https://github.com/octo/widgets/pull/2#issuecomment-2000",
                        "head": self.remote("2-change"), "rigor": "full", "full_rules": False},
-            "worktree": str(self.worktree(self.prs[2])), "runnable": True, "pass_reason": None,
+            "inputs_recorded": True, "worktree": str(self.worktree(self.prs[2])), "runnable": True, "pass_reason": None,
         })
 
     def test_named_prs_keep_the_operators_order_and_a_repeat_counts_once(self):
