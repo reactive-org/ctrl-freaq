@@ -52,7 +52,7 @@ that contract, not a missed handoff.
 
 The **gated head** is the `pr.headRefOid` of the opening full run — the one whose facts block asserted
 the workspace — or, after a base update, of the full run at the new head ([`references/base-update.md`](references/base-update.md) §3). Re-run prep with `--refresh --gated-head <gated head>` at the CI join after a CI wait ([`references/ci-overlap.md`](references/ci-overlap.md) §4), before the
-merge-approval gate, before any merge this session makes (a deferred one included) and after a failed one, so the
+merge-approval gate, before an approval the merger acts on is written (the spine's S7-queued), before any merge this session makes (a deferred one included) and after a failed one, so the
 verdict and merge act on the PR's current state, not the opening snapshot — and never pass a
 refresh's own head, which would silently disable the merge pin. This detects **external operator
 action** (approve/comment/merge/close on GitHub mid-run); it is not the forbidden re-verify of your
@@ -110,7 +110,7 @@ schema, omission rules, and closed-set state-marker vocabulary are owned by
 [`../_shared/handoff-format.md`](../_shared/handoff-format.md); the evaluator's per-outcome rubric and
 worked shapes are in [`references/handoff-renderings.md`](references/handoff-renderings.md). **Read
 that reference before composing the handoff** and match the run's outcome to its rubric (approved and queued for the
-merger, approved with no record, terminal merge, story-merged, soft-reject re-route to the resolver or — for a polish
+merger, approved with no record, stopped at the last check before the approval (re-runs the evaluator), terminal merge, story-merged, soft-reject re-route to the resolver or — for a polish
 `apply` that changes the plan, a Re-plan answer, or a thread reply reversing a locked decision — the planner, or — for an epic story deferral — the
 slicer, the `Threads` card's End session (re-runs the evaluator), the re-gate route to the evaluator, the epic drift re-route to the resolver,
 approve-but-skipped). Fill the

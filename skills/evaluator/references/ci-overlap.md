@@ -15,7 +15,7 @@ new opening run, so a `pending` there overlaps again. Everything else keeps the 
 
 - a health-cache hit (S3.1) skips to S4 and never reaches the overlap;
 - an opening `green`, `red` or `none` runs S3.2–S3.5 first, then S4–S4.6, exactly as before;
-- a `pending` read on a later refresh (the S7-gate step 1 or S7-merge refresh) is not an opening read and starts no
+- a `pending` read on a later refresh (the S7-gate step 1, S7-queued or S7-merge refresh) is not an opening read and starts no
   overlap.
 
 ## §2 The watch

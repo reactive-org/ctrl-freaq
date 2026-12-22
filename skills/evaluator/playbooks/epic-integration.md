@@ -71,7 +71,7 @@ close, no epic checkbox to tick, no delivery-log line — those are the child-st
 Read [`../references/handoff-renderings.md`](../references/handoff-renderings.md) and, on S7-queued, emit
 **Approved — queued for the merger** on its Epic line: PR line `open`, `merge: queued`, no Cleanup line, the fence
 carrying `/ctrl-freaq:merger #<PR>`, and a `Why:` saying the merger asks how to merge it — or **Approved with no verdict
-record** (`merge: skipped (no-record)`). `review:` is `APPROVE (operator)` (epic is always asked).
+record** (`merge: skipped (no-record)`). `review:` is `APPROVE (operator)` (epic is always asked). When it stopped before approving, emit the rubric row for that stop: a skip's, the last-check row, or the merged-or-closed row.
 
 On any other **no-merge** exit, emit the matching rubric shape — **soft-reject → re-route** to
 `/ctrl-freaq:resolver #<epic>` (or `/ctrl-freaq:planner revise #<epic>` when it carries

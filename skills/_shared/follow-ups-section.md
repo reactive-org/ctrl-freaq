@@ -34,7 +34,7 @@ epic after its issue had shipped.
   what ties a `file` entry to its issue, so the residue reads the deferral once, through the issue, and
   sees it resolved when the issue closes or is adopted as a story. Omit it for a group with no ledger
   entries (a review-deferred defect, a retry-ladder deferral).
-- **`- To file: <type> — <item>`** — one line per finding an approval leaves for after the merge (#287).
+- **`- To file: <type> — <item>`** — one line per finding, or per `Note:` line that warrants an issue, that an approval leaves for after the merge (#287).
   `<type>` is one of [`follow-up-filing.md`](follow-up-filing.md)'s `Type:` values, and `<item>` is the finding on
   one line, in that file's item terms. The `evaluator` writes it when it approves a PR the `merger` merges, because
   its own session ends before the merge. The `merger` files each one after the merge and replaces the line
@@ -47,7 +47,7 @@ epic after its issue had shipped.
 
 - **Writers add, never rewrite.** Each filing appends its `Filed:` lines, except that the `merger`'s replaces the
   `To file:` lines the issue covers. An evaluation that approves again re-checks the `To file:` lines an earlier approval
-  left: it adds no second line for a finding one already records, and removes one that no longer holds at head or that a
+  left: it adds no second line for a finding, or for a `Note:` line that warrants an issue, that one already records, and removes one that no longer holds at head or that a
   `Filed:` line covers: the PR was reworked in between, and
   the merger files what it finds without judging it. A `Filed:` line is never removed when
   its issue closes — the issue's state is the live fact, read at evaluation time.

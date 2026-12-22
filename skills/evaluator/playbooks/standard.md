@@ -76,7 +76,7 @@ policy) or `APPROVE (operator)` (gate path). The PR merged into a branch that is
 
 On **S7-queued** (every approved PR into the default branch), emit **Approved — queued for the merger**: `merge: queued`,
 no Cleanup line, the fence carrying `/ctrl-freaq:merger #<PR>`; or **Approved with no verdict record**
-(`merge: skipped (no-record)`).
+(`merge: skipped (no-record)`). When it stopped before approving, emit the rubric row for that stop: a skip's, the last-check row, or the merged-or-closed row.
 
 On any other **no-merge** exit, emit the matching rubric shape instead — **soft-reject → re-route** to
 `/ctrl-freaq:resolver #<issue>` (COMMENT verdict or operator Needs-Revision / Reject; PR is

@@ -209,7 +209,8 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py comment <owner/repo> pr <PR> "<facts
   `--inputs none` and without the three block files, keeping `--approved-at`, `--merge` and the squash files, then
   the same `comment`. A second `BODY_TOO_LONG` (the squash body alone passes the cap) writes no record: void the
   counted record, if any, with the COMMENT render below, and say in the review body that this APPROVE has no verdict
-  record (the shared file's "When the fallback is refused too"). On a PR the merger merges, that APPROVE is queued nowhere:
+  record (the shared file's "When the fallback is refused too"). On a standard PR the merger merges whose last refresh read
+  `base-moved`, post no fallback: it would hold `Inputs: none`, so this is §1's stop, S7-skip as `base-moved`. On a PR the merger merges, that APPROVE is queued nowhere:
   the handoff is `merge: skipped (no-record)`. So is one whose record `comment` failed to post twice.
 
 **A COMMENT voids the record** whenever one is counted (the shared file's "Voiding"): the evaluator's own COMMENT

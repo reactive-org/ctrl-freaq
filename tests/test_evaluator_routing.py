@@ -1079,9 +1079,18 @@ class DefaultBranchSplitTests(unittest.TestCase):
         queued = _between(self.spine, "**S7-queued** (APPROVE", "**S7-merge** (APPROVE")
         self.assertIn("under either policy", queued)
         order = [queued.index(token) for token in (
-            "`--refresh --gated-head <gated head>`", "`head-moved`", "Then write the verdict record", "then S7-post")]
+            "`--refresh --gated-head <gated head>`", "a refresh that failed", "a `state` that isn't `open`",
+            "`head-moved`", "`thread.confirmed` is not `true`", "Then write the verdict record", "then S7-post")]
         self.assertEqual(order, sorted(order))
         self.assertIn("a refresh that failed is a stop, never an approval", queued)
+        # Every stop posts no review, whatever the operator answered, and each has its row.
+        self.assertIn("the handoff carries `review: not run` and names an **Approve** it did not act on", queued)
+        rows = (self.REFS / "handoff-renderings.md").read_text(encoding="utf-8").splitlines()
+        for opening in ("| Would approve, and the merger merges it, but the last check",
+                        "| The merger merges it, but the PR was merged or closed"):
+            row = next(line for line in rows if line.startswith(opening))
+            self.assertIn("`review: not run`, `merge: not run`", row)
+        self.assertTrue(any("`DIRTY` at S7-gate step 1 or S7-queued |" in line for line in rows))
         timing = _between(self.spine, "**Post timing.**", "**S7-post**")
         self.assertIn("on a PR the merger merges, S7-queued, which posts it", timing)
         self.assertIn("S7-skip only for a stop found before the approval is written", self.spine)
@@ -1091,6 +1100,10 @@ class DefaultBranchSplitTests(unittest.TestCase):
         self.assertIn("on a standard PR a `base-moved` when its record would hold `Inputs: none`", gate)
         when = _between(self._flat(self.REFS / "base-update.md"), "## §1 When", "## §2 The update")
         self.assertIn("stops at S7 as `base-moved`, before its approval", when)
+        entry = next(line for line in (self.SHARED / "handoff-format.md").read_text(encoding="utf-8").splitlines()
+                     if line.startswith("- evaluator → evaluator (a re-gate"))
+        self.assertIn("when its verdict record would hold `Inputs: none`", entry)
+        self.assertIn("post no fallback: it would hold `Inputs: none`", self._flat(self.REFS / "base-update.md"))
         # Red CI the operator overrides is approvable, but the merger refuses it: the card and the handoff say so.
         discrepancy = _between(self.spine, "**Trust local gate**", "**Treat as red**")
         self.assertIn("the merger merges only on green CI", discrepancy)
@@ -1153,7 +1166,8 @@ class DefaultBranchSplitTests(unittest.TestCase):
         self.assertIn("**`To file:` lines** (`facts.merged_by` `merger`, on a verdict still APPROVE", polish)
         self.assertIn("a `## Polish` `file` entry gets none, since the merger reads the ledger", polish)
         self.assertIn("removed when it no longer holds at head", polish)
-        self.assertIn("that nothing filed and no `To file:` line already records", polish)
+        self.assertIn("and per `Note:` line that warrants an issue, that nothing filed and no `To file:` line already "
+                      "records", polish)
         contract = self._flat(self.SHARED / "follow-ups-section.md")
         self.assertIn("An evaluation that approves again re-checks the `To file:` lines an earlier approval left",
                       contract)
@@ -1219,7 +1233,7 @@ class BaseUpdateTests(unittest.TestCase):
         # A skip at the opening point posted no review and ran no health gate (#255 R3.3).
         row = next(line for line in self.RENDERINGS.read_text(encoding="utf-8").splitlines()
                    if "**Re-gate → `/ctrl-freaq:evaluator" in line and "`head-moved`" in line)
-        self.assertIn("(the opening prep's base update, S3.2's CI join, or S7-gate step 1) carries `review: not run`",
+        self.assertIn("(the opening prep's base update, S3.2's CI join, S7-gate step 1 or S7-queued) carries `review: not run`",
                       row)
         self.assertIn("one found at the opening prep or S3.2 also `health: not run`", row)
         # #258: the S3.2 check point is the CI join's refresh.
@@ -1603,7 +1617,7 @@ class CiOverlapTests(unittest.TestCase):
         self.assertIn("at the CI join", untick)
         self.assertIn("ci-overlap.md", untick)
         skip = self.spine[self.spine.index("**S7-skip**"):self.spine.index("## Return to the routed playbook")]
-        self.assertIn("a skip from S3.2's CI join or S7-gate step 1 comes before any verdict review, so it carries "
+        self.assertIn("a skip from S3.2's CI join, S7-gate step 1 or S7-queued comes before any verdict review, so it carries "
                       "`review: not run`", skip)
         prd = " ".join((REPO_ROOT / "docs" / "prd.md").read_text(encoding="utf-8").split())
         self.assertIn("When CI is still running at the opening, the evaluation, security review and review threads "
