@@ -11,7 +11,7 @@ guide-grounded suggestions to align the doc with it. Every finding cites *where 
 expectation comes from and *where in the doc* it applies. **Report first, apply only on request** — a
 doc like the constitution loads into context on every pipeline run and bad edits are expensive, so
 the reasoning is shown before anything touches the file. One interactive session; it ends with a
-plain summary, never a `## Handoff`.
+plain summary, never a `## Handoff`. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 ## When this applies
 

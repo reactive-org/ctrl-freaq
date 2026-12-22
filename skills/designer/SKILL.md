@@ -9,7 +9,7 @@ Shape a filed issue's user interface with the operator on a working prototype, b
 builds it, and record the design they approve. One session; the conversation is the operator's to drive,
 and nothing survives except the `<!-- ux-design:v1 -->` record on the issue, a tracked prototype pushed
 to the issue's own branch, and a convention follow-up the operator approved. Read this router, run prep, run the one routed playbook, hand off. Your judgment
-is the prototype itself, the states proposed, how the block's prose applies, and the `Why:`.
+is the prototype itself, the states proposed, how the block's prose applies, and the `Why:`. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 ## 1. Prep
 

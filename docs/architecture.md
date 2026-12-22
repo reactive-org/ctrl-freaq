@@ -1002,6 +1002,12 @@ not Handoff):
    gates-only-for-decisions, faithful reporting, handoff-on-clean-exit.
 4. **Handoff** — pointer to the shared schema + this skill's rendering reference.
 
+The paragraph that opens every router also carries the **progress-update** rule, word for word the same in all of
+them: the session states its plan before its first tool call, then gives a short update alongside its next tool call
+when it starts a major new part, changes its plan or launches something slow. It is inline rather than a pointer
+because it governs output that precedes any file read; `skills/_shared/voice.md` "Progress updates" says how to
+apply it.
+
 Size bar: a router fits comfortably in one default `Read` (≤ ~150 lines) — the v1 forced-read
 workaround and the resolver-local `§P-ID` scheme are both retired.
 

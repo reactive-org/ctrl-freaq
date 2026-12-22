@@ -11,7 +11,7 @@ a single `## Handoff`. One issue per run, an Epic's body included: the drafter *
 cutting an Epic into stories, or an issue into slices, is the slicer's at either altitude (#16). One
 drafting attempt, one session. Read this router, run prep, route to exactly one playbook, then hand off.
 Scripts own the mechanical I/O; your judgment is the classification, the PRD-tension calls, the drafting,
-the open-question dispositions, the review verdicts, and the handoff `Why:`.
+the open-question dispositions, the review verdicts, and the handoff `Why:`. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 ## 1. Prep
 

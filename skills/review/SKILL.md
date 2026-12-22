@@ -12,7 +12,7 @@ waiting on a person, one at a time, and records each answer in its thread at onc
 finish a PR's review without opening GitHub, and the evaluator's next run reads every decision. The
 threads, their states and the decision reply are the contract in
 [`../_shared/review-threads.md`](../_shared/review-threads.md); this skill renders it. It ends with a
-plain summary, not a `## Handoff`.
+plain summary, not a `## Handoff`. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 ## Voice
 

@@ -9,7 +9,7 @@ description: Drive one filed GitHub issue — or a whole Epic and its stories �
 One session keeps the run's history while every stage keeps a clean context: plan → open → resolve →
 evaluate → close, each stage in **its own fresh session**, started in the folder it must run in.
 GitHub is the shared memory; this session reads it, briefs the stages, asks the operator, and writes one thing: the target's `rigor:*` label (§3).
-Run it from the project root — from inside a work worktree it can't close that worktree at the end.
+Run it from the project root — from inside a work worktree it can't close that worktree at the end. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 ## 1. Prep
 

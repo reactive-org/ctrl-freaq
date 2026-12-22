@@ -8,7 +8,7 @@ description: You have one filed GitHub issue whose milestones you want tracked s
 Cut **one filed issue** into ordered children and file them as native sub-issues in approved order.
 One session; the children and the handoff are all that survive. Read this router, run prep, run the one
 playbook, hand off. Your judgment is the decomposition: where the seams are, what the walking skeleton
-is, how thick each child should be, and whether the grounding supports cutting at all.
+is, how thick each child should be, and whether the grounding supports cutting at all. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 **One operation, two altitudes**, differing in exactly one parameter — the bar each child must clear,
 set by whether the child gets its own branch and PR. `facts.vector.altitude` names which:

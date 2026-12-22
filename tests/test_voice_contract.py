@@ -78,6 +78,7 @@ class VoiceContractTests(unittest.TestCase):
         self.assertEqual(headings, [
             "## Default persona",
             "## Fixed rules",
+            "## Progress updates",
             "## When an output's own contract wins",
             "## The repo's voice — precedence",
             "## Which outputs follow it",
@@ -268,6 +269,50 @@ class TheVoiceReachesEveryMessageTests(unittest.TestCase):
         for path in SKILLS.glob("*/references/*-prompt.md"):
             with self.subTest(prompt=str(path.relative_to(SKILLS))):
                 self.assertNotIn(self.CLAUSE, _flat(path.read_text(encoding="utf-8")))
+
+
+class ProgressUpdatesTests(unittest.TestCase):
+    """Every router tells the session to state its plan before the first tool call and to update the operator at
+    three moments. The words are inline, not only a pointer: voice.md is not in context at the first tool call."""
+
+    CLAUSE = (
+        "**Progress updates** ([`voice.md`](../_shared/voice.md) \"Progress updates\"): before the session's first tool "
+        "call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short "
+        "update alongside your next tool call whenever you start a major new part of the work, change your plan, or "
+        "launch something slow."
+    )
+
+    def test_every_router_carries_it_once_before_its_first_section(self):
+        routers = sorted(SKILLS.glob("*/SKILL.md"))
+        self.assertEqual(len(routers), 17, [p.parent.name for p in routers])
+        for path in routers:
+            with self.subTest(skill=path.parent.name):
+                text = path.read_text(encoding="utf-8")
+                self.assertEqual(_flat(text).count(self.CLAUSE), 1)
+                self.assertIn(self.CLAUSE, _flat(text[:text.index("\n## ")]))
+
+    def test_voice_md_says_how_to_apply_it(self):
+        section = _flat(_section(VOICE.read_text(encoding="utf-8"), "## Progress updates"))
+        for rule in ("**The plan comes first**", "**Then an update at each of three moments:**",
+                     "**An update travels with the next tool call.** It never ends the turn",
+                     "never only in an update", "**The closing output stands alone.**",
+                     "A dispatched sub-agent writes none"):
+            self.assertIn(rule, section)
+
+    def test_the_handoff_replaces_only_closing_narration(self):
+        for skill in ("planner", "resolver"):
+            with self.subTest(skill=skill):
+                flat = _flat((SKILLS / skill / "SKILL.md").read_text(encoding="utf-8"))
+                self.assertIn("it replaces any ad-hoc closing narration", flat)
+
+    def test_the_stage_brief_covers_a_changed_plan(self):
+        flat = _flat((SKILLS / "coordinator" / "references" / "stage-brief.md").read_text(encoding="utf-8"))
+        self.assertIn("when your plan changes, and before any long-running step", flat)
+
+    def test_no_sub_agent_prompt_carries_it(self):
+        for path in SKILLS.glob("*/references/*-prompt.md"):
+            with self.subTest(prompt=str(path.relative_to(SKILLS))):
+                self.assertNotIn("**Progress updates**", path.read_text(encoding="utf-8"))
 
 
 class RegistryTests(unittest.TestCase):
