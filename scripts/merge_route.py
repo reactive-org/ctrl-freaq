@@ -15,7 +15,8 @@ Subcommands, all ``merge_route.py <subcommand> <owner/repo> [<PR>] --target <bra
 - ``release`` gives the target's lock back.
 
 **Nothing merges on an unread fact.** ``merge`` is reached only by falling through every rule. A fact missing from the
-assembled block, and a read that failed twice, is ``leave`` (``gate-unread``). The evaluator's assembly turns some failed
+assembled block, and a read that failed twice, is ``leave``: as ``gate-unread``, or under the reason of the gate or step it
+feeds (``threads-unread``, ``rigor-raised``, ``forced-ask``, ``update-refused``). The evaluator's assembly turns some failed
 reads into a strict value and a notice: those facts are assembled once more before they can cost an approval.
 
 **Only ``leave`` and ``eject`` remove an approval**, and this script removes none itself: it writes nothing to GitHub
@@ -411,7 +412,8 @@ def _live_gates(facts, record, conversation, flags, author_trusted):
             failed.append(("new-flags", ", ".join(flags["new"] + flags["untriaged"])))
         # A sensitive match puts the record on `full` rules, so a forced ask first seen here has already failed
         # carry-forward (`rigor-raised`), and one seen before was asked on the evaluator's Approve card. Below `full`,
-        # one other thing puts a record on `full` rules and so hides which it was: an author who is not trusted.
+        # one other thing puts a record on `full` rules and so hides which it was: an author who was not trusted, or not
+        # read, at the approval. The author is read now, so one trusted since then merges unasked: an accepted gap (#287).
         policy = _need(facts, "config", "merge_policy").get(facts["pr_type"], "ask")
         if (_need(facts, "config", "sensitive_paths", "forced_ask") and policy == "auto"
                 and _need(record, "rigor") != "full" and not author_trusted):
@@ -432,8 +434,9 @@ def derive_route(facts, *, pass_reason, record, conversation, flags, updates, un
     head before the update was not registered yet (:func:`_late_checks`); ``local_gate``, the ``(result, head)`` the run
     passed back.
 
-    Rules 3 and 4 come before the base update and CI, so a PR that cannot merge costs no CI wait. Every later check
-    reads them again, so they hold at the head that merges. Pure."""
+    Rules 3 and 4 come before the base update and CI, so a PR that cannot merge is never told to update or to wait for
+    CI. Reading its facts can still take one bounded wait for late checks (:func:`_late_checks`), before this table runs.
+    Every later check reads them again, so they hold at the head that merges. Pure."""
     try:
         return _derive(facts, pass_reason, record, conversation, flags, updates, unregistered, cache_green,
                        tip_missing, author_trusted, late_checks, local_gate)
@@ -453,10 +456,11 @@ def _derive(facts, pass_reason, record, conversation, flags, updates, unregister
     runnable_checks = bool(_need(facts, "config", "static_checks"))  # the legacy block's list when only it is declared
 
     # 2. The run cannot act on it. With the base moved, an update would push a head nothing can check, whatever the
-    #    cache says of this one; an integration PR is never updated, so rule 5 decides it.
+    #    cache says of this one. A late check proves there is CI to wait for. An integration PR is never updated, so
+    #    rule 5 decides it.
     if pass_reason is not None:
         return "pass-over", None, [(pass_reason, None)]
-    if base_moved and not integration and ci == "none" and not runnable_checks:
+    if base_moved and not integration and ci == "none" and not runnable_checks and not late_checks:
         return "pass-over", None, [("no-checks", None)]
 
     # 3. The approval does not cover this PR as it stands.
@@ -578,6 +582,12 @@ def _cache_green(facts):
     return len(lines) > 1 and _ALL_GREEN in lines[1]
 
 
+def _association(repo, number, root):
+    """The PR author's association, read twice before it counts as unread (``None``)."""
+    return (prep_evaluator._fetch_pr_author_association(repo, number, root)
+            or prep_evaluator._fetch_pr_author_association(repo, number, root))
+
+
 def _author_trusted(facts, repo, number, root):
     """Whether the PR's author is this account or a trusted one, for the forced-ask gate alone.
 
@@ -589,8 +599,7 @@ def _author_trusted(facts, repo, number, root):
     association = facts["pr"]["author_association"]
     # No declaration is read on a PR that merged or closed since this check began.
     if association is None and (facts["config"]["sensitive_paths"] or {}).get("forced_ask"):
-        association = (prep_evaluator._fetch_pr_author_association(repo, number, root)
-                       or prep_evaluator._fetch_pr_author_association(repo, number, root))
+        association = _association(repo, number, root)
     return trust.is_trusted(association)
 
 
@@ -787,7 +796,7 @@ def build_update(repo, number, target, token, root, folder):
 
     ``result`` is ``pushed`` (``after`` is the new head, which the next ``check`` takes as ``--after-push``) or
     ``already-current``, each with a ``None`` ``step``: run ``check`` again. ``conflict`` ejects the PR, its files in
-    ``details``; anything ``sync-base`` refused or failed at is ``refused`` and leaves the queue. Every run that reaches
+    ``details``; anything ``sync-base`` refused, or failed at twice, is ``refused`` and leaves the queue. Every run that reaches
     ``sync-base`` counts towards :data:`BASE_UPDATE_BOUND`, whatever came of it."""
     errors = folder / "unread.txt"
 
@@ -813,38 +822,57 @@ def build_update(repo, number, target, token, root, folder):
     state = _read_state(folder, token)
     if state["updates"] >= BASE_UPDATE_BOUND:
         return answer("route", "leave", [("update-bound", None)], **extra)
-    # Fetched here first, and twice if need be: inside `sync-base` one dropped connection is a refusal.
-    fetched, why = _read_twice(lambda: _fetch(worktree, pr["headRefName"], target) or True, errors)
-    if fetched is None:
+    checks = folder / "checks.json"
+
+    def before():
+        # Fetched here first: a target that cannot be reached costs no count.
+        _fetch(worktree, pr["headRefName"], target)
+        return (_expected_checks(folder, worktree, pr["headRefOid"]),
+                checks.read_text(encoding="utf-8") if checks.exists() else None)
+
+    read, why = _read_twice(before, errors)
+    if read is None:
         return answer("route", "leave", [("update-refused", why)], "refused", **extra)
+    expected, earlier = read
     state["updates"] += 1
     _write_json(folder / "state.json", state)
-    names = _check_names(pr["statusCheckRollup"]) | _expected_checks(folder, worktree, pr["headRefOid"])
-    checks = folder / "checks.json"
-    earlier = checks.read_text(encoding="utf-8") if checks.exists() else None
-    _write_json(checks, {"head": pr["headRefOid"], "names": sorted(names, key=str)})
-
-    log = io.StringIO()
+    names = _check_names(pr["statusCheckRollup"]) | expected
+    moved = False
     try:
-        with contextlib.redirect_stderr(log):
-            payload, _notices, decision = workspace._build_sync_base(root, pr["headRefName"], target)
-    except _READ_FAILURES as exc:
-        return answer("route", "leave", [("update-refused", log.getvalue().strip() or str(exc))], "refused", **extra)
-    if decision is not None:
-        return answer("route", "leave", [("update-refused", decision["summary"])], "refused", **extra)
-    sync = payload["sync_base"]
-    if sync["conflict"]:
-        return answer("route", "eject", [("conflict", ", ".join(sync["conflict"]["files"]))], "conflict", **extra)
-    if sync["already_current"]:
-        # The head did not move, so what it owes is still what the update that made it recorded.
-        if earlier is None:
-            checks.unlink()
+        # Before the push, so that a run that dies after it leaves the list behind.
+        _write_json(checks, {"head": pr["headRefOid"], "names": sorted(names, key=str)})
+        failed = None
+        for _ in range(2):
+            log = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(log):
+                    payload, _notices, decision = workspace._build_sync_base(root, pr["headRefName"], target)
+                break
+            except _READ_FAILURES as exc:
+                failed = log.getvalue().strip() or str(exc)
         else:
-            atomic.write_text(checks, earlier, ".checks-")
-        return answer(None, result="already-current", **extra)
-    if sync["pushed"]:
-        return answer(None, result="pushed", after=sync["after"], **extra)
-    return answer("route", "leave", [("update-refused", sync["push_error"])], "refused", **extra)
+            return answer("route", "leave", [("update-refused", failed)], "refused", **extra)
+        if decision is not None:
+            said = "; ".join(filter(None, [decision["summary"], failed]))
+            return answer("route", "leave", [("update-refused", said)], "refused", **extra)
+        sync = payload["sync_base"]
+        if sync["conflict"]:
+            return answer("route", "eject", [("conflict", ", ".join(sync["conflict"]["files"]))], "conflict", **extra)
+        # The head and not `pushed`: every hard exit is safe to repeat, since `sync-base` tests the worktree against the
+        # PR's fetched head before it merges, but a push that landed under a failed first try then reads as current.
+        moved = sync["after"] != pr["headRefOid"]
+        if moved:
+            return answer(None, result="pushed", after=sync["after"], **extra)
+        if sync["already_current"]:
+            return answer(None, result="already-current", **extra)
+        return answer("route", "leave", [("update-refused", sync["push_error"])], "refused", **extra)
+    finally:
+        # The head did not move, so what it owes is still what the update that made it recorded.
+        if not moved:
+            if earlier is None:
+                checks.unlink(missing_ok=True)
+            else:
+                atomic.write_text(checks, earlier, ".checks-")
 
 
 # ---------------------------------------------------------------------------
@@ -906,30 +934,34 @@ def _unfiled_polish(body, covers):
 
 
 def build_post_merge(repo, number, target, root, folder):
-    """What PR ``number`` still owes once merged into ``target``: ``(payload, notices)``. ``merged`` false, with
-    nothing owed, on a PR that is not, and ``None``, with a ``POST_MERGE_UNREAD`` notice, when it could not be read:
-    the merge has already happened, so the caller asks again rather than stopping. ``trusted`` is whether the PR body's findings may be filed: this account's PR,
-    or a trusted author's. Raises :class:`_Decision` on ``AUTH_REQUIRED``."""
+    """What PR ``number`` still owes once merged into ``target``: ``(payload, notices)``, every payload with the same keys.
+    ``merged`` false, with nothing owed, on a PR that is not, and ``None``, with a ``POST_MERGE_UNREAD`` notice, when it
+    could not be read: the merge has already happened, so the caller asks again rather than stopping. ``trusted`` is
+    whether the PR body's findings may be filed: this account's PR, or a trusted author's. ``worktree`` is ``None`` when
+    there is none, or with a ``WORKTREE_UNREAD`` notice. Raises :class:`_Decision` on ``AUTH_REQUIRED``."""
+    payload = {"pr": number, "url": None, "state": None, "base": None, "merged": None, "merge_commit": None, "issues": [],
+               "slices": [], "to_file": [], "polish_groups": [], "trusted": False, "branch": None, "worktree": None,
+               "body_path": None}
+    errors = folder / "unread.txt"
+
     def read():
         return read_pr(repo, number, cwd=root), prep_evaluator._fetch_current_user(root)
 
-    owed, why = _read_twice(read, folder / "unread.txt")
+    owed, why = _read_twice(read, errors)
     if owed is None:
-        return {"pr": number, "merged": None}, ["POST_MERGE_UNREAD: #%d: %s" % (number, why)]
+        return payload, ["POST_MERGE_UNREAD: #%d: %s" % (number, why)]
     pr, (viewer, decision) = owed
     if decision is not None:
         raise _Decision(decision)
     merged = pr["state"] == "MERGED" and pr["baseRefName"] == target
-    payload = {"pr": number, "url": pr["url"], "state": pr["state"], "base": pr["baseRefName"], "merged": merged,
-               "merge_commit": (pr["mergeCommit"] or {}).get("oid"), "issues": [], "slices": [], "to_file": [],
-               "polish_groups": [], "trusted": False, "branch": pr["headRefName"], "worktree": None,
-               "body_path": None}
+    payload.update(url=pr["url"], state=pr["state"], base=pr["baseRefName"], merged=merged,
+                   merge_commit=(pr["mergeCommit"] or {}).get("oid"), branch=pr["headRefName"])
     notices = []
     if not merged:
         return payload, notices
     trusted = (pr["author"] or {}).get("login") == viewer
     if not trusted:
-        association = prep_evaluator._fetch_pr_author_association(repo, number, root)
+        association = _association(repo, number, root)
         trusted = trust.is_trusted(association)
         if association is None:
             notices.append(prep_evaluator.PR_AUTHOR_ASSOCIATION_UNAVAILABLE)
@@ -937,8 +969,12 @@ def build_post_merge(repo, number, target, root, folder):
     body_path = folder / "pr-body.md"
     atomic.write_text(body_path, body, ".pr-body-")
     follow_ups = parse.scan_follow_ups(body, repo)
-    if not pr["isCrossRepository"] and pr["headRefName"] in workspace.list_work_branches(root):
-        payload["worktree"] = str(workspace._work_path(root, pr["headRefName"]))
+    if not pr["isCrossRepository"]:
+        branches, why = _read_twice(lambda: workspace.list_work_branches(root), errors)
+        if branches is None:
+            notices.append("WORKTREE_UNREAD: #%d: %s" % (number, why))
+        elif pr["headRefName"] in branches:
+            payload["worktree"] = str(workspace._work_path(root, pr["headRefName"]))
     # The PR's own URL, not the `repo` argument, whose spelling can differ from GitHub's.
     home = pr["url"].rsplit("/pull/", 1)[0]
     issues = _in_this_repo(pr["closingIssuesReferences"] or [], home, notices)

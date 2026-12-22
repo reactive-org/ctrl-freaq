@@ -109,6 +109,9 @@ class RouteTableTests(unittest.TestCase):
         moved_base = dict(nothing, **{"merge_guard.base_moved": True})
         self.assertEqual(self.derive(moved_base), passed)
         self.assertEqual(self.derive(moved_base, cache_green=True), passed)
+        # A late check proves there is CI to wait for, which the updated head will be checked by.
+        self.assertEqual(self.derive(moved_base, late_checks=True), ("update", None, []))
+        self.assertEqual(self.derive(moved_base, late_checks=True, updates=3), ("route", "leave", ["update-bound"]))
         # An integration PR is never updated: its moved base still goes to the resolver.
         self.assertEqual(self.derive(dict(moved_base, **INTEGRATION)), ("route", "eject", ["base-moved"]))
         # It never hides a failing gate at an unmoved base.
@@ -194,7 +197,7 @@ class RouteTableTests(unittest.TestCase):
         for reason, changes, inputs in rows:
             with self.subTest(reason, changes=changes):
                 self.assertEqual(self.derive(changes, **inputs), ("route", "leave", [reason]))
-                # The gates are read before the base and CI: a PR that cannot merge costs no wait.
+                # The gates are read before the base and CI: a PR that cannot merge is never told to update or wait.
                 late = dict(changes, **{"merge_guard.base_moved": True, "ci.class": "red"})
                 self.assertEqual(self.derive(late, **inputs), ("route", "leave", [reason]))
 
@@ -823,6 +826,66 @@ class UpdateTests(MergerSandbox):
         self.assertFalse((self.scratch / "pr-1" / "state.json").exists())
         self.assertEqual(update(1)["result"], "pushed")
 
+    def flaky_update(self, name, fails, target=workspace):
+        """``update`` with the calls of ``target.name`` numbered in ``fails`` raising, or, for ``git fetch``, failing."""
+        real, calls = getattr(target, name), []
+
+        def call(*args):
+            if name != "_git" or args[0][0] == "fetch":
+                calls.append(args)
+                if len(calls) - 1 in fails:
+                    if name == "_git":
+                        return mock.Mock(returncode=128, stdout="", stderr="connection dropped\n")
+                    raise RuntimeError("connection dropped")
+            return real(*args)
+
+        with self.in_process(), mock.patch.object(target, name, call):
+            return merge_route.build_update(REPO, 1, "main", self.token, str(self.root), self.scratch / "pr-1")
+
+    def test_a_fetch_dropped_inside_the_base_update_is_tried_again(self):
+        self.push_to_main({"other.txt": "x\n"})
+        self.assertEqual(self.flaky_update("_git", {1})["result"], "pushed")
+        self.assertEqual(self.state()["updates"], 1)
+
+    def test_a_failed_read_before_the_update_counts_nothing(self):
+        self.push_to_main({"other.txt": "x\n"})
+        answer = self.flaky_update("_expected_checks", {0, 1}, merge_route)
+        self.assertEqual((answer["outcome"], answer["reasons"]), ("leave", ["update-refused"]))
+        self.assertFalse((self.scratch / "pr-1" / "state.json").exists())
+        self.assertEqual(self.flaky_update("_expected_checks", {0}, merge_route)["result"], "pushed")
+
+    def test_only_an_update_that_moved_the_head_changes_what_it_owes(self):
+        folder = self.scratch / "pr-1"
+        checks, head = folder / "checks.json", self.remote(self.pr.branch)
+
+        def sync(**fields):
+            return {"sync_base": dict({"after": head, "conflict": None, "already_current": False, "pushed": False,
+                                       "push_error": "no"}, **fields)}, [], None
+
+        boom = RuntimeError("boom")
+        rows = (([sync(conflict={"files": ["a"]})], "conflict"), ([sync()], "refused"),
+                ([sync(already_current=True)], "already-current"), ([(None, [], {"summary": "ahead"})], "refused"),
+                ([boom, boom], "refused"), ([boom, (None, [], {"summary": "ahead"})], "refused"))
+        for earlier in (None, '{"head": "x", "names": []}'):
+            for answers, result in rows:
+                checks.unlink(missing_ok=True)
+                if earlier is not None:
+                    checks.write_text(earlier, encoding="utf-8")
+                with self.subTest(result, earlier=earlier), mock.patch.object(merge_route, "_fetch"), \
+                        mock.patch.object(merge_route, "read_pr", return_value=self._view(self.pr)), \
+                        mock.patch.object(workspace, "_build_sync_base", side_effect=answers):
+                    answer = merge_route.build_update(REPO, 1, "main", str(answers), str(self.root), folder)
+                    self.assertEqual(answer["result"], result)
+                    self.assertEqual(checks.read_text("utf-8") if checks.exists() else None, earlier)
+        self.assertEqual(answer["details"], {"update-refused": "ahead; boom"})
+        # A push that landed under a failed first try reads as current at a new head.
+        with mock.patch.object(merge_route, "_fetch"), \
+                mock.patch.object(merge_route, "read_pr", return_value=self._view(self.pr)), \
+                mock.patch.object(workspace, "_build_sync_base", side_effect=[boom, sync(after=OTHER, already_current=True)]):
+            answer = merge_route.build_update(REPO, 1, "main", "landed", str(self.root), folder)
+        self.assertEqual((answer["result"], answer["after"]), ("pushed", OTHER))
+        self.assertEqual(json.loads(checks.read_text("utf-8"))["head"], head)
+
     def test_a_refusal_and_a_hard_exit_leave(self):
         folder = self.scratch / "pr-1"
 
@@ -910,6 +973,19 @@ class PostMergeTests(MergerSandbox):
         owed = self.route("post-merge", pr)
         self.assertEqual((owed["merged"], len(owed["notices"])), (None, 1))
         self.assertTrue(owed["notices"][0].startswith("POST_MERGE_UNREAD: #1: "))
+        self.gh_fail = ()
+        self.assertEqual(set(owed), set(self.route("post-merge", pr)))
+
+    def test_a_read_dropped_once_or_a_worktree_unread_costs_no_finding(self):
+        pr = self.merged(author="someone")
+        with self.in_process(), \
+                mock.patch.object(merge_route.prep_evaluator, "_fetch_pr_author_association",
+                                  side_effect=[None, "MEMBER"]), \
+                mock.patch.object(workspace, "list_work_branches", side_effect=RuntimeError("git failed")):
+            owed, notices = merge_route.build_post_merge(REPO, 1, "main", str(self.root), self.scratch / "pr-1")
+        self.assertEqual((owed["merged"], owed["trusted"], owed["worktree"]), (True, True, None))
+        self.assertEqual((len(owed["slices"]), len(owed["to_file"])), (1, 1))
+        self.assertEqual([notice.split(":")[0] for notice in notices], ["WORKTREE_UNREAD"])
 
     def test_a_pr_not_merged_into_this_target_owes_nothing(self):
         pr = self.merged()
