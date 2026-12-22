@@ -76,11 +76,11 @@ note and the notes on D6's **Approve** answer — keep a list of each reusable U
 [`../../_shared/follow-up-filing.md`](../../_shared/follow-up-filing.md) "UX conventions" defines one, without
 stopping to ask; D9 offers it.
 
-Build the prototype and run it exactly as the block says, at the D2 location, then show the operator what
-it does. An adopted prototype (`facts.existing.adopted`) is run as the block says and edited only when the
-operator asks to iterate on it. This is a conversation the operator drives: revise the prototype on every piece of pushback, as
-often as they push back, and re-run it each time. Ground each proposal on the issue's `## Definition of
-done` and the D1 docs. Name the differences each revision makes, so the operator sees what moved.
+Build the prototype and run it exactly as the block says, at the D2 location, then show the operator what it does. Make visuals look better: a
+prototype built here gets a polished look, not a bare one, within what the block and the D1 docs say, since Opus 5.6 keeps visual work simple unless
+asked for more. An adopted prototype (`facts.existing.adopted`) is run as the block says and edited only when the operator asks to iterate on it. This
+is a conversation the operator drives: revise the prototype on every piece of pushback, as often as they push back, and re-run it each time. Ground
+each proposal on the issue's `## Definition of done` and the D1 docs. Name the differences each revision makes, so the operator sees what moved.
 
 ## D4 — Agree the states
 
