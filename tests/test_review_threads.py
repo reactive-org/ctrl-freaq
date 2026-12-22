@@ -85,6 +85,9 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual(titled.split("\n")[2:5], ["### F2 · Token is logged", "", "Claim: token logged"])
         self.assertEqual(rt.root_claim(titled), "token logged")
         self.assertEqual(rt.root_title("\n".join(titled.split("\n")[2:])), "Token is logged")
+        # A poster may bold the label, like the template's others.
+        bold = rt.stamp_root(2, HEAD, "a.py", "line", 1, 2, ["plan:a.py"], "**Title:** Token is logged\n\nwhy")
+        self.assertEqual(bold.split("\n")[2:5], ["### F2 · Token is logged", "", "why"])
         # Only the first line counts, and a body without one keeps the bare heading.
         for body in ("why\nTitle: late", "Title:\nwhy"):
             root = rt.stamp_root(2, HEAD, "a.py", "line", 1, 2, ["plan:a.py"], body)

@@ -727,6 +727,12 @@ class PrepReviewTests(PrepSandboxTestCase):
         self.assertEqual((old["what_to_decide"], old["impact"]), ("keep it?", "none"))
         self.assertEqual([old[k] for k in ("title", "change", "why_flagged", "checked", "not_checked")], [None] * 5)
         self.assertEqual(parts(body="**What to decide:** old\n**Decide:** new")["what_to_decide"], "new")
+        # A label quoted in a code block is text, not a part; an unclosed fence hides nothing after it.
+        for fence, inner in (("```", "**Decide:** quoted"), ("~~~~", "~~~\n**Decide:** quoted\n~~~")):
+            change = "the template is\n\n%s\n%s\n%s\n\nnow." % (fence, inner, fence)
+            quoted = parts(body="**The change:** %s\n\n**Decide:** real?" % change)
+            self.assertEqual((quoted["change"], quoted["what_to_decide"]), (change, "real?"))
+        self.assertEqual(parts(body="**The change:** x\n```\ncode\n\n**Decide:** real?")["what_to_decide"], "real?")
         # An edit made on GitHub can bring CRLF line endings.
         root = rt.stamp_root(9, self.head, "a", "file", None, None, ["plan:a"], text).replace("\n", "\r\n")
         crlf = pr.template_parts({"origin": "pipeline"}, {"marked": True, "body": root})

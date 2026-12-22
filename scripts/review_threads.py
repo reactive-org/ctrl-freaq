@@ -564,8 +564,9 @@ def captures_block(checked, head, pr_url=None):
 
 
 # The line the model opens a thread's body file with: its short title, which `stamp_root` lifts into the root's
-# visible heading (contract §2 "Thread template"), so the title and the `F` id share one line.
-_TITLE_LINE_RE = re.compile(r"\A\s*Title:[ \t]*(\S[^\n]*)(?:\n|\Z)")
+# visible heading (contract §2 "Thread template"), so the title and the `F` id share one line. The label reads bold
+# too, as every other label in the template is.
+_TITLE_LINE_RE = re.compile(r"\A\s*(?:\*\*Title:\*\*|Title:)[ \t]*(\S[^\n]*)(?:\n|\Z)")
 # The heading that line becomes, as a reader finds it.
 _HEADING_RE = re.compile(r"^### F[1-9][0-9]* · (\S.*?)\s*$", re.MULTILINE)
 

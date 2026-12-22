@@ -712,6 +712,27 @@ _LABEL_RE = re.compile(r"^[ \t]*\*\*(%s):\*\*[ \t]*" % "|".join(
     re.escape(label).replace("'", "['\u2019]") for label in sorted(
         [label for labels in _TEMPLATE_LINE_LABELS.values() for label in labels]
         + list(_TEMPLATE_SECTION_LABELS.values()))), re.MULTILINE)
+_FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
+
+
+def _fenced_spans(text):
+    """The ``(start, end)`` offsets of each closed fenced code block in ``text``, so a label quoted in one is never
+    read as a part. An unclosed fence is no span: every part after it would otherwise be lost. Pure."""
+    spans, opened, offset = [], None, 0
+    for line in text.split("\n"):
+        match = _FENCE_RE.match(line)
+        if match:
+            run, rest = match.groups()
+            if opened is None:
+                if run[0] == "~" or "`" not in rest:  # a backtick in the info string makes it inline code
+                    opened = (run, offset)
+            elif run[0] == opened[0][0] and len(run) >= len(opened[0]) and not rest.strip():
+                spans.append((opened[1], offset + len(line)))
+                opened = None
+        offset += len(line) + 1
+    return spans
+
+
 TEMPLATE_KEYS = ("title", "change", "why_flagged", "what_to_decide", "impact", "checked", "not_checked")
 
 
@@ -719,7 +740,8 @@ def template_parts(thread, comment):
     """The thread template's parts (:data:`TEMPLATE_KEYS`): the heading's title and the text after each label's first
     use in a pipeline root the reader counted (`origin: pipeline`, its root `marked`), else ``None`` — absent, empty,
     or a root anyone else wrote, whose text is never taken as the pipeline's (the plan's trusted-roots watchpoint).
-    A section part ends at the next label or the script's closing line; a line part at its line's end. Pure."""
+    A section part ends at the next label or the script's closing line; a line part at its line's end. A label inside
+    a fenced code block is quoted text, not a part. Pure."""
     out = {key: None for key in TEMPLATE_KEYS}
     if thread.get("origin") != "pipeline" or not (comment or {}).get("marked"):
         return out
@@ -730,7 +752,8 @@ def template_parts(thread, comment):
             text = text[:-len(closing)]
             break
     found = {}
-    matches = list(_LABEL_RE.finditer(text))
+    fences = _fenced_spans(text)
+    matches = [m for m in _LABEL_RE.finditer(text) if not any(start <= m.start() < end for start, end in fences)]
     for match, following in zip(matches, matches[1:] + [None]):
         body = text[match.end():following.start() if following else len(text)]
         found.setdefault(match.group(1).replace("\u2019", "'"), body)
