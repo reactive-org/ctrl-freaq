@@ -2083,7 +2083,7 @@ class DesignDepartureTests(unittest.TestCase):
         self.assertNotIn("adopted", order)
 
     def test_the_summary_body_carries_its_explanations(self):
-        self.assertIn("- **A design summary** (`summary` set, #241): one line per explanation in `design.explanations`",
+        self.assertIn("- **A design summary** (`summary` set, #241), under **The change**: one line per explanation in `design.explanations`",
                       self.threads)
         self.assertIn("the review walk shows this text, not an excerpt", self.threads)
 

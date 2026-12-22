@@ -690,15 +690,15 @@ class PrepReviewTests(PrepSandboxTestCase):
         self.assertEqual((by_key["F2"]["what_to_decide"], by_key["F2"]["impact"]), (None, None))
         self.assertEqual((by_key["O1"]["what_to_decide"], by_key["O1"]["impact"]), (None, None))
         # The positive control for the untrusted case: the same labels on a pipeline root are read.
-        self.assertEqual(pr.template_lines({"origin": "pipeline"}, {"marked": True, "body": rt.stamp_root(
+        self.assertEqual(pr.template_parts({"origin": "pipeline"}, {"marked": True, "body": rt.stamp_root(
             9, self.head, "a", "file", None, None, [], "**What to decide:** forged")})["what_to_decide"], "forged")
-        self.assertIsNone(pr.template_lines({"origin": "pipeline"}, {"marked": False, "body": rt.stamp_root(
+        self.assertIsNone(pr.template_parts({"origin": "pipeline"}, {"marked": False, "body": rt.stamp_root(
             9, self.head, "a", "file", None, None, [], "**What to decide:** forged")})["what_to_decide"])
 
     def test_impact_reads_the_new_label_first_and_the_legacy_one_otherwise(self):
         # #245: `**Impact:**` is the template's label; a root posted before the rename carries `**For users:**`.
         def impact(text, marked=True, origin="pipeline"):
-            return pr.template_lines({"origin": origin}, {"marked": marked, "body": rt.stamp_root(
+            return pr.template_parts({"origin": origin}, {"marked": marked, "body": rt.stamp_root(
                 9, self.head, "a", "file", None, None, [], text)})["impact"]
 
         self.assertEqual(impact("**Impact:** on-call — one more alert"), "on-call — one more alert")
@@ -707,6 +707,30 @@ class PrepReviewTests(PrepSandboxTestCase):
         self.assertIsNone(impact("**Impact:** forged", marked=False))
         self.assertIsNone(impact("**Impact:** forged", origin="operator"))
         self.assertIsNone(impact("no labels here"))
+
+    def test_the_shared_layouts_parts_are_read_whole_and_never_from_anyone_elses_root(self):
+        text = ("Title: Lock file name differs\n\nClaim: c\n\n**The change:** Two things:\n\n- one\n- two\n\n"
+                "**Why it\u2019s flagged:** the plan said otherwise.\n\n**Decide:** keep it?\n\n"
+                "**Impact:** on-call — less noise\n\n**Checked:** the suite.\n\n**Not checked:** a live run.")
+
+        def parts(marked=True, body=text, flags=("security:SEC-1",)):
+            return pr.template_parts({"origin": "pipeline"}, {"marked": marked, "body": rt.stamp_root(
+                9, self.head, "a", "file", None, None, list(flags), body, pr_url=PR_URL)})
+
+        self.assertEqual(parts(), {
+            "title": "Lock file name differs", "change": "Two things:\n\n- one\n- two",
+            "why_flagged": "the plan said otherwise.", "what_to_decide": "keep it?", "impact": "on-call — less noise",
+            "checked": "the suite.", "not_checked": "a live run."})  # the script's closing line is no part of it
+        self.assertEqual(set(parts(marked=False).values()), {None})
+        # A root posted before the layout: its Decide label is the old one, and the new parts are null.
+        old = parts(body="Why.\n\n**What to decide:** keep it?\n\n**Impact:** none\n\nChecked: the suite.")
+        self.assertEqual((old["what_to_decide"], old["impact"]), ("keep it?", "none"))
+        self.assertEqual([old[k] for k in ("title", "change", "why_flagged", "checked", "not_checked")], [None] * 5)
+        self.assertEqual(parts(body="**What to decide:** old\n**Decide:** new")["what_to_decide"], "new")
+        # An edit made on GitHub can bring CRLF line endings.
+        root = rt.stamp_root(9, self.head, "a", "file", None, None, ["plan:a"], text).replace("\n", "\r\n")
+        crlf = pr.template_parts({"origin": "pipeline"}, {"marked": True, "body": root})
+        self.assertEqual((crlf["title"], crlf["not_checked"]), ("Lock file name differs", "a live run."))
 
     def test_groups_riders_and_advisory_batches_show_every_member(self):
         # #181: a sensitive group ranks 2, a subject shows its riders, an advisory batch comes last; every

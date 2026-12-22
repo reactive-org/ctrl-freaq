@@ -563,11 +563,37 @@ def captures_block(checked, head, pr_url=None):
     return text
 
 
+# The line the model opens a thread's body file with: its short title, which `stamp_root` lifts into the root's
+# visible heading (contract §2 "Thread template"), so the title and the `F` id share one line.
+_TITLE_LINE_RE = re.compile(r"\A\s*Title:[ \t]*(\S[^\n]*)(?:\n|\Z)")
+# The heading that line becomes, as a reader finds it.
+_HEADING_RE = re.compile(r"^### F[1-9][0-9]* · (\S.*?)\s*$", re.MULTILINE)
+
+
+def split_title(body):
+    """``(title, rest)`` of a model-written thread body: the text of a leading `Title: <title>` line, whitespace
+    collapsed, and the body without it; ``(None, body)`` when the body does not open with one. Pure."""
+    text = _lf(body)
+    match = _TITLE_LINE_RE.match(text)
+    if not match:
+        return None, body
+    return " ".join(match.group(1).split()), text[match.end():].lstrip("\n")
+
+
+def root_title(text):
+    """The title in a pipeline root's script-written heading (its first non-blank line under the stamp), ``None`` on
+    a root with the bare `**F<n>**` heading. ``text`` is the root below its marker and stamp lines. Pure."""
+    first = next((line for line in _lf(text or "").split("\n") if line.strip()), "")
+    match = _HEADING_RE.match(first)
+    return match.group(1) if match else None
+
+
 def stamp_root(f, head, path, subject, start, end, flags, body, supersedes=None, phase=None, group=None,
                advisory=False, pr_url=None, link_paths=None, target=None, captures=None, summary=None):
     """The full text of a pipeline thread's root comment, the thread template's script lines around the
     model-written ``body`` (#181, contract §2 "Thread template"): the marker, the stamp line, the visible
-    `**F<n>**` heading, on a ``"file"`` subject with ``pr_url`` the line `[View the change](<diff_link>)` — on a
+    heading — `### F<n> · <title>` when ``body`` opens with a `Title:` line (:func:`split_title`, which removes it), else
+    `**F<n>**` — on a ``"file"`` subject with ``pr_url`` the line `[View the change](<diff_link>)` — on a
     multi-file thread one such line per file, its path after it, up to :data:`LINK_LINE_CAP`, then one
     :data:`LINK_REMAINDER` line (``link_paths``, ``flags``' head-name list; when empty, :func:`file_check_paths` of
     the anchor and keys) — then
@@ -666,7 +692,9 @@ def stamp_root(f, head, path, subject, start, end, flags, body, supersedes=None,
     if captures is not None:
         link += captures_block(check_captures(captures, flags), head, pr_url) + "\n"
     closing = CLOSINGS[closing_kind(flags, group, advisory)]
-    return "%s\n%s\n**F%d**\n\n%s%s\n\n%s" % (MARKER, stamp, f, link, body.rstrip("\n"), closing)
+    title, body = split_title(body)
+    heading = "### F%d · %s" % (f, title) if title else "**F%d**" % f
+    return "%s\n%s\n%s\n\n%s%s\n\n%s" % (MARKER, stamp, heading, link, body.rstrip("\n"), closing)
 
 
 def stamp_reply(head, body, f=None, decision=None):

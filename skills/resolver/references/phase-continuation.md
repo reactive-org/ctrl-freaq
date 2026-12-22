@@ -247,12 +247,12 @@ design thread with `captures`, first run the upload step, design-check step 6
 URLs into the spec and reports `not_uploaded`. It comes before the review body, which names what it left at its
 fallback, and an upload that does not land never holds the post. Then write each `new` thread's
 `body` file per [`../../evaluator/references/review-threads.md`](../../evaluator/references/review-threads.md) §3,
-to the thread template ([`../../_shared/review-threads.md`](../../_shared/review-threads.md) §2): the signal and
-the change, **What to decide**, **Impact**, what you checked — the flags in a sentence each, the out-of-plan
-`reason` only when `--reasons-trusted true`, a security thread's body opening with its `Claim:` line, a successor's predecessor
-link; the script adds the diff links and the closing line. A **highlight** thread's body names the phase and why it
-is highlighted (the trigger, the category in plain words), then each place to look — every text the payload's
-`highlights` entry for it carries, the fallback said as such — and its **What to decide** asks whether phase
+to the thread template ([`../../_shared/review-threads.md`](../../_shared/review-threads.md) §2): the `Title:`
+line, then **The change**, **Why it's flagged**, **Decide**, **Impact**, **Checked**, **Not checked** — the flags in a sentence each, the
+out-of-plan `reason` only when `--reasons-trusted true`, a security thread's `Claim:` line right after its title, a successor's predecessor
+link; the script adds the diff links and the closing line. A **highlight** thread's **Why it's flagged** names the phase and why it
+is highlighted (the trigger, the category in plain words), and its **The change** each place to look — every text the payload's
+`highlights` entry for it carries, the fallback said as such — and its **Decide** asks whether phase
 `<N>`'s change is right for the phases after it to build on. Then the review body, `review-body.md` in the spec's
 directory: `Phase review — phase <N> @ <7-hex head>` and the phase link (§3), then one line per anchorless trigger,
 named as in the `Checkpoint:` `<why>` (the plan's checkpoint trigger in §2.1's form — `checkpoint highlight · <category>`,
