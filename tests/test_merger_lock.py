@@ -82,7 +82,11 @@ class HoldingTests(MergerLockTestCase):
     def test_note_pr_never_writes_a_pr_the_lock_cannot_be_read_back_with(self):
         token = self.acquire()["token"]
         self.assertEqual(merger_lock.note_pr(REPO, "main", token, "41", self.base)["holder"]["pr"], 41)
-        self.assertEqual(merger_lock.note_pr(REPO, "main", token, "#42", self.base)["reason"], "unreadable")
+        before = self.path.read_bytes()
+        for bad in ("#42", "", [41], float("inf"), 4.9, True, 0, -1):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                merger_lock.note_pr(REPO, "main", token, bad, self.base)
+            self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(merger_lock.holds(REPO, "main", token, self.base)["holder"]["pr"], 41)
 
     def test_release_frees_the_target_for_the_holder_only(self):
@@ -94,6 +98,17 @@ class HoldingTests(MergerLockTestCase):
         self.assertFalse(self.path.exists())
         self.assertEqual(merger_lock.release(REPO, "main", token, self.base)["reason"], "not-holder")
         self.assertTrue(self.acquire()["ok"])
+
+
+    def test_a_target_that_names_no_lock_raises_before_anything_is_touched(self):
+        target, token = "\udc80", "0" * 32
+        for call in (lambda: merger_lock.acquire(REPO, target, self.base),
+                     lambda: merger_lock.holds(REPO, target, token, self.base),
+                     lambda: merger_lock.take_over(REPO, target, token, self.base),
+                     lambda: merger_lock.note_pr(REPO, target, token, 1, self.base),
+                     lambda: merger_lock.release(REPO, target, token, self.base)):
+            self.assertRaises(ValueError, call)
+        self.assertFalse(self.base.exists())
 
 
 class TakeOverTests(MergerLockTestCase):
@@ -203,11 +218,11 @@ class UntrustedPathTests(MergerLockTestCase):
     def test_a_file_that_is_not_this_locks_record_is_never_a_free_target(self):
         token = self.acquire()["token"]
         good = self.on_disk()
-        bad = ["", "{not json", "[]", json.dumps(dict(good, extra=1)), json.dumps(dict(good, target="other")),
+        bad = ["", "{not json", "[]", "[" * 100000, json.dumps(dict(good, extra=1)), json.dumps(dict(good, target="other")),
                json.dumps(dict(good, repo="octo/other")), json.dumps(dict(good, token="short")),
                json.dumps(dict(good, started_at="now")), json.dumps(dict(good, pr=True)), json.dumps(dict(good, pr="9"))]
         for text in bad:
-            with self.subTest(text):
+            with self.subTest(text[:80]):
                 self.path.write_text(text, encoding="utf-8")
                 self.assertUnreadable()
                 self.assertEqual(self.path.read_text(encoding="utf-8"), text)

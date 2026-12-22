@@ -38,7 +38,8 @@ epic after its issue had shipped.
   `<type>` is one of [`follow-up-filing.md`](follow-up-filing.md)'s `Type:` values, and `<item>` is the finding on
   one line, in that file's item terms. The `evaluator` writes it when it approves a PR the `merger` merges, because
   its own session ends before the merge. The `merger` files each one after the merge and replaces the line
-  with the `Filed:` line. An issue the item mentions is **not** a filed deferral.
+  with the `Filed:` line. An issue the item mentions is **not** a filed deferral. The writer keeps the bullet to one
+  line; a reader takes indented text under it as part of the item, and the `Filed:` line replaces all of it.
 - **`- Note: <text>`** — a procedural note (`follow-up-tracking.md` "capture in PR body"): something
   the next session should know that is not worth an issue. An issue it mentions is **not** a deferral.
 
@@ -51,5 +52,7 @@ epic after its issue had shipped.
   or the resolver's staged `pr.md` on a fresh PR.
 - **Reading is lenient.** `scan_follow_ups` takes `Filed:` lines, `To file:` lines (as `to_file`; one whose type is
   not in the set keeps its text and reads with no type) and, for PR bodies written before this
-  contract (4.37.0), any other bullet's issue references — but never a `Note:` line, nor a line under a
-  legacy *Procedural notes* label. It never raises.
+  contract (4.37.0), any other bullet's issue references — but never a `Note:` line or its indented
+  continuation, nor a line under a legacy *Procedural notes* label. `Filed:` and `To file:` bullets are the exception:
+  they are read wherever in the section they stand, nested or under that label included, since the merger replaces one
+  with the other in place. It never raises.

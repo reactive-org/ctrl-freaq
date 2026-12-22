@@ -19,8 +19,10 @@ wins. The lock itself is published whole (:func:`_create`), so a run killed mid-
 current user does not own, a symlink, a directory others can write to, and a file that is not this lock's record all
 read as ``unreadable``. The caller treats that as a hard failure and never as "no merger is running".
 
-Every function but :func:`lock_path` returns ``{ok, token, holder, reason}`` and never raises: ``holder`` is
-``{token, started_at, pr}`` or ``None``, and ``reason`` is ``None`` or one of :data:`REASONS`. ``base_dir`` replaces the
+Every function but :func:`lock_path` returns ``{ok, token, holder, reason}``: ``holder`` is
+``{token, started_at, pr}`` or ``None``, and ``reason`` is ``None`` or one of :data:`REASONS`. No state of the path makes
+one raise. An argument that cannot name a lock or a PR (a ``target`` with no UTF-8 form, a ``pr`` that is no PR number)
+is the caller's error: it raises ``ValueError`` before the lock is touched. ``base_dir`` replaces the
 lock directory, for a test. Import-only: no subcommand, no envelope, no decision code of its own.
 """
 
@@ -39,7 +41,7 @@ from pipelib.hashing import sha256_hex
 
 # Why a call did not succeed. `held`: `acquire` found a holder. `not-holder`: the token passed is not the lock's
 # (or there is no lock). `changed`: `take_over` found another holder than the one it was told of, or none.
-# `unreadable`: the path cannot be trusted, read or written.
+# `unreadable`: the path cannot be trusted, read or written, never a bad argument, which raises.
 REASONS = ("held", "not-holder", "changed", "unreadable")
 
 _TOKEN_RE = re.compile(r"[0-9a-f]{32}")
@@ -136,7 +138,7 @@ def _locked(repo, target, base_dir, step):
     try:
         with _guarded(path):
             return step(path, _read(path, repo, target))
-    except (_Unreadable, OSError, ValueError):
+    except (_Unreadable, OSError, ValueError, RecursionError):
         return _result(reason="unreadable")
 
 
@@ -156,7 +158,8 @@ def _is_holder(record, token):
 
 
 def holds(repo, target, token, base_dir=None):
-    """Whether ``token`` still holds the lock, else ``not-holder`` with whoever does."""
+    """Whether ``token`` still holds the lock, else ``not-holder`` with whoever does, or with ``holder`` ``None`` when no
+    run does."""
     return _locked(repo, target, base_dir,
                    lambda _path, record: _result(record, None if _is_holder(record, token) else "not-holder"))
 
@@ -173,13 +176,25 @@ def take_over(repo, target, holder_token, base_dir=None):
     return _locked(repo, target, base_dir, step)
 
 
+def _pr_number(pr):
+    """``pr`` as :func:`_read` accepts it, or ``ValueError``."""
+    if pr is None or (type(pr) is int and pr > 0):
+        return pr
+    if isinstance(pr, str) and re.fullmatch(r"[1-9][0-9]*", pr):
+        return int(pr)
+    raise ValueError("merger_lock: %r is not a PR number" % (pr,))
+
+
 def note_pr(repo, target, token, pr, base_dir=None):
     """Record the PR the holder has in hand (``None`` for none), which a refused second merger is told. A ``pr`` that is
-    no number is ``unreadable`` with the lock unchanged: written, it would make the lock unreadable to its own holder."""
+    no PR number raises ``ValueError`` with the lock unchanged: written, it would make the lock unreadable to its own
+    holder."""
+    pr = _pr_number(pr)
+
     def step(path, record):
         if not _is_holder(record, token):
             return _result(record, "not-holder")
-        record = dict(record, pr=None if pr is None else int(pr))
+        record = dict(record, pr=pr)
         _replace(path, record)
         return _result(record)
     return _locked(repo, target, base_dir, step)

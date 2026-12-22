@@ -209,11 +209,16 @@ Every script emits exactly one JSON envelope on stdout.
     ([`skills/_shared/doc-catalogue.md`](../skills/_shared/doc-catalogue.md) "Keeping it current").
     Readers skip a bad line silently, so a landed one is a document that stops grounding anything;
     the card's options are fixes made outside, then a re-run.
-  - `TARGET_LOCKED` — another merger run holds the target branch (#287, `scripts/merger_lock.py`);
-    `prep_merger.py`, before the queue is read, and `merge_route.py`, when the run's own token no longer
-    holds the lock. `context` carries the target, when the holder started, the PR it has in hand and its
-    token. The options are to wait for the other run, or, once the operator confirms that session is gone,
-    to take its lock over, which is refused when the holder has changed since the card.
+  - `TARGET_LOCKED` — this run does not hold the target branch's lock (#287, `scripts/merger_lock.py`):
+    another merger run holds it, or the run's own hold was taken over and the lock has since been
+    released. Emitted by `prep_merger.py`, before the queue is read, and `merge_route.py`, when the run's
+    own token no longer holds the lock. `context` carries the target, when the holder started, the PR it
+    has in hand and its token. While another run holds it, the options are to wait for that run, or, once
+    the operator confirms that session is gone, to take its lock over, which is refused when the holder has
+    changed since the card. When no run holds it (the run that took over has finished), the last three are
+    null and there is nothing to wait for or take over: the one option is to start the merger again without
+    a token, which takes the free lock and reads the queue afresh. A null holder token marks this case; a
+    null PR alone means the holder has none in hand.
 
   Adding a code is a contract change: update this section and the router rule together.
 - **Notices** (non-blocking degradations) ride in `notices: []` — e.g. `MARKER_UNTRUSTED` when a

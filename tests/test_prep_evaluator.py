@@ -1591,11 +1591,12 @@ class AssembleFactsTests(PrepEvaluatorSandboxTestCase):
 
     DECISION = {"code": "AUTH_REQUIRED", "summary": "s", "context": {"k": 1}, "options": ["o"]}
 
-    def _call(self, function, wt, fixtures):
+    def _call(self, function, wt, fixtures, **kwargs):
         env = shimenv.intercepted_env(base_env=os.environ, extra={"GH_SHIM_FIXTURES": str(fixtures)})
         out = io.StringIO()
         with mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(out):
-            result = function("88", "octo/widgets", root=str(self.root), scratch_dir=self.scratch, cwd=str(wt))
+            result = function("88", "octo/widgets", root=str(self.root), scratch_dir=self.scratch, cwd=str(wt),
+                              **kwargs)
         return result, out.getvalue()
 
     def _checkout(self):
@@ -1633,6 +1634,26 @@ class AssembleFactsTests(PrepEvaluatorSandboxTestCase):
                 built, stdout = self._call(prep_evaluator.build_facts, wt, fixtures)
                 self.assertIsNone(built)
                 self.assertEqual(_parse_one_envelope(stdout), dict(envelope, notices=notices))
+
+    def test_a_rereads_decision_comes_back_the_same_way(self):
+        wt, fixtures = self._checkout()
+        d, untrusted = self.DECISION, "MARKER_UNTRUSTED: x"
+        cases = (({"after_push": "b" * 40}, {"headRefOid": "a" * 40}), ({"expect_ci": True}, {"statusCheckRollup": []}))
+        for kwargs, first in cases:
+            for function in (prep_evaluator.assemble_facts, prep_evaluator.build_facts):
+                reads = mock.Mock(side_effect=[(first, [], None), (None, [untrusted, "other"], d)])
+                with self.subTest(kwargs, function=function.__name__), \
+                        mock.patch.object(prep_evaluator.gh_pr_gather, "build_pr_facts", reads), \
+                        mock.patch.object(prep_evaluator, "AFTER_PUSH_DELAY", 0), \
+                        mock.patch.object(prep_evaluator, "EXPECT_CI_DELAY", 0):
+                    result, stdout = self._call(function, wt, fixtures, **kwargs)
+                    self.assertEqual(reads.call_count, 2)
+                    if function is prep_evaluator.assemble_facts:
+                        self.assertEqual((result, stdout), ((None, [untrusted], d), ""))
+                    else:
+                        self.assertIsNone(result)
+                        self.assertEqual(_parse_one_envelope(stdout),
+                                         {"status": "needs_decision", "decision": d, "notices": [untrusted]})
 
 
 class SensitivePathsTests(PrepEvaluatorSandboxTestCase):

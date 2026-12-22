@@ -2595,7 +2595,8 @@ def run_security_coverage(args):
 # an epic's merged story PRs left). Lenient, never raises: a body written before the contract (4.37.0)
 # has free-form bullets, so any other bullet's issue references are read too — except a `Note:` line
 # (and its indented continuation) and lines under a legacy *Procedural notes* label, whose issue
-# mentions are context, never deferrals.
+# mentions are context, never deferrals. A `Filed:` or `To file:` bullet is read wherever it stands, nested
+# or under that label included: the merger replaces one with the other in place.
 #
 # `#N` counts only when not preceded by a word character or `/`, so `owner/repo#5` (another repo) and
 # `abc#5` are not this repo's #5. A full URL counts only when it names `repo`; with `repo` None, bare
@@ -2635,12 +2636,16 @@ def scan_follow_ups(pr_body_text, repo=None):
         reference (a mention in its title is not a second filing), and every reference on a legacy
         free-form bullet.
       - `covers` — `{issue: [ledger ids]}` from each `Filed:` line's ` · covers` segment.
-      - `to_file` — `{"type", "item", "line"}` per `To file:` line, wherever in the section it stands, `line` being
-        the bullet verbatim (what its `Filed:` line replaces). An issue it mentions is never in `issues`. A line whose
-        type is not in `FOLLOW_UP_TYPES` keeps its whole text as `item` with `type` `None`, so no finding is lost.
+      - `to_file` — `{"type", "item", "line"}` per `To file:` bullet, `line` being the bullet verbatim, its indented
+        continuation included (what its `Filed:` line replaces), and `item` holding that continuation too. An issue it
+        mentions is never in `issues`. A bullet whose type is not in `FOLLOW_UP_TYPES` keeps its whole text as `item`
+        with `type` `None`, so no finding is lost.
+
+    A `Filed:` or `To file:` bullet is read wherever in the section it stands, its own entry even when nested.
 
     Never raises."""
     lines = (pr_body_text or "").splitlines()
+    verbatim = (pr_body_text or "").splitlines(keepends=True)
     found = _find_section(lines, _FOLLOW_UPS_HEADING)
     if found is None:
         return {"present": False, "issues": [], "covers": {}, "to_file": []}
@@ -2650,34 +2655,38 @@ def scan_follow_ups(pr_body_text, repo=None):
         url_re = re.compile(
             r"https?://github\.com/" + re.escape(repo) + r"/issues/(\d+)\b", re.IGNORECASE
         )
-    issues, covers, to_file = [], {}, []
+    issues, covers, bullets = [], {}, []
     in_notes = False  # under a legacy *Procedural notes* label
     in_note = False  # inside a `- Note:` or `- To file:` bullet (its indented continuation lines too)
-    for raw in lines[start:end]:
+    pending = None  # the open `To file:` bullet: {"first", "last", "texts"}
+    for index in range(start, end):
+        raw = lines[index]
         if not raw.strip():
             continue
         stripped = raw.strip()
         label = _follow_up_label(stripped)
         if label is not None:
             in_notes = label != "filed"
-            in_note = False
+            in_note, pending = False, None
             continue
-        if raw[:1].isspace() and in_note:
-            continue
-        pending = _FOLLOW_UP_TO_FILE_RE.match(stripped)
-        if pending:
+        to_file_match = _FOLLOW_UP_TO_FILE_RE.match(stripped)
+        if to_file_match:
+            pending = {"first": index, "last": index, "texts": [to_file_match.group(1).strip()]}
+            bullets.append(pending)
             in_note = True
-            text = pending.group(1).strip()
-            typed = _FOLLOW_UP_TO_FILE_ITEM_RE.match(text)
-            known = typed is not None and typed.group(1) in FOLLOW_UP_TYPES
-            if text:
-                to_file.append({"type": typed.group(1) if known else None, "item": typed.group(2) if known else text,
-                                "line": stripped})
-            continue
-        in_note = bool(_FOLLOW_UP_NOTE_RE.match(stripped))
-        if in_note or in_notes:
             continue
         filed = _FOLLOW_UP_FILED_RE.match(stripped)
+        indented = raw[:1].isspace()
+        if indented and in_note and not filed:
+            if pending is not None:
+                pending["texts"].append(stripped)
+                pending["last"] = index
+            continue
+        pending = None
+        if not (indented and filed):  # a nested `Filed:` leaves the note around it open
+            in_note = bool(_FOLLOW_UP_NOTE_RE.match(stripped))
+        if not filed and (in_note or in_notes):
+            continue
         if filed:
             refs = _issue_refs(filed.group(1), url_re)[:1]
             if refs:
@@ -2690,6 +2699,15 @@ def scan_follow_ups(pr_body_text, repo=None):
         for number in refs:
             if number not in issues:
                 issues.append(number)
+    to_file = []
+    for bullet in bullets:
+        text = " ".join(part for part in bullet["texts"] if part)
+        if not text:
+            continue
+        typed = _FOLLOW_UP_TO_FILE_ITEM_RE.match(text)
+        known = typed is not None and typed.group(1) in FOLLOW_UP_TYPES
+        to_file.append({"type": typed.group(1) if known else None, "item": typed.group(2) if known else text,
+                        "line": "".join(verbatim[bullet["first"]:bullet["last"] + 1]).strip()})
     return {"present": True, "issues": issues, "covers": covers, "to_file": to_file}
 
 

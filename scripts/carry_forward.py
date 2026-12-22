@@ -434,7 +434,11 @@ def find_record(comments, viewer):
 def approved_record(comments, viewer):
     """The record that says a PR is approved and how to merge it, or ``None``: :func:`find_record`'s counted record,
     only when its verdict is ``APPROVE`` and it holds both an approval time and a merge (one written before #286 holds
-    neither). The one reading of "approved": the merger's queue and the coordinator both call it (#287)."""
+    neither). The one reading of "approved": the merger's queue and the coordinator both call it (#287).
+
+    It approves ``record["head"]``, and this function is not given the PR's current head. A caller must compare the two
+    before it merges: at another head the approval stands only as :func:`build_carry_forward` says, and on an
+    epic-integration PR not at all."""
     record = find_record(comments, viewer)[0]
     if record is None or record["verdict"] != "APPROVE" or record["approved_at"] is None or record["merge"] is None:
         return None

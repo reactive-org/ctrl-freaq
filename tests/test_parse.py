@@ -2224,12 +2224,49 @@ class FollowUpsScanTests(unittest.TestCase):
         scan = parse.scan_follow_ups(body)
         self.assertEqual(scan["issues"], [301, 303])
         self.assertEqual(scan["to_file"], [
-            {"type": "bug", "item": "the timer from #45 leaks — see `a.py`",
-             "line": "- To file: bug — the timer from #45 leaks — see `a.py`"},
+            {"type": "bug", "item": "the timer from #45 leaks — see `a.py` continued: and #46",
+             "line": "- To file: bug — the timer from #45 leaks — see `a.py`\n  continued: and #46"},
             {"type": "feature", "item": "a retry budget", "line": "- To file: feature — a retry budget"},
             {"type": None, "item": "chore — tidy #47", "line": "- To file: chore — tidy #47"},
             {"type": None, "item": "no type here", "line": "- to file: no type here"},
         ])
+
+    NESTED = (
+        "## Follow-ups\n"
+        "- To file: bug — one\n"
+        "  - To file: feature — two\n"
+        "    more of two\n"
+        "- Note: waits on #61\n"
+        "  - To file: bug — three\n"
+        "- Note: and on #62\n"
+        "  - Filed: #309 — nested · covers P9.9\n"
+        "  the note goes on: #63\n"
+        "- To file:\n"
+        "  bug — four, on its own line\n"
+        "**Procedural notes:**\n"
+        "- free-form #64\n"
+        "- To file: bug — five\n"
+    )
+
+    def test_a_nested_or_wrapped_to_file_bullet_is_never_lost(self):
+        for body in (self.NESTED, self.NESTED.replace("\n", "\r\n")):
+            scan = parse.scan_follow_ups(body)
+            self.assertEqual([(e["type"], e["item"]) for e in scan["to_file"]], [
+                ("bug", "one"), ("feature", "two more of two"), ("bug", "three"),
+                ("bug", "four, on its own line"), ("bug", "five")])
+            for entry in scan["to_file"]:
+                self.assertIn(entry["line"], body)
+            # The notes' own mentions, before and after a nested `Filed:`, are still context.
+            self.assertEqual((scan["issues"], scan["covers"]), ([309], {309: ["P9.9"]}))
+
+    def test_replacing_each_line_with_its_filed_line_leaves_a_filed_deferral(self):
+        body, numbers = self.NESTED, []
+        for number, entry in enumerate(parse.scan_follow_ups(body)["to_file"], 401):
+            body = body.replace(entry["line"], "- Filed: #%d — t · covers P1.%d" % (number, number), 1)
+            numbers.append(number)
+        scan = parse.scan_follow_ups(body)
+        self.assertEqual((scan["to_file"], sorted(scan["issues"])), ([], [309] + numbers))
+        self.assertEqual({n: scan["covers"][n] for n in numbers}, {n: ["P1.%d" % n] for n in numbers})
 
     def test_the_type_set_is_the_filing_protocols(self):
         protocol = (REPO_ROOT / "skills" / "_shared" / "follow-up-filing.md").read_text(encoding="utf-8")
