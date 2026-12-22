@@ -80,8 +80,9 @@ class VerdictRecordContractTests(unittest.TestCase):
         self.assertIn("With `--verdict APPROVE`, `render` requires `--merge`", merge)
         self.assertIn("it refuses `--merge`, `--approved-at` and the squash files", merge)
         self.assertIn("refuses any other line break (a carriage return included)", merge)
-        # The record holds S6's choice; an epic's split card can merge otherwise until #287 moves it.
-        self.assertIn("**An epic-integration PR's split card.**", merge)
+        # The record holds S6's choice; the merger's own card can merge an epic otherwise (#287).
+        self.assertIn("**An epic-integration PR's merge card.**", merge)
+        self.assertIn("**Merge commit** / **Squash** / **Leave it** card", merge)
         self.assertIn("nothing re-renders it", merge)
 
     def test_the_replace_count_and_void_rules(self):
@@ -99,6 +100,17 @@ class VerdictRecordContractTests(unittest.TestCase):
         self.assertIn("**posts the COMMENT record as a new comment** with no `--delete-marker-id`", void)
         self.assertIn("With no counted record, a COMMENT writes nothing", void)
         self.assertIn("among evaluators on a release carrying #286", void)
+
+    def test_the_merger_reads_it_and_is_the_second_voider(self):
+        intro = self.text[:self.text.index("## What it holds")]
+        self.assertIn("Two do.", intro)
+        self.assertIn("(../merger/references/leaving-the-queue.md) §1", intro)
+        self.assertTrue((SHARED.parent / "../merger/references/leaving-the-queue.md").resolve().is_file())
+        holds = _section(self.text, "## What it holds", "## When it is written")
+        self.assertIn("approved with `none` only at the recorded head, with the target's tip in it", holds)
+        self.assertIn("or `none` when it can never be carried", holds)
+        void = _section(self.text, "## Voiding", "## The `BODY_TOO_LONG` fallback")
+        self.assertIn("a PR it passes over keeps its record", void)
 
     def test_the_body_too_long_fallback_keeps_the_merge_fields(self):
         fallback = _section(self.text, "## The `BODY_TOO_LONG` fallback")

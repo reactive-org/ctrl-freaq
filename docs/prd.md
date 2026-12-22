@@ -34,7 +34,7 @@ session's loaded instructions contain no other type's flow — a router plus one
   every change lands via PR.
 - **Skills** — fixed names. Pipeline stages: `drafter`, `researcher`, `slicer`, `designer`, `planner`,
   `resolver`, `evaluator`. Standalone tools: `setup`, `question-sweep`, `question-resolver`, `doc-reviewer`,
-  `requirements-gatherer`, `workspace-open`, `workspace-close`, `coordinator`, `review-report`, `review`. Invoked as
+  `requirements-gatherer`, `workspace-open`, `workspace-close`, `coordinator`, `review-report`, `review`, `merger`. Invoked as
   `/ctrl-freaq:<name>`.
 - **Session** — one Claude Code run of one skill. **Handoff** — the summary + copy-pasteable
   next-command block a pipeline session emits on clean exit; the only bridge between sessions.
@@ -59,7 +59,7 @@ session's loaded instructions contain no other type's flow — a router plus one
 
 ## §3 Scope
 
-**In scope for v2:** all nine skills (v3 adds the two workspace tools, making eleven, the slicer, making twelve, the requirements-gatherer, making thirteen, the coordinator, making fourteen, and the review-report, making fifteen, and the review, making sixteen, and the designer pipeline stage, making seventeen), the bundled scripts, the optional read-only board mod
+**In scope for v2:** all nine skills (v3 adds the two workspace tools, making eleven, the slicer, making twelve, the requirements-gatherer, making thirteen, the coordinator, making fourteen, and the review-report, making fifteen, and the review, making sixteen, and the designer pipeline stage, making seventeen, and the merger, making eighteen), the bundled scripts, the optional read-only board mod
 (`hooks/`, §6.8), the shared cross-skill contracts, the plugin manifests, and offline tests for the
 deterministic layer.
 
@@ -561,7 +561,7 @@ ground these are produced by implementation step S1. Lettered items are individu
 
 ## §6 Standalone tool requirements
 
-All ten run only on explicit invocation and end with a plain summary — not a pipeline handoff. The
+All eleven run only on explicit invocation and end with a plain summary — not a pipeline handoff. The
 coordinator's start of a review session on the operator's click is that invocation, relayed.
 The five report-then-apply tools change nothing without the operator seeing the proposal;
 tracked-file edits follow §8.2: staged in a workspace, with the landing offered as a final gate
@@ -573,7 +573,8 @@ an open and the epic sync run on the operator's click of the stage go-ahead that
 close runs as a routine step announced in one line, and the workspace cores' safety decisions
 (`BRANCH_IN_USE`; dirty, unpushed or diverged state; `cwd_inside_target`) still render as cards. The
 review-report (§6.9) writes nothing at all: it only reads. The review (§6.10) writes only decision
-replies in review threads and follow-up issues through the drafter.
+replies in review threads and follow-up issues through the drafter. The merger (§6.11) asks one card before it
+merges anything.
 
 - **§6.1 setup.** Proposes and reconciles the consuming repo's configuration blocks: inventories
   existing blocks, drafts grounded candidates from repo evidence, interviews the operator for
@@ -739,6 +740,24 @@ replies in review threads and follow-up issues through the drafter.
   pushing: its checkout may be ahead of the PR head, and it still judges at the PR head, so a later push
   supersedes an accepted thread whose code it changes rather than invalidating a recorded decision (#257).
   (Appended after §6.9, for the same reason.)
+- **§6.11 merger.** Merges approved PRs into the default branch from a queue, run from the project root (#287).
+  Its prep (`scripts/prep_merger.py`) locks the target branch, so a second merger on it on this machine is refused,
+  then lists every open PR whose counted verdict record (`<!-- evaluator-verdict:v1 -->`, §7) approves it: earliest
+  approval first, or exactly the PRs the operator names, in that order. One consent card shows the order, the PRs it
+  will pass over and any approval that recorded no issue or plan, before anything merges; no card follows for a
+  standard PR. Then, one PR at a time, `scripts/merge_route.py` answers the next step and the session runs it:
+  bring a moved base into the PR's branch in its own worktree, wait for CI on the combined head (or run the repo's
+  declared checks where there is none), and merge pinned to the head that was checked. It merges unasked only a PR
+  whose approval still covers it, with every live gate re-read at that head. An epic-integration PR's base is never
+  brought in, and it merges only on the operator's answer to its own card.
+  A PR the run cannot act on for a reason another evaluation would not fix (no usable worktree, a fork's branch,
+  another person's review still owed, nothing to check it with) is **passed over** and keeps its approval. Any other
+  PR that does not merge **leaves the queue**: its record is voided, a review comment says why and names the next
+  command, and one the resolver must fix (red checks, a conflict, an epic branch the base moved past) goes back to
+  draft. The queue goes on either way. After each merge it closes the deliverable slices GitHub's auto-close misses
+  and files the findings the approval left (`skills/_shared/follow-ups-section.md`), none from a PR body a trusted
+  author did not write. It ends with a plain summary.
+  (Appended after §6.10, for the same reason.)
 
 ## §7 Persisted artifacts (the compatibility contract)
 

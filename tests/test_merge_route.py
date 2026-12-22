@@ -384,6 +384,18 @@ class PassReasonTests(MergerSandbox):
         self.assertEqual(self.read(pr)[1], "stale-worktree")
 
 
+class GateFactTests(unittest.TestCase):
+    def test_the_legacy_block_is_the_whole_gate_and_a_matched_label_is_named(self):
+        facts = {"config": {"static_checks": ["make all"], "static_checks_present": False,
+                            "test_target_raw": "- wrapper: `make test`", "escalation_labels": ["full-suite"]},
+                 "target": {"labels": ["docs", "full-suite"]}, "pr_type": "standard"}
+        self.assertEqual(merge_route._gate_fact(facts), {
+            "static_checks": ["make all"], "test_target": None, "escalation_label": "full-suite",
+            "pr_type": "standard"})
+        facts["config"]["static_checks_present"] = True
+        self.assertEqual(merge_route._gate_fact(facts)["test_target"], "- wrapper: `make test`")
+
+
 class CheckCase(MergerSandbox):
     def setUp(self):
         super().setUp()
@@ -429,6 +441,12 @@ class CheckTests(CheckCase):
             "comment_id": 1000, "url": "https://github.com/octo/widgets/pull/1#issuecomment-1000",
             "head": answer["head"], "rigor": "full", "full_rules": False})
         self.assertTrue(answer["record_read"])
+
+    def test_every_answer_names_the_closing_issues_of_this_repo(self):
+        self.pr.closes_elsewhere = [issue_node(9, "octo/other")]
+        self.assertEqual(self.route("check", self.pr)["issues"], [101])
+        self.write(self.worktree(self.pr), {"dirty.txt": "x\n"})
+        self.assertEqual(self.route("check", self.pr)["issues"], [101])
 
     def test_a_read_that_fails_twice_leaves_with_its_stderr_kept(self):
         real = self._answers

@@ -1,0 +1,309 @@
+"""Offline tests for the merger skill (#287): the standalone tool that merges approved PRs from a queue.
+
+The scripts' behaviour is pinned in tests/test_prep_merger.py, tests/test_merge_route.py and tests/test_merger_run.py.
+Here the prompts are held to them: every step, outcome and reason a script can answer has its instruction, every
+command the prompts run parses, every merge is pinned, and nothing but a ``leave`` or an ``eject`` removes an approval.
+"""
+
+import re
+import shlex
+import sys
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
+import carry_forward  # noqa: E402
+import merge_route  # noqa: E402
+import prep_merger  # noqa: E402
+from pipelib import decisions  # noqa: E402
+from tests.support.retired_tokens import FORBIDDEN_CONTRACT_TOKENS, retired_name_hits  # noqa: E402
+
+SKILL_DIR = REPO_ROOT / "skills" / "merger"
+ROUTER = SKILL_DIR / "SKILL.md"
+FLOW = SKILL_DIR / "playbooks" / "merge-flow.md"
+LEAVING = SKILL_DIR / "references" / "leaving-the-queue.md"
+POST_MERGE = SKILL_DIR / "references" / "post-merge.md"
+LOCAL_GATE = SKILL_DIR / "references" / "local-gate.md"
+FILES = (ROUTER, FLOW, LEAVING, POST_MERGE, LOCAL_GATE)
+
+# A new tool with no v1 counterpart: a growth ceiling only (prd §10's bar is a pipeline-stage bar).
+LOADED_SET_CEILING = 280
+
+
+def _read(path):
+    return path.read_text(encoding="utf-8")
+
+
+def _flat(path):
+    return " ".join(_read(path).split())
+
+
+def _section(text, start, end=None):
+    i = text.index(start)
+    return text[i:text.index(end, i) if end is not None else len(text)]
+
+
+def _commands(path):
+    """Every command in ``path``'s bash fences, one string each, continuations joined and comments dropped."""
+    found = []
+    for block in re.findall(r"^```bash\n(.*?)^```", _read(path), re.S | re.M):
+        lines = block.replace("\\\n", " ").splitlines()
+        found += [" ".join(line.split()) for line in lines if line.strip() and not line.strip().startswith("#")]
+    return found
+
+
+ALL_COMMANDS = [(path.name, command) for path in FILES for command in _commands(path)]
+
+
+def _calls(needle):
+    return [command for _name, command in ALL_COMMANDS if needle in command]
+
+
+def _table_keys(text):
+    """The backticked names in the first cell of every table row."""
+    keys = set()
+    for line in text.splitlines():
+        if line.startswith("| ") and not line.startswith("|---"):
+            keys |= set(re.findall(r"`([a-z-]+)`", line.split("|")[1]))
+    return keys
+
+
+class RouterStructureTests(unittest.TestCase):
+    def setUp(self):
+        self.text = _read(ROUTER)
+        self.flat = _flat(ROUTER)
+
+    def test_the_frontmatter_scopes_the_trigger_and_pins_nothing(self):
+        head = self.text.split("---\n")[1]
+        self.assertEqual([line.split(":")[0] for line in head.splitlines()], ["name", "description"])
+        self.assertIn("name: merger\n", head)
+        # No `disable-model-invocation`: a coordinator's brief starts it, and the key would refuse that call.
+        self.assertIn("Use it only when the operator runs that command or a coordinator's brief names it", head)
+        self.assertIn("each number is a PR, not an issue", head)
+
+    def test_the_four_router_sections_in_order(self):
+        self.assertEqual(re.findall(r"^## \d\. (\w+)", self.text, re.M), ["Prep", "Route", "Invariants", "Summary"])
+
+    def test_one_playbook_and_every_file_reached(self):
+        self.assertEqual([p.name for p in (SKILL_DIR / "playbooks").iterdir()], [FLOW.name])
+        self.assertEqual({p for p in SKILL_DIR.rglob("*.md")}, set(FILES))
+        self.assertIn("(playbooks/merge-flow.md)", self.text)
+        for reference in (LEAVING, POST_MERGE, LOCAL_GATE):
+            self.assertIn("(../references/%s)" % reference.name, _read(FLOW))
+
+    def test_every_relative_link_resolves(self):
+        for path in FILES:
+            for target in re.findall(r"\]\(([^)#]+\.md)\)", _read(path)):
+                with self.subTest(file=path.name, target=target):
+                    self.assertTrue((path.parent / target).resolve().is_file())
+
+    def test_loaded_set_under_ceiling(self):
+        router = len(self.text.splitlines())
+        self.assertLessEqual(router, 150)
+        self.assertLessEqual(router + len(_read(FLOW).splitlines()), LOADED_SET_CEILING)
+
+    def test_it_ends_with_a_summary_and_no_handoff(self):
+        self.assertIn("## 4. Summary — not a `## Handoff`", self.text)
+        for path in FILES:
+            self.assertNotRegex(_read(path), r"(?m)^## Handoff")
+
+    def test_every_decision_the_scripts_emit_is_named(self):
+        rule = _section(self.flat, "**Decision card rule.**", "## 2. Route")
+        for code in (decisions.TARGET_LOCKED, decisions.AUTH_REQUIRED, decisions.AMBIGUOUS):
+            self.assertIn("`%s`" % code, rule)
+        self.assertIn("only once the operator confirms that session is gone", rule)
+        self.assertIn("No decision removes an approval.", rule)
+
+
+class CommandsTests(unittest.TestCase):
+    """The prompts' commands, parsed by the scripts' own parsers."""
+
+    VALUES = {"<owner/repo>": "octo/widgets", "<N>": "7", "[<PR>…]": "7 8", "<target>": "main", "<after>": "a" * 40,
+              "<head>": "b" * 40, "<pass|fail>": "pass", "<record.rigor>": "full"}
+
+    def argv(self, command):
+        for placeholder, value in self.VALUES.items():
+            command = command.replace(placeholder, value)
+        command = re.sub(r"<[a-z][\w. -]*>", "x", command)
+        return shlex.split(command.replace("[", "").replace("]", ""))
+
+    def test_every_merge_route_call_parses_and_every_subcommand_is_called(self):
+        seen = set()
+        for command in _calls("merge_route.py"):
+            args = merge_route._parser().parse_args(self.argv(command)[1:])
+            seen.add(args.subcommand)
+            self.assertEqual(args.repo, "octo/widgets")
+        self.assertEqual(seen, {"check", "update", "post-merge", "release"})
+
+    def test_the_void_renders_with_the_scripts_own_flags(self):
+        (render,) = _calls("carry_forward.py render")
+        for flag in ("--head <head>", "--verdict COMMENT", "--rigor <record.rigor>", "[--full-rules]", "--inputs none"):
+            self.assertIn(flag, render)
+        for refused in ("--merge", "--approved-at", "--squash"):
+            self.assertNotIn(refused, render)
+
+    def test_every_merge_is_pinned_and_names_a_strategy_the_record_can_hold(self):
+        merges = _calls("gh pr merge")
+        self.assertEqual({strategy for strategy in carry_forward.MERGE_STRATEGIES
+                          for command in merges if "--%s " % strategy in command}, set(carry_forward.MERGE_STRATEGIES))
+        for command in merges:
+            self.assertIn("--match-head-commit <head>", command)
+            self.assertNotIn("--auto", command)
+
+    def test_the_squash_text_reaches_the_merge_as_files(self):
+        (squash,) = [command for command in _calls("gh pr merge") if "--squash" in command]
+        self.assertIn('--subject "$(cat "<scratch>/pr-<N>/squash-subject.txt")"', squash)
+        self.assertIn('--body-file "<scratch>/pr-<N>/squash-body.md"', squash)
+
+    def test_the_only_raw_gh_writes_are_the_merge_and_the_draft_flip(self):
+        banned = re.compile(r"\bgh (issue|pr) (create|edit|comment|review|close|reopen)\b|\bgh api\b"
+                            r"|git show \S+:|git grep [^-]|git push|git merge")
+        for name, command in ALL_COMMANDS:
+            self.assertIsNone(banned.search(command), "%s: %s" % (name, command))
+        self.assertEqual(_calls("gh pr ready"), ["gh pr ready <N> --repo <owner/repo> --undo"])
+
+    def test_the_persist_ops_are_the_ones_leaving_and_filing_need(self):
+        ops = {re.search(r"gh_persist\.py ([a-z-]+)", command).group(1) for command in _calls("gh_persist.py")}
+        self.assertEqual(ops, {"edit-comment", "comment", "close", "edit-pr-body"})
+
+
+class StepAndOutcomeTests(unittest.TestCase):
+    def setUp(self):
+        self.each = _section(_read(FLOW), "## 3. Each PR", "## 4. The merge")
+
+    def test_every_step_and_outcome_has_its_row(self):
+        keys = _table_keys(self.each)
+        self.assertLessEqual(set(merge_route.STEPS), keys)
+        self.assertLessEqual(set(merge_route.OUTCOMES), keys)
+
+    def test_every_pass_reason_says_what_clears_it(self):
+        card = _section(_read(FLOW), "## 2. The up-front card", "## 3. Each PR")
+        self.assertEqual(_table_keys(card) - {"pass_reason"}, set(merge_route.PASS_REASONS))
+
+    def test_every_left_out_reason_is_explained_on_the_card(self):
+        card = _section(_flat(FLOW), "**Not in the queue**", "Every `attention` line")
+        for reason in prep_merger.LEFT_OUT_REASONS:
+            self.assertIn("`%s`" % reason, card)
+
+    def test_every_leave_and_eject_reason_has_a_meaning_and_a_remedy(self):
+        text = _read(LEAVING)
+        ejects = _section(text, "**After an `eject`**", "**After a `leave`**")
+        leaves = _section(text, "**After a `leave`**")
+        self.assertEqual(_table_keys(ejects), set(merge_route.EJECT_REASONS))
+        self.assertLessEqual(set(merge_route.LEAVE_REASONS), _table_keys(leaves))
+        self.assertLessEqual(_table_keys(leaves), set(merge_route.LEAVE_REASONS) | set(carry_forward.CARRY_REASONS))
+        self.assertIn("| any other name |", leaves)
+
+    def test_pass_over_and_gone_write_nothing(self):
+        for step in ("pass-over", "gone"):
+            (row,) = [line for line in self.each.splitlines() if line.startswith("| `%s` |" % step)]
+            self.assertIn("Write nothing", row)
+
+    def test_an_update_keeps_ci_expected_on_the_new_head(self):
+        flat = " ".join(self.each.split())
+        self.assertIn("the next `check` takes `--after-push <after>`", flat)
+        self.assertIn("pass `--expect-ci` on every later `check` of this PR", flat)
+
+
+class MergeTests(unittest.TestCase):
+    def test_the_merge_directly_follows_its_check(self):
+        self.assertIn("No card, wait, filing or other PR's work comes between them.", _flat(ROUTER))
+        merge = _section(_flat(FLOW), "## 4. The merge", "## 5. The epic")
+        self.assertIn("Only straight after a `check` that answered `merge`, or §5's second `check`.", merge)
+        self.assertIn("refused again, the PR leaves with the reason `merge-refused`", merge)
+
+    def test_the_epic_pr_asks_then_checks_again_before_it_merges(self):
+        epic = _section(_flat(FLOW), "## 5. The epic", "## 6. After a merge")
+        self.assertIn("**Merge commit** / **Squash** / **Leave it**", epic)
+        self.assertIn("Then run `check` again: the card may have waited hours.", epic)
+        self.assertIn("**Leave it** → it leaves the queue with the reason `operator`", epic)
+        self.assertIn("Its base is never brought in", epic)
+
+
+class UpFrontCardTests(unittest.TestCase):
+    def setUp(self):
+        self.card = _section(_flat(FLOW), "## 2. The up-front card", "## 3. Each PR")
+
+    def test_one_card_with_its_two_answers(self):
+        self.assertIn('`header: "Merge queue"`: **Merge in this order** / **Cancel**', self.card)
+        self.assertIn("nothing more is asked for a standard PR", self.card)
+
+    def test_an_approval_with_no_recorded_inputs_is_marked(self):
+        self.assertIn("**`inputs_recorded` false**", self.card)
+        self.assertIn("its approval recorded no issue or plan, so an edit since cannot be detected, and it goes back to "
+                      "the evaluator if <target> moves first", self.card)
+
+    def test_another_order_rereads_the_queue_under_the_same_lock(self):
+        self.assertIn("run prep again with those PRs and `--token <lock.token>`", self.card)
+
+    def test_a_sole_epic_pr_gets_its_own_card_instead(self):
+        before = _section(_flat(FLOW), "## 1. Before the card", "## 2. The up-front card")
+        self.assertIn("**The queue is one runnable `epic-integration` PR** → no up-front card either", before)
+
+
+class ApprovalAndLockTests(unittest.TestCase):
+    def test_only_leaving_the_queue_touches_the_record(self):
+        for path in FILES:
+            if path is not LEAVING:
+                self.assertFalse([c for c in _commands(path) if "carry_forward.py" in c or "edit-comment" in c], path.name)
+        self.assertIn("**Only `leave` and `eject` remove an approval.**", _flat(ROUTER))
+        self.assertIn("**Cancel** → §7: nothing was merged and every approval stands", _flat(FLOW))
+
+    def test_the_three_writes_come_in_order_and_a_failed_void_stops_there(self):
+        commands = _commands(LEAVING)
+        order = [next(i for i, c in enumerate(commands) if needle in c)
+                 for needle in ("carry_forward.py render", "edit-comment", "pr-review", "gh pr ready")]
+        self.assertEqual(order, sorted(order))
+        flat = _flat(LEAVING)
+        self.assertIn("**If it fails**, stop with this PR: post no review and flip nothing.", flat)
+        self.assertIn("## 3. Back to draft — `eject` only", flat)
+        self.assertIn("When `record_read` is false the call did not read it, so take the queue entry's `record`", flat)
+
+    def test_the_reason_comment_never_reads_as_a_code_review(self):
+        comment = re.search(r"^```markdown\n(.*?)^```", _read(LEAVING), re.S | re.M).group(1)
+        self.assertIsNone(merge_route._CODE_REVIEW_RE.match(comment))
+
+    def test_the_lock_is_released_on_every_exit(self):
+        end = _section(_flat(FLOW), "## 7. Ending the run")
+        self.assertIn("On every exit after prep returned a queue — done, Cancel, or a hard failure — release the lock", end)
+        self.assertIn("Leave `<scratch>` in place", end)
+
+
+class PostMergeTests(unittest.TestCase):
+    def setUp(self):
+        self.flat = _flat(POST_MERGE)
+
+    def test_nothing_is_filed_from_an_untrusted_body(self):
+        self.assertIn("**`trusted` false → file none.**", self.flat)
+
+    def test_each_filed_issue_replaces_its_to_file_lines(self):
+        self.assertIn("the `To file:` lines an issue covers are replaced by its one `Filed:` line", self.flat)
+        self.assertIn("an item whose filing failed keeps its `To file:` line", self.flat)
+
+    def test_a_recovered_merge_looks_for_issues_already_filed(self):
+        self.assertIn("**For a PR this run did not just merge**", self.flat)
+        self.assertTrue(_calls("gh issue list"))
+
+
+class TokenGateTests(unittest.TestCase):
+    def test_no_retired_or_forbidden_token(self):
+        for path in FILES:
+            text = _read(path)
+            self.assertIsNone(FORBIDDEN_CONTRACT_TOKENS.search(text), path.name)
+            self.assertEqual(retired_name_hits(text), [], path.name)
+            self.assertNotIn("redirect_stdout", text)
+            self.assertNotIn("(Recommended)", text)
+            self.assertIsNone(re.search(r"\bw/", text), path.name)
+
+    def test_the_only_stack_named_is_the_gated_build_delegation(self):
+        stack = re.compile(r"swift|xcode|xcb\.sh|foodjournal|rails|rspec|pytest", re.IGNORECASE)
+        for path in FILES:
+            hits = [line for line in _read(path).splitlines() if stack.search(line)]
+            self.assertEqual(len(hits), 1 if path is LOCAL_GATE else 0, path.name)
+        self.assertIn("**If a command begins with `xcodebuild`**", _flat(LOCAL_GATE))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -932,7 +932,8 @@ class MergeGuardTests(unittest.TestCase):
     def test_every_fenced_gh_pr_merge_is_pinned_to_the_gated_head(self):
         # A scan, so a third merge form added later cannot miss the pin.
         found = 0
-        for path in SKILL_DIR.rglob("*.md"):
+        merger = REPO_ROOT / "skills" / "merger"
+        for path in [*SKILL_DIR.rglob("*.md"), *merger.rglob("*.md")]:
             for line in _fenced_lines(path.read_text(encoding="utf-8")):
                 if re.search(r"\bgh\s+pr\s+merge\b", line):
                     found += 1
@@ -940,7 +941,7 @@ class MergeGuardTests(unittest.TestCase):
                         "--match-head-commit", line,
                         "unpinned gh pr merge in %s: %r" % (path.relative_to(REPO_ROOT), line),
                     )
-        self.assertGreaterEqual(found, 3)  # the spine's two forms + the BLOCKED rendering
+        self.assertGreaterEqual(found, 6)  # the spine's two forms, the BLOCKED rendering and the merger's three
 
     def test_s7_merge_refreshes_with_the_gated_head_and_reads_the_guard(self):
         merge = _between(self.SPINE.read_text(encoding="utf-8"), "**S7-merge**", "**S7-skip**")

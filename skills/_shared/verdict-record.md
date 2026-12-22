@@ -2,12 +2,13 @@
 
 The **verdict record** is one PR comment marked `<!-- evaluator-verdict:v1 -->`. It records an APPROVE: the
 head it was reached at, how it was reached, when it was first approved and the merge the evaluator's S6 decided. A
-later evaluation reads it to carry that verdict over a base-only update (`facts.carry_forward`, #255), and a skill
-that merges approved PRs (#287) reads what was approved and how to merge it. This file is the single source of truth
+later evaluation reads it to carry that verdict over a base-only update (`facts.carry_forward`, #255), and the
+`merger` (#287) reads it for what was approved, when, and how to merge it. This file is the single source of truth
 for when a record is written, how it is replaced, which record counts and how it is voided. Every skill that
-writes or voids a record renders it. Today that is the evaluator, in
+writes or voids a record renders it. Two do. The evaluator writes and voids it, in
 [`../evaluator/references/base-update.md`](../evaluator/references/base-update.md) §5, which keeps the commands,
-where each flag's value comes from and when in its spine they run.
+where each flag's value comes from and when in its spine they run. The merger only voids it, when an approved PR leaves
+its queue, in [`../merger/references/leaving-the-queue.md`](../merger/references/leaving-the-queue.md) §1.
 
 ## What it holds
 
@@ -18,7 +19,8 @@ writes, edits or restates a line of it. The fields, by name:
 - `Verdict` — `APPROVE`, or `COMMENT` once voided.
 - `Rigor` and `Full rules` — the rigor level the evaluation ran at and whether it ran on `full` rules.
 - `Inputs` — a digest of the issues and plans the verdict was judged against, or `none` when it can never be
-  carried.
+  carried. The merger merges a standard PR approved with `none` only at the recorded head, with the target's tip in it;
+  an edit to its issue since cannot be noticed, so its up-front card says so.
 - `Carried from` — on a carried APPROVE, the head whose verdict it carried.
 - `Approved at` (#286) — when the PR was approved: ISO-8601 UTC, `Z`-suffixed, whole seconds.
 - `Merge` (#286) — the merge strategy the evaluator's S6 decided: `squash` or `merge`, or `rebase` only on S6's
@@ -76,10 +78,10 @@ line's `$(cat …)` reads exactly the subject recorded. With `--verdict APPROVE`
 two squash files exactly when the strategy is `squash`. Each refusal is a usage error, so a record that would
 not parse is never written.
 
-**An epic-integration PR's split card.** S7-gate's **Approve (merge commit)** / **Approve (squash)** is asked after
-the record is written, and nothing re-renders it. So the record holds S6's strategy, and the evaluator merges with
-the operator's answer, which can differ. Nothing reads the record's merge until #287, which moves that card to the
-merger.
+**An epic-integration PR's merge card.** The record holds S6's strategy, which the merger offers first on its own
+**Merge commit** / **Squash** / **Leave it** card
+([`../merger/playbooks/merge-flow.md`](../merger/playbooks/merge-flow.md) §5). The operator's answer there decides the
+merge and can differ from the record, and nothing re-renders it.
 
 ## Replacing a record
 
@@ -109,8 +111,10 @@ notice), and one by another trusted login in `facts.carry_forward.other_account`
 ## Voiding
 
 **A COMMENT voids the record** whenever one is counted: the record the prep reported, or the record this
-session posted. That covers the evaluator's own COMMENT verdict and the operator's **Needs Revision** /
-**Reject** at S7-gate. The void renders a `COMMENT` record at the gated head with no blocks, no approval time and
+session posted. That covers the evaluator's own COMMENT verdict, the operator's **Needs Revision** /
+**Reject** at S7-gate, and a PR that leaves the merger's queue (its `leave` and `eject` outcomes, and nothing else it
+does: a PR it passes over keeps its record). The void renders a `COMMENT` record at the gated head (the
+merger's: the head it checked, `Rigor` and `Full rules` copied from the counted record) with no blocks, no approval time and
 no merge, and **rewrites the counted record in place** with `gh_persist.py edit-comment`.
 
 That edit is what voids it. An edited record never counts again, so it is no longer the counted record, and

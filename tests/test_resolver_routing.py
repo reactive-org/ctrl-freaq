@@ -3758,7 +3758,7 @@ class DesignCheckConventionTests(unittest.TestCase):
     def test_filing_protocol_names_the_callers_and_owns_the_section(self):
         self.assertIn("or the **designer** (its conventions step, after the approving write", self.filing)
         self.assertIn("and its `Convention` card", self.filing)
-        self.assertIn("(the resolver, the evaluator, the planner, the review tool, or the designer)", self.filing)
+        self.assertIn("(the resolver, the evaluator, the merger, the planner, the review tool, or the designer)", self.filing)
         self.assertIn("the designer's or the review tool's **File as follow-up** answer on its `Convention` card", self.filing)
         self.assertNotIn("design-check Review card's", self.filing)
         section = self.filing.split("## UX conventions — the ui-design doc follow-up", 1)[1]

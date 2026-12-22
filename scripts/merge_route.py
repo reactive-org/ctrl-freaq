@@ -670,27 +670,47 @@ def _record_fact(record):
     return {key: record[key] for key in ("comment_id", "url", "head", "rigor", "full_rules")}
 
 
-def _merge_fact(record, merge_config, folder):
+def _merge_fact(record, merge_config, folder, pr_body=None):
     """How to merge: the recorded strategy, with the squash subject and body as files, so neither reaches a shell
-    line."""
-    fact = {"strategy": record["merge"]["strategy"], "subject_path": None, "body_path": None,
+    line. ``pr_body``, given on an ``ask``, is staged at ``pr_body_path``: the operator may squash a PR whose record says
+    otherwise, and that squash body is written from it."""
+    fact = {"strategy": record["merge"]["strategy"], "subject_path": None, "body_path": None, "pr_body_path": None,
             "delete_branch": merge_config.get("delete_branch_on_merge") is False}
     if fact["strategy"] == "squash":
         for key, name, text in (("subject_path", "squash-subject.txt", record["merge"]["subject"] + "\n"),
                                 ("body_path", "squash-body.md", record["merge"]["body"])):
             atomic.write_text(folder / name, text, ".squash-")
             fact[key] = str(folder / name)
+    if pr_body is not None:
+        atomic.write_text(folder / "pr-body.md", pr_body, ".pr-body-")
+        fact["pr_body_path"] = str(folder / "pr-body.md")
     return fact
+
+
+def _gate_fact(facts):
+    """What the ``local-gate`` step runs: the declared static checks in order, and what test selection takes.
+    ``test_target`` is ``None`` with no such block, and beside the legacy block, whose flat list is the whole gate."""
+    config = facts["config"]
+    labels = facts["target"]["labels"]
+    return {
+        "static_checks": config["static_checks"],
+        # Checks with no static-checks block are the legacy block's.
+        "test_target": config["test_target_raw"] if config["static_checks_present"] else None,
+        "escalation_label": next((label for label in labels if label in config["escalation_labels"]), None),
+        "pr_type": facts["pr_type"],
+    }
 
 
 def _answer(number, step, outcome=None, reasons=(), **extra):
     """The one answer shape. ``reasons`` are the closed-set names; ``details`` says what each one found. ``record`` is
     the approval a ``leave`` or ``eject`` rewrites; with ``record_read`` false this call did not read it, and the PR's
-    own queue entry holds the one to rewrite, so only ``record_read`` true makes a null ``record`` mean there is none."""
+    own queue entry holds the one to rewrite, so only ``record_read`` true makes a null ``record`` mean there is none.
+    ``issues`` are the closing issues in this repo; ``gate`` is :func:`_gate_fact`'s, at ``local-gate`` alone."""
     answer = {
         "pr": number, "step": step, "outcome": outcome, "reasons": [reason for reason, _detail in reasons],
         "details": {reason: detail for reason, detail in reasons if detail}, "state": None, "head": None, "base": None,
-        "ci": None, "worktree": None, "record": None, "record_read": False, "merge": None, "evidence_path": None,
+        "issues": [], "ci": None, "gate": None, "worktree": None, "record": None, "record_read": False, "merge": None,
+        "evidence_path": None,
     }
     answer.update(extra)
     return answer
@@ -702,7 +722,9 @@ def _gone(pr, target):
 
 
 def _pr_extra(pr, **extra):
-    return dict({"state": pr["state"], "head": pr["headRefOid"], "base": pr["baseRefName"]}, **extra)
+    issues = _in_this_repo(pr["closingIssuesReferences"] or [], pr["url"].rsplit("/pull/", 1)[0], [])
+    return dict({"state": pr["state"], "head": pr["headRefOid"], "base": pr["baseRefName"],
+                 "issues": [issue["number"] for issue in issues]}, **extra)
 
 
 def build_check(repo, number, target, token, root, folder, after_push=None, expect_ci=False, local_gate=None):
@@ -782,7 +804,10 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
         late_checks=read["late"], local_gate=local_gate,
     )
     if outcome in ("merge", "ask"):
-        extra["merge"] = _merge_fact(record, facts["merge_config"], folder)
+        extra["merge"] = _merge_fact(record, facts["merge_config"], folder,
+                                     (pr["body"] or "") if outcome == "ask" else None)
+    if step == "local-gate":
+        extra["gate"] = _gate_fact(facts)
     return _answer(number, step, outcome, reasons, **extra), read["notices"]
 
 

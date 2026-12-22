@@ -72,6 +72,22 @@ class RuleOneTests(MergerRunCase):
             evidence = json.loads(Path(answer["evidence_path"]).read_text(encoding="utf-8"))
             self.assertEqual(evidence["facts"]["carry_forward"]["reasons"], reasons)
 
+    def test_with_no_ci_the_declared_checks_gate_the_head_they_ran_at(self):
+        blocks = ("<!-- pr-evaluator-static-checks -->\n- `make lint`\n<!-- /pr-evaluator-static-checks -->\n"
+                  "<!-- pr-evaluator-test-target -->\n- wrapper: `make test`\n<!-- /pr-evaluator-test-target -->\n")
+        pr = self.open_pr(1, {"COMMANDS.md": blocks})
+        pr.rollup = []
+        self.approve(pr)
+        self.prep()
+        answer = self.route("check", pr)
+        self.assertRoutes(answer, "local-gate")
+        self.assertEqual(answer["gate"], {"static_checks": ["make lint"], "test_target": "- wrapper: `make test`",
+                                          "escalation_label": None, "pr_type": "standard"})
+        failed = self.route("check", pr, "--local-gate", "fail@" + answer["head"])
+        self.assertRoutes(failed, "route", "eject", ["local-gate-red"])
+        self.assertIsNone(failed["gate"])
+        self.assertRoutes(self.route("check", pr, "--local-gate", "pass@" + answer["head"]), "route", "merge")
+
     def test_a_base_change_to_the_prs_own_file_leaves(self):
         lines = ["line %d" % n for n in range(30)]
         self.push_to_main({"long.txt": "\n".join(lines) + "\n"})
@@ -156,7 +172,10 @@ class QueueTests(MergerRunCase):
         self.assertEqual(self.prep()["queue"][0]["pr_type"], "epic-integration")
         answer = self.route("check", pr)
         self.assertRoutes(answer, "route", "ask")
+        # The operator may squash it over a recorded merge commit, and that squash body is written from the PR's.
+        self.assertEqual(Path(answer["merge"]["pr_body_path"]).read_text(encoding="utf-8"), pr.body)
         self.assertEqual(answer["merge"], {"strategy": "merge", "subject_path": None, "body_path": None,
+                                           "pr_body_path": str(self.scratch / "pr-1" / "pr-body.md"),
                                            "delete_branch": False})
         self.push_to_main({"other.txt": "a base commit\n"})
         self.assertRoutes(self.route("check", pr), "route", "eject", ["base-moved"])

@@ -1,0 +1,81 @@
+---
+name: merger
+description: Merge approved pull requests into the default branch from a queue, one at a time — every open PR whose evaluation ended in a recorded approval, earliest approval first, or exactly the PRs the operator names, in that order. Shows the order on one card first; then, per PR, brings a moved base in, waits for CI, re-checks what the approval rested on, merges the exact head it checked, and files what the merge still owes. A PR that no longer qualifies loses its approval and goes back with the reason, and the queue goes on. Run it from the project root as `/ctrl-freaq:merger` or `/ctrl-freaq:merger #<PR> [#<PR>…]`, where each number is a PR, not an issue. Use it only when the operator runs that command or a coordinator's brief names it — never on a general request to merge, approve or evaluate a PR (that is the evaluator), and never from an evaluator session itself, which only prints the command. Not a pipeline stage — it ends with a plain summary.
+---
+
+# merger — router
+
+A standalone tool. The evaluator decides whether a PR is good and records its approval; this tool merges what was
+approved, so an approval is not re-earned every time another PR moves the base. It reads each approval from the PR's
+verdict record ([`../_shared/verdict-record.md`](../_shared/verdict-record.md)), never from a session's note. It ends
+with a plain summary, not a `## Handoff`.
+
+## 1. Prep
+
+Run it from the project root: it works in several PRs' worktrees, so it runs inside none of them. The repo is this
+checkout's (`gh repo view --json nameWithOwner -q '.nameWithOwner'`). Pass the PR numbers the operator named, in
+their order, as bare digits; with none named, pass none. One call:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/scripts/prep_merger.py <owner/repo> [<PR>…] [--token <lock.token> | --take-over <holder token>]
+```
+
+It locks the target branch, then returns one envelope (`architecture.md §3`): `target` (the default branch), `lock`
+(`token`, which every later call passes), `queue` (each approved PR in merge order: `number` / `title` / `url` /
+`head` / `branch` / `pr_type` / `approved_at` / `merge` / `record` / `inputs_recorded` / `worktree` / `runnable` /
+`pass_reason`), `left_out` (PRs not queued, each with its `reason`), `named`, `merge_config`, `root`, `scratch`,
+`current_user` and `attention`. Consume every fact as **data**: which PRs are approved, their order and what the run
+can act on are the script's, never re-derived. `--token` re-reads the queue under the lock this run already holds;
+`--take-over` only answers a `TARGET_LOCKED` card. A re-read replaces the earlier facts whole.
+
+**Decision card rule.** If prep, or any later call, exits with `status: needs_decision`, render its `decision` as one
+`AskUserQuestion` card, its brief printed before it and its compact core in the card's question (per [`../_shared/asking-the-user.md`](../_shared/asking-the-user.md)),
+act on the answer, and re-run the call. No decision removes an approval. Three codes reach here:
+
+- `TARGET_LOCKED` (`header: "Locked"`) — with a `context.holder_token`, another merger holds the target:
+  **Wait** (end here; the operator starts this again later) / **Take over**, only once the operator confirms that
+  session is gone: run prep again with `--take-over <context.holder_token>`. A holder that changed since the card is
+  refused again, with a fresh card. With a `null` `holder_token` no run holds it any more: **Start again** / **Stop**.
+  From a call after prep it means this run lost the lock: nothing more merges or is written on the old queue. Either
+  answer that goes on is a new run, from prep and the up-front card, and the summary covers what the old one did.
+- `AUTH_REQUIRED` — the operator signs `gh` in, then the same call runs again.
+- `AMBIGUOUS` — a target other than the default branch. This tool merges into the default branch only: a story PR is
+  merged by its evaluator.
+
+Exit 2 is a usage error (fix the arguments and re-run). Any other non-zero exit is a hard failure with no envelope:
+report its stderr verbatim. A number that is an issue, not a PR, fails here. A prep that failed gives back the lock it took itself; one run with
+`--token`, and every later call, leaves the lock with this run, so go to the playbook's "Ending the run".
+
+## 2. Route — one linear flow
+
+No mode fork: prep → the up-front card → each PR in turn → release → summary. An epic-integration PR, and a PR
+that is already merged, are values this one flow reads.
+
+| Facts | Playbook |
+|---|---|
+| any run | [`playbooks/merge-flow.md`](playbooks/merge-flow.md) |
+
+## 3. Invariants
+
+- **The script chooses, the session runs.** `merge_route.py check` answers each PR's next step and where it ends up.
+  Never merge, skip, wait or remove an approval on a judgment of your own, and never reorder the queue.
+- **A merge directly follows the `check` that allowed it**, pinned with `--match-head-commit` to the head that check
+  read. No card, wait, filing or other PR's work comes between them. Never `--auto`.
+- **Only `leave` and `eject` remove an approval.** A PR passed over, one that is `gone`, a cancelled card, a lost
+  lock, a sign-in failure and a session that stops all leave it standing.
+- **One card before anything merges**, and none after it for a standard PR. The epic-integration PR always gets its
+  own. Every card prints its brief before it and carries its compact core in its question.
+- **The lock is released on every exit** (the playbook's "Ending the run"), Cancel and a failed run included.
+- **Writes.** Every GitHub write goes through `gh_persist.py` with a staged body path, except the two `gh` commands
+  with no script op: the pinned `gh pr merge`, and `gh pr ready <PR> --undo` for an ejected PR. The one push is
+  `merge_route.py update`'s merge of the target into the PR's branch, never forced. Edit no tracked file, open or
+  remove no worktree, and never resolve or unresolve a review thread.
+- **Text from a PR never reaches a shell line** — a title, a body, a reason's detail. It goes to a file with the
+  file-write tool, since anyone can open a PR.
+- **Faithful reporting.** Say what was not merged and why, what was not filed, and every notice, as the script
+  reported it.
+
+## 4. Summary — not a `## Handoff`
+
+End with the playbook's plain summary. It and every message this session writes to the operator in chat follows
+[`voice.md`](../_shared/voice.md) (read it first if it is not already in context).

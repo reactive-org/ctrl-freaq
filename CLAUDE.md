@@ -18,11 +18,15 @@ artifact and no package manager. The "source" is:
   ensure/attach/remove/sync/sync-base/gc/lint/tree-state — `sync-base` the evaluator's merge of a moved base into a PR
   branch, #255 — plus the derived-default-branch helper) and `branching.py` (branch
   naming / type detection / prior-PR rows / linked branches — import-only), `parse.py` (DoD /
-  open-question-links / phases / review levels / the security record / the design comparison, the design departures and the departure classification, plus the `security-coverage` check), the sixteen `prep_*.py`
+  open-question-links / phases / review levels / the security record / the design comparison, the design departures and the departure classification, plus the `security-coverage` check), the seventeen `prep_*.py`
   state-assembly scripts (including `prep_workspace_open.py` / `prep_workspace_close.py`, whose
   prep IS the tool's action, and `prep_coordinator.py`, which composes their pure cores;
-  `prep_review_report.py`, whose prep is the action too; and `scripts/prep_designer.py`, the designer
-  stage's, #204), `scripts/design_record.py` (the `<!-- ux-design:v1 -->` design record's and the
+  `prep_review_report.py`, whose prep is the action too; `scripts/prep_designer.py`, the designer
+  stage's, #204; and `prep_merger.py`, which locks the target branch and builds the merger's queue, #287), `merge_route.py`
+  (the merger's per-PR script, called once per step: `check` answers one queued PR's next step or outcome over
+  `prep_evaluator.assemble_facts`, `update` brings a moved base in, `post-merge` lists what a merged PR owes, `release`
+  gives the lock back, #287), `merger_lock.py` (one merger per target branch, a lock file outside the clone —
+  import-only, #287), `scripts/design_record.py` (the `<!-- ux-design:v1 -->` design record's and the
   `<!-- ui-prototype -->` block's one read model, with its `check` / `stage` / `page` CLI (`page`, #279: the
   designer's approval page from a staged record, through `compare_page.py`) — composed by the
   designer, planner, resolver, evaluator, review and setup preps, #202, #206 — plus the block's
@@ -144,7 +148,7 @@ any prompt edit; they are cheap and they are the only regression net prose has.
 
 ## Architecture
 
-### Seventeen skills: seven pipeline stages, ten standalone tools
+### Eighteen skills: seven pipeline stages, eleven standalone tools
 
 ```
 draft ──▶ research ──▶ slice ──▶ design ──▶ plan ──▶ resolve ──▶ evaluate
@@ -152,7 +156,7 @@ draft ──▶ research ──▶ slice ──▶ design ──▶ plan ──�
 
 The **pipeline stages** are `drafter`, `researcher`, `slicer`, `designer`, `planner`, `resolver`, `evaluator`; the
 **standalone tools** are `setup`, `question-sweep`, `question-resolver`, `doc-reviewer`,
-`requirements-gatherer`, `workspace-open`, `workspace-close`, `coordinator`, `review-report`, `review` ([prd.md §2](docs/prd.md)).
+`requirements-gatherer`, `workspace-open`, `workspace-close`, `coordinator`, `review-report`, `review`, `merger` ([prd.md §2](docs/prd.md)).
 `review-report` (#98) is read-only: one prep call reads a repo's PRs and reports how the review loop
 behaved, from the record [`skills/_shared/review-loop-record.md`](skills/_shared/review-loop-record.md)
 defines. `review` (#171) runs in an issue's worktree and walks the operator through the PR's review
@@ -173,6 +177,10 @@ card answers only: each card answer at once as a decision reply per thread (`gh_
 follow-up** answer's issue through the drafter proxy, and — on a design item or any item of the build-check phase's
 `--phase` walk — a reusable UX convention the operator states, filed on its `Convention` consent card as the ui-design doc
 follow-up (#257, `playbooks/review-flow.md` §2a); it never resolves a thread, and ends with a plain summary.
+`merger` (#287) runs from the project root and merges approved PRs into the default branch from a queue: its prep locks
+the branch and reads each PR's verdict record, one up-front card shows the order, and then `merge_route.py` answers
+each PR's next step, so the prompt never chooses one. A PR it cannot act on is passed over with its approval kept;
+one whose approval no longer holds has its record voided, with the reason posted on the PR.
 `--phase <P>` (#172) scopes it to one resolver phase review: the threads whose root stamp carries that phase (a
 `highlight:<P>` thread wherever posted, #257), with that review's body as context, and a summary that points a change
 request at the resolver's next pass, whose changes round reads it. Its prep accepts a checkout at or ahead of the PR
@@ -980,7 +988,7 @@ now the same rule everything else follows rather than an exception.
   reads and extends it, never resolving an OQ; the resolver and evaluator read the native
   `blocked_by` and hard-gate the in-scope-blocked case, treating the section as a
   tracked-dependency registry, not buildable scope or DoD.
-- `follow-up-filing.md` — the drafter-proxy sub-agent protocol the resolver, the evaluator, the
+- `follow-up-filing.md` — the drafter-proxy sub-agent protocol the resolver, the evaluator, the merger, the
   planner (seam-disposition follow-ups) and the designer use — the designer's spine D9 and the review tool's
   `Convention` card (#257, on a design item or a build-check `--phase` walk) for a reusable UX convention the operator states, filed as a follow-up that
   updates the repo's `role: ui-design` doc ("UX conventions — the ui-design doc follow-up", #207) — to file a follow-up issue (never a hand-crafted
@@ -1024,7 +1032,7 @@ now the same rule everything else follows rather than an exception.
   itself; say what was not checked), the rule that an output's own contract wins inside its ids, `file:line`
   evidence, quotes and parsed lines (proposed GitHub text shown for approval keeping its own template), and the
   precedence rule for the consuming repo's `<!-- ctrl-freaq-voice -->` block, which replaces the persona and
-  nothing else. Its reach is every message a session writes to the operator in chat: all seventeen routers carry
+  nothing else. Its reach is every message a session writes to the operator in chat: all eighteen routers carry
   the clause, folded into an existing line (for example a stage's "Gates only for genuine decisions" or first
   invariant, a tool's summary line or the review tool's `## Voice` section), which `tests/test_voice_contract.py` checks by globbing the routers. Cards, the plan
   summary, the resolver's session summary, the evaluator's PR summary, review items and verdict, the handoff
@@ -1039,8 +1047,10 @@ now the same rule everything else follows rather than an exception.
   start, focused on the phase this run ships). It is never part of the `## Handoff` block.
 - `follow-ups-section.md` — the `## Follow-ups` PR-body section: one `- Filed: <ref> — <title>` line per
   filed issue (one per group), ` · covers <ledger ids>` when the group files `## Polish` entries, and
-  `- Note:` lines for procedural notes, whose issue mentions are never deferrals. Written by the
-  resolver's URL weave and the evaluator's residual filing; read by `parse.py` `scan_follow_ups` into the
+  `- Note:` lines for procedural notes, whose issue mentions are never deferrals, and
+  `- To file: <type> — <item>` lines, findings an approval leaves for after the merge (#287). Written by the
+  resolver's URL weave, the evaluator's residual filing and the merger, which files each `To file:` line and replaces it
+  with its `Filed:` line; read by `parse.py` `scan_follow_ups` into the
   epic residue. The `covers` tie is what lets the epic-integration evaluation see a filed polish entry
   resolved when its issue closes or is adopted as a story, instead of re-blocking on it.
 - `polish-ledger.md` — the `## Polish` PR-body section: the findings the resolver's review loop recorded
@@ -1308,14 +1318,15 @@ block only on Customise, with the operator's text verbatim, and re-ingests an ex
   so is the resolver's failing-tests dispatch of the same prompt (its CI step, #283), which is not the §8 dispatch.
 - **`disable-model-invocation: true` is exactly eight tools** — `doc-reviewer`, `question-sweep`,
   `question-resolver`, `requirements-gatherer`, `workspace-open`, `workspace-close`, `review-report`,
-  `coordinator` (which must never auto-trigger on "work on #N", the resolver's trigger). **`setup` and
-  `review` are the deliberate exceptions**: `setup` stays model-invocable because v1 never carried the key
+  `coordinator` (which must never auto-trigger on "work on #N", the resolver's trigger). **`setup`,
+  `review` and `merger` are the deliberate exceptions**: `setup` stays model-invocable because v1 never carried the key
   on it and the S17 parity run adjudicated the difference rather than "fixing" it
   (`docs/specs/parity/setup.md`, "ADJUDICATION RECORD"); `review` because the coordinator starts it with a
   brief, as it starts a stage, and the key makes the host refuse the skill call that brief asks for, so its
   description scopes the trigger instead (its only writes are decision replies and follow-up filings — a **File as
-  follow-up** issue, or a UX convention on its `Convention` card, #257 — each a card answer). Don't
-  add the key to either on the assumption that all the tools match, or to any skill a coordinator brief starts.
+  follow-up** issue, or a UX convention on its `Convention` card, #257 — each a card answer); `merger` (#287) for the
+  same reason, its description scoping the trigger to the operator's command or a coordinator's brief. Don't
+  add the key to any of them on the assumption that all the tools match, or to any skill a coordinator brief starts.
 - **v2 was written from scratch; v1 lives in git history.** A skill's router + playbooks were
   authored against its `docs/specs/<skill>.md` spec, the PRD, and architecture §9 — never by
   editing v1 prose down. The v1 tree was removed at S20; the last commit carrying the seven
@@ -1442,8 +1453,8 @@ Prose has no compiler, so these greps are it. Run them after any prompt edit; `d
 #    #123 by `<!-- doc-catalogue-upkeep -->`, #145 by `<!-- review-thread:v1 -->`, #151 by
 #    `<!-- security-review:v1 -->`, #171 by `ctrl-freaq:review`, #198 by
 #    `<!-- ctrl-freaq-rigor -->`, #202 by `<!-- ux-design:v1 -->` / `<!-- ui-prototype -->`, #204 by
-#    `ctrl-freaq:designer`, #250 by `<!-- ctrl-freaq-voice -->`, and #255 by
-#    `<!-- evaluator-verdict:v1 -->`; the 5.0.0
+#    `ctrl-freaq:designer`, #250 by `<!-- ctrl-freaq-voice -->`, #255 by
+#    `<!-- evaluator-verdict:v1 -->`, and #287 by `ctrl-freaq:merger`; the 5.0.0
 #    rename turned every `github-pipeline:*` name into `ctrl-freaq:*`, one for one, and the file
 #    header marker `<!-- github-pipeline-config -->` into `<!-- ctrl-freaq-config -->`). #82 shrank
 #    it on purpose by `§3.2`: that token was only ever an example citation of a consuming repo's

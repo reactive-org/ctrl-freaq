@@ -86,6 +86,8 @@ class DispatchedCliScriptsAreExecutableTests(unittest.TestCase):
             "prep_coordinator.py",
             "prep_drafter.py",
             "prep_evaluator.py",
+            "prep_merger.py",
+            "merge_route.py",
             "prep_planner.py",
             "prep_requirements_gatherer.py",
             "prep_researcher.py",
