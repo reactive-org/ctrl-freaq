@@ -49,7 +49,13 @@ It is written once the verdict is settled and the merge is decided, and **before
 - **after S6**, whose strategy, subject and body the record holds, after any confirmation S6 asked;
 - before S7's post timing, so a `base-moved` refresh at S7-gate step 1, which posts no review, still finds it.
 
-Nothing between S6 and S7's post timing can turn the verdict.
+**On a PR the merger merges, an asked approval waits for its answer** (#287). A record puts the PR in the merge queue,
+and the evaluator's `Approve PR` card is the operator's only say on a standard one. So when that card is asked, the
+record is written once it is answered **Approve**, just before the review posts. A session that ends at the card, a head
+that moved under it and an epic-integration PR stopped there for a moved base all leave no new record. Nothing is lost by
+waiting: these PRs take no base update at the card.
+
+Nothing between S6 and S7's post timing can turn the verdict, and at the card only the operator can.
 
 ## The approval time
 
@@ -139,4 +145,5 @@ so it can be long enough on its own for the fallback record to pass the cap. A s
 record can be written for this APPROVE, and the writer handles it without a card: it voids the counted record, if
 there is one, as § "Voiding" says, so no older record outlives this verdict; and it says in the review body that
 this APPROVE has no verdict record, so nothing carries it and nothing merges on it, and the next evaluation runs in
-full.
+full. On a PR the merger merges, the evaluator hands off to another evaluation instead of the merger
+(`merge: skipped (no-record)`), naming the summary to shorten first.

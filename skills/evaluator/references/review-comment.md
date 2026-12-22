@@ -15,6 +15,13 @@ the base was updated and the evaluation ran in full, with `facts.carry_forward.r
 `base-update.md` §6 gives. Under a carried S4 the line stands in for the dimension-by-dimension assessment, which is not
 restated; the gates that still ran at the new head (`base-update.md` §4) are reported as on any run.
 
+## No-record line
+
+Included **only** on an APPROVE that no verdict record could be written for
+([`../../_shared/verdict-record.md`](../../_shared/verdict-record.md) "When the fallback is refused too"): one line, after
+the carried-forward line's place — `This approval has no verdict record: <why>. Nothing carries it forward<, and the merge
+queue cannot see it, so it needs another evaluation>.` — the bracketed part on a PR the merger merges.
+
 ## `## DoD verification` section
 
 Included **only** when the spine's per-phase verification ran (projection annotations were present)
@@ -96,7 +103,8 @@ level, so every design check in a repo whose block predates the line holds until
 
 ## Operator-attribution header (S7-gate step 3)
 
-Prepended to the staged review body when the merge-approval gate ran, so an override of the automated
+Prepended to the staged review body when the merge-approval gate ran (on the epic-integration PR too, whose one
+**Approve** says nothing about how it merges: that is the merger's card, #287), so an override of the automated
 verdict is visible in the PR's audit trail as a **human** decision — mirroring the `operator action
 <ISO-date>` form in [`../../_shared/dod-annotations.md`](../../_shared/dod-annotations.md):
 

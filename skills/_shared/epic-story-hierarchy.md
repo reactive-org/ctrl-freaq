@@ -41,7 +41,7 @@ Slices exist to make delivery progress legible in GitHub: the parent's own rollu
 - **The resolver closes a slice when its last serving phase ships** — the phase's `sub-issue:` key names it (`skills/planner/references/plan-schema.md`), and the map is N:1, so a slice closes on the last of the phases serving it, not the first.
 - **Per shipped phase, not at merge.** Closing every slice when the parent PR merges would move the rollup `0/N → N/N` in one step, and a progress indicator that shows no progress until it shows completion is not a progress indicator.
 - **"Closed" means demonstrable, not merged.** A slice's bar is *demonstrable*, and a phase shipped to the parent's branch is demonstrable. The slice does not claim its code is on the default branch — the parent's own state claims that. This is why closing before the parent merges is coherent rather than a lie.
-- **The evaluator is a merge-time backstop only**, closing slices left open by an interrupted run (`skills/evaluator/playbooks/story.md`, `standard.md`). Both closes are idempotent, so the two writers never contend.
+- **The skill that merges the PR is a merge-time backstop only**, closing slices left open by an interrupted run: the merger for a PR into the default branch (`skills/merger/references/post-merge.md`), the evaluator for any other (`skills/evaluator/playbooks/story.md`, `standard.md`). Every close is idempotent, so the writers never contend.
 
 A slice set that never closes is worse than no slices at all: it leaves a permanent `0/N` rollup, a progress indicator reading "no progress" forever. That is the same defect the `## Stories` checklist was retired for, one level down.
 

@@ -1249,6 +1249,13 @@ def _parse_closing_issue_dod(body_text, issue_number):
 # ---------------------------------------------------------------------------
 
 
+def _merged_by(base_ref_name, root_branch):
+    """Which skill merges this PR (#287): ``merger`` for one into the default branch, a standard and an
+    epic-integration PR alike, else ``evaluator``. Keyed on the base and never on ``pr_type``: a standard PR into
+    another branch is still the evaluator's to merge."""
+    return "merger" if base_ref_name == root_branch else "evaluator"
+
+
 def _suggested_playbook(pr_type, pr_state):
     """Map ``(pr_type, pr_state)`` to the suggested playbook filename (architecture.md §5: "Prep
     proposes (suggested_playbook); the router confirms against the table"). A closed/merged PR
@@ -1331,7 +1338,7 @@ def _catalogue_attention(grounding_docs, catalogue_absent):
 
 
 def _build_attention(workspace_envelope, pr_envelope, blocked_by_by_issue=None, merge_guard=None,
-                     sensitive_paths_fact=None):
+                     sensitive_paths_fact=None, merger_brings_base=False):
     attention = []
     if workspace_envelope is not None:
         setup = workspace_envelope.get("setup") or {}
@@ -1356,8 +1363,10 @@ def _build_attention(workspace_envelope, pr_envelope, blocked_by_by_issue=None, 
     if guard.get("base_moved"):
         base = guard.get("base") or {}
         attention.append(
-            "%s is %s commit(s) ahead of this PR's head — the merge will skip as base-moved until "
-            "the branch is updated and re-gated" % (base.get("ref"), base.get("behind_by"))
+            "%s is %s commit(s) ahead of this PR's head — %s" % (
+                base.get("ref"), base.get("behind_by"),
+                "the merger brings it in before it merges" if merger_brings_base else
+                "the merge will skip as base-moved until the branch is updated and re-gated")
         )
     if pr_envelope.get("mergeStateStatus") == "DIRTY":
         attention.append("Branch has conflicts — resolve before merging.")
@@ -1904,6 +1913,7 @@ def assemble_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, c
             "closingIssuesReferences": closing_issues,
         },
         "pr_type": pr_type,
+        "merged_by": _merged_by(pr_envelope["baseRefName"], root_branch),
         "review_issue": branch_issue,
         "ci": {"class": ci_class, "fail_checks": ci_fail_checks},
         "health_cache": health_cache,
@@ -1923,6 +1933,8 @@ def assemble_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, c
         "attention": _build_attention(
             workspace_envelope, pr_envelope, blocked_by_by_issue, merge_guard,
             gate_config.get("sensitive_paths"),
+            merger_brings_base=pr_type == "standard"
+            and _merged_by(pr_envelope["baseRefName"], root_branch) == "merger",
         )
         + config_attention
         + _catalogue_attention(grounding_docs, DOC_CATALOGUE_ABSENT in catalogue_notices)

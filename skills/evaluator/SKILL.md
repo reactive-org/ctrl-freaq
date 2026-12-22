@@ -1,11 +1,11 @@
 ---
 name: evaluator
-description: Evaluate a pull request against its origin issue, post a formal GitHub approval or soft-rejection review, and merge it with the right strategy for a clean history. Use whenever the user references a PR to evaluate, approve, or merge — "is PR #N ready to merge?", "approve that PR if it looks good", "evaluate PR #N", "what's the right merge strategy?", "give me the squash title for #N", or "the review loop is done, what's next?". Use even after a `/code-review` run (that covers code quality; this covers issue-fit, scope, doc grounding, and merge strategy) and even when the PR was opened manually. Do NOT approve or merge a PR outside this skill.
+description: Evaluate a pull request against its origin issue, post a formal GitHub approval or soft-rejection review, and settle how it merges for a clean history. A PR into the default branch ends at the recorded approval and a handoff to the merger, which merges it; a story PR, or any PR into another branch, is merged here. Use whenever the user references a PR to evaluate, approve, or merge — "is PR #N ready to merge?", "approve that PR if it looks good", "evaluate PR #N", "what's the right merge strategy?", "give me the squash title for #N", or "the review loop is done, what's next?". Use even after a `/code-review` run (that covers code quality; this covers issue-fit, scope, doc grounding, and merge strategy) and even when the PR was opened manually. Do NOT approve a PR outside this skill, or merge one outside this skill and the merger.
 ---
 
 # evaluator — router
 
-The final gate between "code reviewed" and "merged cleanly into main." One PR, one session. Read
+The final gate between "code reviewed" and "approved to merge." One PR, one session. Read
 this router, run prep, route to exactly one playbook, then hand off. Scripts own the mechanical
 work; your judgment is the verdict, the merge call, and the handoff `Why:`.
 
@@ -24,7 +24,7 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/prep_evaluator.py <PR> <owner/repo>
 ```
 
 It returns one JSON **facts block** (`architecture.md §4`): `target`, `vector`, `suggested_playbook`,
-`pr` (with `mergeStateStatus`/`reviewDecision`/`closingIssuesReferences`), `pr_type`, `review_issue` (the issue the PR's branch names, or `null`), `ci` (`class` +
+`pr` (with `mergeStateStatus`/`reviewDecision`/`closingIssuesReferences`), `pr_type`, `merged_by` (#287: which skill merges this PR — `merger` when its base is the default branch, else `evaluator`; on every run, `--refresh` included), `review_issue` (the issue the PR's branch names, or `null`), `ci` (`class` +
 `fail_checks`), `health_cache` (`hit`/`sha`), `merge_guard` (`head_moved`/`base_moved`/`skip_reason` — may
 the merge land the gated head on the current base? `null` when the PR isn't open), `self_review`, `config` (the four gate blocks, plus `sensitive_paths` whose `forced_ask` S7 reads, from **the PR-head worktree's working tree**;
 `config.source` names the checkout/branch/SHA and its dirty state — this PR supplies the gates it
@@ -52,7 +52,7 @@ that contract, not a missed handoff.
 
 The **gated head** is the `pr.headRefOid` of the opening full run — the one whose facts block asserted
 the workspace — or, after a base update, of the full run at the new head ([`references/base-update.md`](references/base-update.md) §3). Re-run prep with `--refresh --gated-head <gated head>` at the CI join after a CI wait ([`references/ci-overlap.md`](references/ci-overlap.md) §4), before the
-merge-approval gate, before any merge (a deferred one included) and after a failed one, so the
+merge-approval gate, before any merge this session makes (a deferred one included) and after a failed one, so the
 verdict and merge act on the PR's current state, not the opening snapshot — and never pass a
 refresh's own head, which would silently disable the merge pin. This detects **external operator
 action** (approve/comment/merge/close on GitHub mid-run); it is not the forbidden re-verify of your
@@ -63,14 +63,14 @@ own write.
 Prep proposes `suggested_playbook`; confirm it against this table by `vector.type` (= `pr_type`).
 Read **exactly one** playbook. Every playbook opens by reading the shared spine
 `playbooks/evaluate-spine.md` (identify → health gate → 5-dimension evaluation → verdict → merge-strategy → merge-approval
-gate → merge; a CI run pending at the opening overlaps the evaluation up to the threads' post, the threads gate and the verdict waiting
-for its CI join); the routed playbook adds only the **post-verdict actions that differ by PR shape**.
+gate → merge, or the handoff to the merger; a CI run pending at the opening overlaps the evaluation up to the threads' post, the threads gate and the verdict waiting
+for its CI join); the routed playbook adds only the **post-verdict actions that differ by PR shape**. What `facts.merged_by` `merger` changes is the spine's S7.
 
 | `vector.type` | Playbook | What differs from the spine |
 |---|---|---|
-| `standard` | `playbooks/standard.md` | terminal after merge; residual follow-up filing; cleanup |
+| `standard` | `playbooks/standard.md` | `merged_by` `merger`: ends at the posted verdict, forward to the merger; `evaluator` (a base that is not the default branch): residual follow-up filing and cleanup after the merge, terminal |
 | `story` | `playbooks/story.md` | on merge: close story (the epic's rollup follows), project progress only on a legacy epic, record this story's delivery-log entry; forward handoff |
-| `epic-integration` | `playbooks/epic-integration.md` | full-suite gate (fact), always-gated merge, epic-DoD historical walk; terminal |
+| `epic-integration` | `playbooks/epic-integration.md` | full-suite gate (fact), always-asked approval, epic-DoD historical walk; ends at the posted verdict, forward to the merger |
 
 **Override rule** (`architecture.md §5`): honor `suggested_playbook` unless the thread carries
 evidence the script could not see (e.g. the operator names a different closing issue at the "no
@@ -109,13 +109,13 @@ Every clean run ends with a single `## Handoff` block — the only bridge to the
 schema, omission rules, and closed-set state-marker vocabulary are owned by
 [`../_shared/handoff-format.md`](../_shared/handoff-format.md); the evaluator's per-outcome rubric and
 worked shapes are in [`references/handoff-renderings.md`](references/handoff-renderings.md). **Read
-that reference before composing the handoff** and match the run's outcome to its rubric (terminal
-merge, story-merged, epic-integration terminal, soft-reject re-route to the resolver or — for a polish
+that reference before composing the handoff** and match the run's outcome to its rubric (approved and queued for the
+merger, approved with no record, terminal merge, story-merged, soft-reject re-route to the resolver or — for a polish
 `apply` that changes the plan, a Re-plan answer, or a thread reply reversing a locked decision — the planner, or — for an epic story deferral — the
 slicer, the `Threads` card's End session (re-runs the evaluator), the re-gate route to the evaluator, the epic drift re-route to the resolver,
 approve-but-skipped). Fill the
 snapshot from data in hand (the prep facts + this run's verdict / cache SHA / merge outcome); the
 `Next:` action and `Why:` line are judgment. Next-command skills are namespaced `/ctrl-freaq:<name>`
-(`planner`, `resolver`, `slicer`, `evaluator`, `workspace-close`). A re-route does **not** invoke the prior skill via the `Skill` tool — the
+(`planner`, `resolver`, `slicer`, `evaluator`, `merger`, `workspace-close`). A re-route — and the forward route to the merger — does **not** invoke that skill via the `Skill` tool — the
 handoff is the only signal; the user runs the command in a fresh session (session-per-skill is the
 context-isolation choice).

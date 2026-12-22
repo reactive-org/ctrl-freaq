@@ -87,7 +87,7 @@ Every workspace — merged, abandoned, or mis-opened — is reclaimed the same w
 `/ctrl-freaq:workspace-close <branch-or-issue>`, which runs the teardown commands and then
 the gated removal. Run it promptly after a merge or an abandonment when setup allocates a scarce
 per-worktree resource (a license-limited simulator, a bound port, a scratch DB) — until it runs,
-the resource stays held. The evaluator's post-merge handoff hands the exact command; nothing
+the resource stays held. The skill that merged the PR hands the exact command (the merger's summary, or the evaluator's post-merge handoff); nothing
 removes a workspace automatically.
 
 Comment-only / no-code responses (questions, blocked issues, duplicates) never open a workspace at

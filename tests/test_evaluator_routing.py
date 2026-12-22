@@ -497,8 +497,8 @@ class PolishAdjudicationTests(unittest.TestCase):
     def test_the_approve_card_puts_its_default_first(self):
         # #231: a recommendation goes first, marked; the S7-gate's default is one, so it leads the card.
         spine = " ".join((PLAYBOOKS_DIR / "evaluate-spine.md").read_text(encoding="utf-8").split())
-        self.assertIn("A default step 1 set, else the run's verdict, is the card's recommendation: that option (on a split "
-                      "card, the Approve naming the recap's strategy) goes first, marked per", spine)
+        self.assertIn("A default step 1 set, else the run's verdict, is the card's recommendation: that option goes "
+                      "first, marked per", spine)
         self.assertLess(self.triage.index("## 4. Show the digest"), self.triage.index("## 5. Take or ask"))
 
     def test_the_first_question_takes_all_recommendations(self):
@@ -588,9 +588,13 @@ class PolishAdjudicationTests(unittest.TestCase):
         self.assertIn("a `narrowed:` note supersedes the item's claim", ledger)
         self.assertIn("one issue per recorded `group:`", ledger)
         self.assertIn("never regrouped at filing", ledger)
-        for name in ("standard.md", "story.md", "epic-integration.md"):
+        for name in ("standard.md", "story.md"):
             text = re.sub(r"\s+", " ", (PLAYBOOKS_DIR / name).read_text(encoding="utf-8"))
             self.assertIn("one issue per recorded `group:`, each briefed from its item and note", text, name)
+        # The integration PR's are the merger's to file (#287).
+        post_merge = " ".join((REPO_ROOT / "skills" / "merger" / "references" / "post-merge.md")
+                              .read_text(encoding="utf-8").split())
+        self.assertIn("`polish_groups` — one issue per group", post_merge)
 
     def test_apply_on_a_two_intent_entry_records_the_chosen_intent(self):
         self.assertIn("record the answer as `intent: <chosen>` in the note", self.triage)
@@ -1040,6 +1044,118 @@ class MergeGuardTests(unittest.TestCase):
         self.assertIn("a base update that conflicts ends on `DIRTY`", row)
 
 
+class DefaultBranchSplitTests(unittest.TestCase):
+    """#287: the evaluator merges no PR into the default branch. `facts.merged_by` says who does; for `merger` the
+    session ends at the posted verdict with the merger's command, and the story route keeps its merge."""
+
+    SPINE = PLAYBOOKS_DIR / "evaluate-spine.md"
+    REFS = SKILL_DIR / "references"
+    SHARED = REPO_ROOT / "skills" / "_shared"
+
+    @staticmethod
+    def _flat(path):
+        return " ".join(path.read_text(encoding="utf-8").split())
+
+    def setUp(self):
+        self.spine = self._flat(self.SPINE)
+
+    def test_s7_ends_at_the_posted_verdict_for_a_merger_pr(self):
+        policy = self.spine[self.spine.index("## S7 — Merge-approval gate"):self.spine.index("**S7-gate**")]
+        self.assertIn("**Who merges** is `facts.merged_by`", policy)
+        self.assertIn("this session merges nothing and ends at the posted verdict, **S7-queued**; S7-merge does not run",
+                      policy)
+        queued = _between(self.spine, "**S7-queued** (APPROVE", "**S7-merge** (APPROVE")
+        self.assertIn("no merge, no post-merge action, no cleanup", queued)
+        self.assertIn("`/ctrl-freaq:merger #<PR>` with `merge: queued`", queued)
+        self.assertIn("`merge: skipped (no-record)`, back to the evaluator", queued)
+        self.assertNotIn("gh pr merge", queued)
+        self.assertIn("**S7-merge** (APPROVE, `facts.merged_by` `evaluator`)", self.spine)
+        gate = _between(self.spine, "4. **Route:**", "**S7-queued**")
+        self.assertLess(gate.index("`facts.merged_by` `merger` and an Approve → S7-queued"), gate.index("→ S7-merge"))
+
+    def test_the_default_branch_routes_hold_no_merge_or_post_merge_action(self):
+        epic_raw = (PLAYBOOKS_DIR / "epic-integration.md").read_text(encoding="utf-8")
+        self.assertNotIn("```", epic_raw)
+        self.assertNotIn("## After the merge", epic_raw)
+        self.assertNotIn("rm -rf", epic_raw)
+        self.assertIn("This route has no post-merge action.", self._flat(PLAYBOOKS_DIR / "epic-integration.md"))
+        standard = self._flat(PLAYBOOKS_DIR / "standard.md")
+        head = standard[:standard.index("## After the merge")]
+        self.assertIn("run **only after S7-merge actually merged**, which only a `facts.merged_by` `evaluator` PR reaches",
+                      head)
+        self.assertIn("S7-queued included, skip to the handoff", head)
+        # Both name the reference that runs them now.
+        for name in ("standard.md", "epic-integration.md"):
+            self.assertIn("../../merger/references/post-merge.md", self._flat(PLAYBOOKS_DIR / name), name)
+
+    def test_the_story_route_keeps_its_merge_and_post_merge_actions(self):
+        story = self._flat(PLAYBOOKS_DIR / "story.md")
+        for token in ("**only after S7-merge actually merged**", "## Action 1", "## Action 2", "## Action 3",
+                      "## Residual follow-ups + cleanup"):
+            self.assertIn(token, story)
+        self.assertNotIn("merger", story)
+
+    def test_one_plain_approve_and_the_epic_stops_before_the_card(self):
+        for path in SKILL_DIR.rglob("*.md"):
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn("Approve (merge commit", text, path.name)
+            self.assertNotIn("Approve (squash)", text, path.name)
+        gate = _between(self.spine, "**S7-gate**", "2. **Ask**")
+        self.assertIn("On the epic-integration PR `mergeStateStatus` `DIRTY` skips here too, as `base-moved` does", gate)
+        self.assertIn("one the merger merges goes on to the card, since the merger brings the base in", gate)
+        row = next(line for line in (self.REFS / "handoff-renderings.md").read_text(encoding="utf-8").splitlines()
+                   if line.startswith("| Epic-integration PR, would approve"))
+        self.assertIn("`review: not run`", row)
+
+    def test_the_base_update_check_points_follow_merged_by(self):
+        ref = self._flat(self.REFS / "base-update.md")
+        when = _between(ref, "## §1 When", "## §2 The update")
+        self.assertIn("all four when `facts.merged_by` is `evaluator`, only the first when it is `merger`", when)
+        self.assertIn("a `base-moved` read at the second or third point changes nothing", when)
+        self.assertIn("except on a PR the merger merges, which goes on at the head it has", when)
+        join = _between(self._flat(self.REFS / "ci-overlap.md"), "3. **`base-moved`**", "4. **Still `pending`**")
+        self.assertIn("on a standard PR the merger merges, go on to step 4", join)
+        self.assertIn("a standard or story PR this session merges (`facts.merged_by` `evaluator`) takes "
+                      "`ci-overlap.md` §4 step 3 (any other PR goes on to its step 4)", self.spine)
+
+    def test_the_merger_carries_a_verdict_with_no_fresh_security_pass(self):
+        ref = self._flat(self.REFS / "base-update.md")
+        carry = _between(ref, "**The merger carries a verdict too**", "A carried verdict is the record's APPROVE")
+        self.assertIn("It runs no security pass, whatever `facts.carry_forward.security_skip` says", carry)
+
+    def test_residual_findings_go_over_as_to_file_lines(self):
+        polish = _between(self.spine, "## S5.5 — Polish ledger", "## S6 — Merge strategy")
+        self.assertIn("**`To file:` lines** (`facts.merged_by` `merger`, on a verdict still APPROVE", polish)
+        self.assertIn("a `## Polish` `file` entry gets none, since the merger reads the ledger", polish)
+        self.assertIn("removed when it no longer holds at head", polish)
+        contract = self._flat(self.SHARED / "follow-ups-section.md")
+        self.assertIn("An evaluation that approves again re-checks the `To file:` lines an earlier approval left",
+                      contract)
+
+    def test_the_closed_set_and_the_routes_name_the_merger(self):
+        text = (self.SHARED / "handoff-format.md").read_text(encoding="utf-8")
+        merge_row = next(line for line in text.splitlines() if line.startswith("| PR `merge` |"))
+        self.assertIn("`queued`", merge_row)
+        self.assertIn("`skipped (no-record)`", merge_row)
+        flat = " ".join(text.split())
+        self.assertIn("is **not** terminal at the evaluator: it goes forward to the `merger`", flat)
+        self.assertIn("evaluator → merger (the project root, where the merger runs)", flat)
+        renderings = (self.REFS / "handoff-renderings.md").read_text(encoding="utf-8")
+        block = next(b for b in renderings.split("```")[1::2] if "merge: queued" in b)
+        self.assertIn("    /ctrl-freaq:merger #287", block)
+        self.assertNotIn("**Cleanup:**", block)
+        self.assertNotIn("gh pr merge", block)
+        # No worked shape prints a merge command, or a base-moved skip past the opening, for a default-branch PR.
+        for shape in renderings.split("```")[1::2]:
+            if "gh pr merge" in shape or "skipped (base-moved)" in shape:
+                self.assertNotIn("base main", shape)
+
+    def test_the_router_names_the_fact_and_the_merger(self):
+        router = self._flat(ROUTER)
+        self.assertIn("`merged_by` (#287: which skill merges this PR", router)
+        self.assertIn("`merger`, `workspace-close`", router)
+
+
 class BaseUpdateTests(unittest.TestCase):
     """#255 phase 3: the evaluator brings a moved base into a standard or story PR itself
     (`workspace.py sync-base`), re-gates the new head with a full prep, and carries its verdict forward
@@ -1191,10 +1307,15 @@ class BaseUpdateTests(unittest.TestCase):
         # it records S6's merge, so it waits for S6 too: S5 points at S6, whose last step writes it.
         self.assertIn("The verdict record waits for S5.5 and S6: S6's last step writes or voids it", s5)
         self.assertIn("Once S5.5's answers have settled the verdict and S6 has decided the merge (after any "
-                      "confirmation S6 asked), and before S7's post timing, an APPROVE writes", s6)
+                      "confirmation S6 asked), and before S7's post timing", s6)
+        # #287: the record is what queues a PR for the merger, so an asked approval waits for its answer.
+        self.assertIn("or, when the merger merges this PR and S7 asks its card, only once that card is answered "
+                      "**Approve** (S7-gate step 3), since a record is what queues the PR — an APPROVE writes", s6)
         self.assertLess(s6.index("**Merge-readiness flags**"), s6.index("**The verdict record.**"))
         gate = self.spine[self.spine.index("**S7-gate**"):self.spine.index("**S7-merge**")]
-        self.assertIn("the verdict record keeps S6's strategy whichever is picked", gate)
+        self.assertLess(gate.index("write the verdict record"), gate.index("then the deferred S7-post"))
+        self.assertIn("at S7-gate step 3, once the operator answered **Approve** and before the review posts", record)
+        self.assertIn("**On a PR the merger merges, an asked approval waits for its answer** (#287)", shared)
         self.assertIn("write the composed subject, one line, to `<facts.scratch>/squash-subject.txt` with the "
                       "file-write tool, never on a shell line", s6)
         # The merge reads the subject from that file, so the PR title never reaches a shell line.

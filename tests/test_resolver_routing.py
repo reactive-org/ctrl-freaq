@@ -2569,7 +2569,7 @@ class FinalisationTests(unittest.TestCase):
         self.assertIn("`/ctrl-freaq:planner revise #<issue>` — no ready flip", self.flat)
         self.assertIn("A **Re-plan** answer records `apply` with the note prefixed `operator: re-plan —`", self.flat)
         self.assertIn("doubt means coupled", self.flat)
-        self.assertIn("`file` entries are filed after the merge by the evaluator's residual step, never here",
+        self.assertIn("`file` entries are filed after the merge by the skill that merged the PR, never here",
                       self.flat)
 
     def test_accept_current_never_reopens_the_loop(self):

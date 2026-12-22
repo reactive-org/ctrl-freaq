@@ -1134,6 +1134,12 @@ class PrTypeDetectionTests(PrepEvaluatorSandboxTestCase):
         envelope = self._envelope(fixture_case="prep_evaluator_happy_standard")
         self.assertEqual(envelope["pr_type"], "standard")
         self.assertEqual(envelope["suggested_playbook"], "standard.md")
+        self.assertEqual(envelope["merged_by"], "merger")
+
+    def test_merged_by_is_reported_on_a_refresh_too(self):
+        # The CI join and S7-gate both read it from a refresh.
+        envelope = self._envelope(extra_args=["--refresh"], ambient=False)
+        self.assertEqual(envelope["merged_by"], "merger")
 
     def test_story_when_base_matches_epic_branch_pattern(self):
         _git(["fetch", "origin"], self.root)
@@ -1142,12 +1148,14 @@ class PrTypeDetectionTests(PrepEvaluatorSandboxTestCase):
         envelope = self._envelope(fixture_case="prep_evaluator_story_type")
         self.assertEqual(envelope["pr_type"], "story")
         self.assertEqual(envelope["suggested_playbook"], "story.md")
+        self.assertEqual(envelope["merged_by"], "evaluator")
         self.assertEqual(envelope["workspace"]["base_ref"], "epic/42-journal")
 
     def test_epic_integration_when_head_matches_epic_pattern_and_base_is_main(self):
         envelope = self._envelope(fixture_case="prep_evaluator_epic_integration_type")
         self.assertEqual(envelope["pr_type"], "epic-integration")
         self.assertEqual(envelope["suggested_playbook"], "epic-integration.md")
+        self.assertEqual(envelope["merged_by"], "merger")
         # the WORKSPACE ensured is still on the PR's own head branch (epic/42-journal), never on
         # main — an epic-integration PR's diff is reviewed on its own branch like any other.
         self.assertEqual(envelope["workspace"]["branch"], "epic/42-journal")
@@ -1565,10 +1573,13 @@ class MergeGuardTests(PrepEvaluatorSandboxTestCase):
         self.assertFalse(guard["head_moved"])
         self.assertEqual(guard["skip_reason"], "base-moved")
         self.assertEqual(guard["base"]["behind_by"], 2)
-        line = [a for a in envelope["attention"] if "base-moved" in a]
+        # #287: a standard PR into the default branch is the merger's to bring up to date.
+        line = [a for a in envelope["attention"] if "2 commit" in a]
         self.assertEqual(len(line), 1, envelope["attention"])
         self.assertIn("main", line[0])
-        self.assertIn("2 commit", line[0])
+        self.assertIn("the merger brings it in before it merges", line[0])
+        story = prep_evaluator._build_attention(None, {}, None, guard)
+        self.assertIn("will skip as base-moved until the branch is updated and re-gated", story[0])
 
     def test_a_failed_compare_fails_closed_with_no_envelope(self):
         result = self._failed_run("prep_evaluator_compare_failed")
@@ -2110,6 +2121,13 @@ class PureHelperUnitTests(unittest.TestCase):
 
     def test_detect_pr_type_standard(self):
         self.assertEqual(prep_evaluator._detect_pr_type("main", "88-fix-widget", "main"), "standard")
+
+    def test_merged_by_follows_the_base_never_the_pr_type(self):
+        # #287: the merger merges into the default branch only, whatever it is called.
+        self.assertEqual(prep_evaluator._merged_by("main", "main"), "merger")
+        self.assertEqual(prep_evaluator._merged_by("trunk", "trunk"), "merger")
+        self.assertEqual(prep_evaluator._merged_by("epic/42-journal", "main"), "evaluator")
+        self.assertEqual(prep_evaluator._merged_by("release/2", "main"), "evaluator")
 
     def test_detect_pr_type_epic_head_but_non_main_base_is_story_not_epic_integration(self):
         # headRefName matching epic/<N>-<slug> alone is not sufficient -- baseRefName must be

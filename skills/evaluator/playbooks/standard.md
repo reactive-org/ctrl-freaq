@@ -1,17 +1,21 @@
 # Standard PR
 
-Route for `vector.type == standard` (base `main`, head not `epic/<N>-<slug>`). A single-issue PR that
-lands directly on `main`.
+Route for `vector.type == standard` (base neither an epic branch, nor the default branch under an epic head). A
+single-issue PR, nearly always into the default branch, where `facts.merged_by` is `merger` and this session ends at the
+posted verdict (#287).
 
 **Run the spine first.** Read [`evaluate-spine.md`](evaluate-spine.md) and execute it end to end
 (identify → health gate → five-dimension evaluation → verdict → merge strategy → merge-approval gate →
-merge; a CI run pending at the opening overlaps the evaluation up to the threads' post, the threads gate and the verdict
-waiting for its CI join). Everything below runs **only after S7-merge actually merged**; on any no-merge exit, skip to
-the handoff.
+merge or the handoff to the merger; a CI run pending at the opening overlaps the evaluation up to the threads' post, the threads gate and the verdict
+waiting for its CI join). The two "After the merge" sections and the cleanup run **only after S7-merge actually merged**,
+which only a `facts.merged_by` `evaluator` PR reaches (one into a branch that is not the default); on any no-merge exit,
+S7-queued included, skip to the handoff. After a merge into the default branch the merger runs both
+([`../../merger/references/post-merge.md`](../../merger/references/post-merge.md)).
 
 ## After the merge — close any remaining deliverable slices
 
-The issue itself closes via GitHub's auto-close on merge into `main`, but **its sub-issues do not**. By
+GitHub closes the issue itself only once its PR's commits reach the default branch, and **its sub-issues do not** close
+even then. By
 construction a non-epic issue's sub-issues are its deliverable slices
 ([`../../_shared/epic-story-hierarchy.md`](../../_shared/epic-story-hierarchy.md)), and the resolver
 normally closes each as its last serving phase ships. This is the **backstop only**, for a run
@@ -62,20 +66,24 @@ operator `/ctrl-freaq:workspace-close <facts.workspace.branch>`, which runs the 
 
 ## Handoff
 
-Read [`../references/handoff-renderings.md`](../references/handoff-renderings.md) and emit the
-**Standard PR clean merged — terminal** shape: Issue line, PR line (`merge: squash → main@<sha>`),
+Read [`../references/handoff-renderings.md`](../references/handoff-renderings.md). When S7-merge merged, emit the
+**Standard PR clean merged — terminal** shape: Issue line, PR line (`merge: squash → <base>@<sha>`),
 Cleanup line (`scratch dir purged; worktree retained — release with workspace-close`), a
 `Next:` of `pipeline terminal — release the workspace:` whose fence carries
 `/ctrl-freaq:workspace-close <facts.workspace.branch>`, and a `Why:`. `review:` is `APPROVE` (auto
-policy) or `APPROVE (operator)` (gate path). The issue closes via GitHub's auto-close on merge into
-`main` — the pipeline ends here.
+policy) or `APPROVE (operator)` (gate path). The PR merged into a branch that is not the default, so the issue is still
+`open` and the `Why:` says it closes when that branch reaches the default one.
 
-On a **no-merge** exit, emit the matching rubric shape instead — **soft-reject → re-route** to
+On **S7-queued** (every approved PR into the default branch), emit **Approved — queued for the merger**: `merge: queued`,
+no Cleanup line, the fence carrying `/ctrl-freaq:merger #<PR>`; or **Approved with no verdict record**
+(`merge: skipped (no-record)`).
+
+On any other **no-merge** exit, emit the matching rubric shape instead — **soft-reject → re-route** to
 `/ctrl-freaq:resolver #<issue>` (COMMENT verdict or operator Needs-Revision / Reject; PR is
 back in draft, `merge: skipped (verdict)`, no Cleanup line) — or to `/ctrl-freaq:planner revise
 #<issue>` when the soft-reject carries an S4-untick, a plan-changing polish `apply`, or a thread reply
 that would reverse a locked plan decision (S4.6), since only a re-plan clears any of them — or the **re-gate** route (`merge: skipped (DIRTY|head-moved|base-moved)` — `base-moved` only in [`../references/base-update.md`](../references/base-update.md) §2's four cases, since this PR's evaluator brings a moved base in itself; `merge: not run` when no check registered after a base update, its §3: a
 `Workspace:` line, the fence updates the branch or worktree and re-runs `/ctrl-freaq:evaluator
-#<PR>`, no `gh pr merge`) — or **APPROVE-but-skipped** (BLOCKED or operator-deferred;
+#<PR>`, no `gh pr merge`) — or, on a PR this session would have merged, **APPROVE-but-skipped** (BLOCKED or operator-deferred;
 `merge: skipped (BLOCKED|deferred)`, the `Next:` quotes the manual `gh pr merge` command, pinned with
 `--match-head-commit`).

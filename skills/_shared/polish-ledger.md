@@ -182,8 +182,9 @@ proposes `apply` against a lower bar — in scope, true at head, clearly right
   still true at head), and entries file **one issue per recorded `group:`** — the filing groups the
   triage digest showed, approved on the `Polish` card or announced by finalisation when it took them
   unasked, never regrouped at filing. The
-  card's own groups are themes for deciding, not filing groups. Filing runs after the merge, in the
-  evaluator's residual step, whichever skill recorded the `file`, which weaves each filed issue into the
+  card's own groups are themes for deciding, not filing groups. Filing runs after the merge, by the skill
+  that merged the PR — the merger into the default branch, else the evaluator's residual step — whichever skill recorded
+  the `file`, and weaves each filed issue into the
   PR body's `## Follow-ups` as a `Filed:` line that ` · covers` the entries' ids
   ([`follow-ups-section.md`](follow-ups-section.md)) — the tie that lets a later reader see the entry
   resolved when its issue closes.

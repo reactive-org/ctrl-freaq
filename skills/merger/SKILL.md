@@ -8,7 +8,7 @@ description: Merge approved pull requests into the default branch from a queue, 
 A standalone tool. The evaluator decides whether a PR is good and records its approval; this tool merges what was
 approved, so an approval is not re-earned every time another PR moves the base. It reads each approval from the PR's
 verdict record ([`../_shared/verdict-record.md`](../_shared/verdict-record.md)), never from a session's note. It ends
-with a plain summary, not a `## Handoff`.
+with a plain summary, not a `## Handoff`. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 ## 1. Prep
 

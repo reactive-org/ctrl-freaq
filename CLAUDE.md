@@ -1478,9 +1478,9 @@ grep -rnE 'git +show +[^ ]+:|git +grep +[^-]' skills/
 
 # 4. Raw `gh` writes / fetch-envelopes in prompts — every op that HAS a bundled script must go
 #    through it (architecture.md §7 rule 7). Three sanctioned scriptless executors are the only
-#    exceptions, all spec'd: `gh pr merge --match-head-commit <gated head>` (evaluator, merge
-#    execution, always pinned to the head it gated), `gh pr ready --undo`
-#    (evaluator, the soft-reject draft flip), `gh pr ready <N>` (resolver, the draft→ready flip —
+#    exceptions, all spec'd: `gh pr merge --match-head-commit <gated head>` (merge execution, always
+#    pinned: the merger for a PR into the default branch, to the head its `check` read; the evaluator for any other,
+#    to the head it gated), `gh pr ready --undo` (the draft flip: the evaluator's soft-reject, the merger's eject), `gh pr ready <N>` (resolver, the draft→ready flip —
 #    on the last phase of a multi-phase issue, and on the epic integration PR once its story set
 #    closes — without which the evaluator's draft guard deadlocks). Label creation
 #    (`gh label create`) is likewise scriptless by design and stays inline. `gh issue develop`
