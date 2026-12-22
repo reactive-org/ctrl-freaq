@@ -194,6 +194,12 @@ def _merger(pr_number, root):
     return _session("merger", "#%s" % pr_number, root)
 
 
+def _needs_plan(unit):
+    """Whether planning comes next. An approved PR (#287) is built, reviewed and waiting on its merge, so an issue that was
+    built with no plan needs none now."""
+    return not unit.get("plan_present") and not (unit.get("pr") or {}).get("approved")
+
+
 def derive_unit(unit, plan_folder, root, sync_first=False):
     """One issue's stage on its own branch — a standalone issue, a story, or (with
     ``plan_folder`` its epic worktree) an epic story. ``root`` is the project root, where the merger runs. Returns ``(stage, next)``, or
@@ -213,7 +219,7 @@ def derive_unit(unit, plan_folder, root, sync_first=False):
         if worktree:
             return STAGE_MERGED_NEEDS_CLOSE, _close(worktree["branch"])
         return None, None
-    if not unit.get("plan_present"):
+    if _needs_plan(unit):
         return STAGE_NEEDS_PLAN, _session("planner", "#%s" % unit["number"], plan_folder,
                                           sync_first=bool(sync_first))
     if not worktree:
@@ -240,7 +246,7 @@ def derive_under_parent(unit, parent, root):
     if parent.get("branch"):
         # A story under an epic plans against the epic branch: in its worktree, or — when none
         # is open yet — open the epic's first (the planner refuses a checkout behind its base).
-        if not parent.get("worktree") and not unit.get("plan_present") and not unit.get("closed"):
+        if not parent.get("worktree") and _needs_plan(unit) and not unit.get("closed"):
             return STAGE_NEEDS_WORKSPACE, _open(parent["number"])
         if parent.get("worktree"):
             plan_folder = parent["worktree"]["path"]
@@ -330,7 +336,7 @@ def derive_stage(state):
     if not stories:
         return {"stage": STAGE_NEEDS_SLICING, "next": _session("slicer", "#%s" % number, root),
                 "focus": number}
-    if not epic.get("plan_present"):
+    if _needs_plan({"plan_present": epic.get("plan_present"), "pr": epic.get("integration")}):
         return {"stage": STAGE_NEEDS_PLAN, "next": _session("planner", "#%s" % number, root),
                 "focus": number}
     if not worktree:
@@ -1181,12 +1187,13 @@ def _sync_target(state):
 RIGOR_CARD_STAGES = (STAGE_NEEDS_PLAN, STAGE_NEEDS_WORKSPACE, STAGE_RESOLVING, STAGE_PR_READY, STAGE_STORIES)
 
 
-def _rigor_offer(rigor_fact, stage, target_type, skill=None):
-    """`rigor.offer`, its `first_run` cleared on a stage whose start reads no label (`RIGOR_CARD_STAGES`), and on a
-    merger start (`skill`): it chooses no level, and a stricter label written now would only cost the approval (#287)."""
+def _rigor_offer(rigor_fact, stage, target_type, approved=False):
+    """`rigor.offer`, its `first_run` cleared on a stage whose start reads no label (`RIGOR_CARD_STAGES`), and once the
+    unit's PR is `approved` (#287), the merger's start and the open before it alike: the merger chooses no level, and a
+    stricter label written now would only cost the approval."""
     offer = rigor.offer(rigor_fact)
     if offer is not None:
-        due = stage in RIGOR_CARD_STAGES and skill != "merger" and not (target_type == "epic" and stage in (STAGE_RESOLVING, STAGE_PR_READY))
+        due = stage in RIGOR_CARD_STAGES and not approved and not (target_type == "epic" and stage in (STAGE_RESOLVING, STAGE_PR_READY))
         offer["first_run"] = offer["first_run"] and due
     return offer
 
@@ -1294,7 +1301,8 @@ def build(issue_number, repo, root=".", scratch_dir=None, open_issue=None,
         # What the coordinator may offer (#198): the levels at or above the floor, the recommendation, the
         # first-run card's trigger and the target's own `rigor:*` labels — `rigor.offer`, so no prompt
         # compares levels.
-        "rigor_offer": _rigor_offer(rigor_fact, derived["stage"], target["type"], nxt.get("skill")),
+        "rigor_offer": _rigor_offer(rigor_fact, derived["stage"], target["type"],
+                                    approved=bool(((state.get("unit") or {}).get("pr") or {}).get("approved"))),
         "attention": attention,
     }
     gate = (payload["unit"] or {}).get("gate") or ((state.get("epic") or {}).get("integration") or {}).get("gate")

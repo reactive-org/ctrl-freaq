@@ -33,7 +33,7 @@ BRIEF = SKILL_DIR / "references" / "stage-brief.md"
 
 # A new tool — no v1 counterpart, so no ≤half-v1 metric (prd §10's bar is a pipeline-stage bar).
 # Growth ceiling only, for the largest loaded set (router + spine + epic.md).
-LOADED_SET_CEILING = 262
+LOADED_SET_CEILING = 263
 
 
 def _iter_md(dir_path):
@@ -489,6 +489,27 @@ class MergerSessionTests(unittest.TestCase):
         # A merged PR whose slices or findings were never dealt with is finished before its worktree closes.
         self.assertIn("offer `/ctrl-freaq:merger #<PR>` in `routes.merger` once more: on a merged PR it does only that",
                       self.merger)
+
+    def test_a_merge_github_only_queued_is_waited_for(self):
+        # Another run would push to, or send back, a PR GitHub is about to merge.
+        self.assertIn("**GitHub took the merge but has not made it, or nobody could confirm it** → a `Your step` card: "
+                      "`Done` once GitHub shows the PR merged", self.merger)
+        self.assertIn("never the merger before that", self.merger)
+        stopped = self.merger[self.merger.index("stopped for another reason"):]
+        self.assertNotIn("queued", stopped[:stopped.index(")")])
+
+    def test_a_conflict_asks_the_resolver_to_bring_the_target_in(self):
+        self.assertIn("For a `conflict` on a standard PR the line also asks it to merge the target's tip in (never a "
+                      "rebase), resolve the files, re-run its gates and push, as §3 does", self.merger)
+
+    def test_a_merged_pr_is_finished_before_its_worktree_closes(self):
+        # A first turn sees no merger an earlier run started, so it says what would finish one.
+        close = self.spine[self.spine.index("- **`close`**"):self.spine.index("- **`open`**")]
+        self.assertIn("`/ctrl-freaq:merger #<PR>` in `routes.merger` finishes a merge that was interrupted", close)
+        # The evaluator's handoff for a PR merged on GitHub under it names the merger while `next` is the close.
+        section = self.spine[self.spine.index("## 3. Reconcile"):self.spine.index("## 4. Offer")]
+        self.assertIn("**The evaluator found its PR already merged on GitHub**", section)
+        self.assertIn("or it names the merger for an open PR, and the facts find no approval that counts", section)
 
     def test_a_held_target_is_the_mergers_own_card(self):
         self.assertIn("**Wait** on a target another merger holds", self.merger)

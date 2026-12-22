@@ -125,6 +125,24 @@ class StageTableTests(unittest.TestCase):
                 self._derive(_standalone(_unit(worktree=wt, pr=dict(pr, approved=False))), pc.STAGE_PR_READY,
                              skill="evaluator", command="/ctrl-freaq:evaluator #7", folder=wt["path"])
 
+    def test_an_approved_pr_needs_no_plan(self):
+        """An issue can be built with no plan; once its PR is approved there is nothing left to plan."""
+        wt = _wt("100-fix")
+        pr = {"number": 7, "draft": False, "merged": False, "approved": True}
+        self._derive(_standalone(_unit(plan_present=False, worktree=wt, pr=pr)), pc.STAGE_PR_READY, skill="merger",
+                     folder=ROOT)
+        self._derive(_standalone(_unit(plan_present=False, pr=pr)), pc.STAGE_NEEDS_WORKSPACE, pc.NEXT_OPEN, issue=100)
+        self._derive(_standalone(_unit(plan_present=False, worktree=wt, pr=dict(pr, approved=False))),
+                     pc.STAGE_NEEDS_PLAN, skill="planner")
+        # The same, for one whose parent epic has a branch and no worktree: that worktree is only for planning.
+        parent = {"number": 150, "branch": "epic/150-inbox", "worktree": None, "behind": False}
+        self._derive(_standalone(_unit(plan_present=False, worktree=wt, pr=pr), type_="story", parent=parent),
+                     pc.STAGE_PR_READY, skill="merger", folder=ROOT)
+        # And for an epic's integration PR.
+        self._derive(_epic(plan_present=False, stories=[{"number": 151, "closed": True, "worktree": None}],
+                           integration={"number": 170, "draft": False, "gate": None, "approved": True}),
+                     pc.STAGE_PR_READY, skill="merger", folder=ROOT)
+
     def test_an_approval_changes_no_other_stage(self):
         pr = {"number": 7, "draft": False, "merged": False, "approved": True}
         wt = _wt("100-fix")
@@ -1379,8 +1397,10 @@ class RigorCardStageTests(unittest.TestCase):
         self.assertTrue(pc._rigor_offer(self.fact(), pc.STAGE_STORIES, "epic")["first_run"])
         self.assertIsNone(pc._rigor_offer(None, pc.STAGE_NEEDS_PLAN, "feature"))
         # The merger chooses no level, and a stricter label written now would only cost the approval (#287).
-        self.assertTrue(pc._rigor_offer(self.fact(), pc.STAGE_PR_READY, "feature", "evaluator")["first_run"])
-        self.assertFalse(pc._rigor_offer(self.fact(), pc.STAGE_PR_READY, "feature", "merger")["first_run"])
+        self.assertTrue(pc._rigor_offer(self.fact(), pc.STAGE_PR_READY, "feature", approved=False)["first_run"])
+        # `needs-workspace`: an open folded into the merger's start names no skill, and costs the approval the same way.
+        for stage in (pc.STAGE_PR_READY, pc.STAGE_NEEDS_WORKSPACE):
+            self.assertFalse(pc._rigor_offer(self.fact(), stage, "feature", approved=True)["first_run"], stage)
 
 
 class ScriptTests(unittest.TestCase):
@@ -1438,6 +1458,20 @@ class ApprovedPrTests(CoordinatorSandboxTestCase):
         envelope = self._envelope(100, self._case("prep_coordinator_draft_phases", 58, []))
         self.assertEqual((envelope["stage"], envelope["next"]["command"], envelope["next"]["folder"]),
                          (pc.STAGE_PR_READY, "/ctrl-freaq:evaluator #58", str(worktree)))
+
+    def test_an_approved_pr_raises_no_rigor_card_before_its_worktree_opens(self):
+        (self.root / "CLAUDE.md").write_text(
+            "<!-- ctrl-freaq-rigor -->\n- default: medium\n- floor: medium\n<!-- /ctrl-freaq-rigor -->\n",
+            encoding="utf-8")
+        for approved in (True, False):
+            with self.subTest(approved=approved):
+                shutil.rmtree(Path(self.scratch) / "fixtures", ignore_errors=True)
+                case = Path(self._case("prep_coordinator_draft_phases", 58,
+                                       [_verdict(login=self._viewer())] if approved else []))
+                rigor_fixtures.add_to_dir(case, "octo/widgets", 100)
+                envelope = self._envelope(100, str(case))
+                self.assertEqual(envelope["stage"], pc.STAGE_NEEDS_WORKSPACE)
+                self.assertIs(envelope["rigor_offer"]["first_run"], not approved)
 
     def test_the_default_branch_is_githubs_not_the_clones(self):
         # The clone's origin/HEAD still says `main`; the evaluator, which asks GitHub, would merge this PR itself.
