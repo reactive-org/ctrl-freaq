@@ -1079,9 +1079,10 @@ class DefaultBranchSplitTests(unittest.TestCase):
         queued = _between(self.spine, "**S7-queued** (APPROVE", "**S7-merge** (APPROVE")
         self.assertIn("under either policy", queued)
         order = [queued.index(token) for token in (
-            "`--refresh --gated-head <gated head>`", "a refresh that failed", "a `state` that isn't `open`",
-            "`head-moved`", "`thread.confirmed` is not `true`",
-            "a `/code-review` run that found issues", "Then write the verdict record", "then S7-post")]
+            "`--refresh --gated-head <gated head>`", "1. **Unread:** a refresh that failed", "2. **Not open:**",
+            "3. **Draft:** `facts.pr.isDraft`", "4. **What the merger could only send back**", "5. **Unsettled evidence:**",
+            "`thread.confirmed` is not `true`", "a `/code-review` run that found issues",
+            "6. **A request for changes nobody was asked about:**", "7. **None of these:**", "Then write the verdict record", "then S7-post")]
         self.assertEqual(order, sorted(order))
         self.assertIn("a refresh that failed is a stop, never an approval", queued)
         # Every stop posts no review, whatever the operator answered, and each has its row.
@@ -1098,7 +1099,16 @@ class DefaultBranchSplitTests(unittest.TestCase):
 
     def test_a_pr_the_merger_could_only_send_back_is_never_approved(self):
         gate = _between(self.spine, "**S7-gate**", "2. **Ask**")
-        self.assertIn("on a standard PR a `base-moved` when its record would hold `Inputs: none`", gate)
+        self.assertIn("S7-queued's stops 1–5 apply here first, in that order and by the same routes", gate)
+        queued = _between(self.spine, "**S7-queued** (APPROVE", "**S7-merge** (APPROVE")
+        self.assertIn("on a standard PR `DIRTY`, or a `base-moved` when its record would hold `Inputs: none`", queued)
+        # A conflict means the base moved too: the skip names the conflict, not the base the merger would bring in.
+        self.assertIn("passed over on a standard PR the merger merges unless its record would hold `Inputs: none`",
+                      self.spine)
+        # A standing request for changes is asked about under either policy, never queued in silence.
+        self.assertIn("so does a `facts.pr.reviewDecision` of `CHANGES_REQUESTED`, which the merger never merges over",
+                      self.spine)
+        self.assertIn("If that void fails too, the older APPROVE still counts", self._flat(self.REFS / "base-update.md"))
         when = _between(self._flat(self.REFS / "base-update.md"), "## §1 When", "## §2 The update")
         self.assertIn("stops at S7 as `base-moved`, before its approval", when)
         entry = next(line for line in (self.SHARED / "handoff-format.md").read_text(encoding="utf-8").splitlines()
@@ -1140,7 +1150,8 @@ class DefaultBranchSplitTests(unittest.TestCase):
             self.assertNotIn("Approve (merge commit", text, path.name)
             self.assertNotIn("Approve (squash)", text, path.name)
         gate = _between(self.spine, "**S7-gate**", "2. **Ask**")
-        self.assertIn("on the epic-integration PR `mergeStateStatus` `DIRTY`, as `base-moved` already does", gate)
+        self.assertIn("on the epic-integration PR `base-moved` or `mergeStateStatus` `DIRTY`",
+                      _between(self.spine, "**S7-queued** (APPROVE", "**S7-merge** (APPROVE"))
         self.assertIn("one the merger merges goes on to the card, since the merger brings the base in", gate)
         row = next(line for line in (self.REFS / "handoff-renderings.md").read_text(encoding="utf-8").splitlines()
                    if line.startswith("| Epic-integration PR, would approve"))

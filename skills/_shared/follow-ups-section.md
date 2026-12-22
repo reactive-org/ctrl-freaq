@@ -45,11 +45,12 @@ epic after its issue had shipped.
 
 ## Rules
 
-- **Writers add, never rewrite.** Each filing appends its `Filed:` lines, except that the `merger`'s replaces the
-  `To file:` lines the issue covers. An evaluation that approves again re-checks the `To file:` lines an earlier approval
-  left: it adds no second line for a finding, or for a `Note:` line that warrants an issue, that one already records, and removes one that no longer holds at head or that a
+- **Writers add, never rewrite.** Each filing appends its `Filed:` lines, except that one covering `To file:` lines replaces
+  them. An evaluation that approves again re-checks the `To file:` lines an earlier approval
+  left when the `merger` merges the PR: it adds no second line for a finding, or for a `Note:` line that warrants an issue, that one already records, and removes one that no longer holds at head or that a
   `Filed:` line covers: the PR was reworked in between, and
-  the merger files what it finds without judging it. A `Filed:` line is never removed when
+  the merger files what it finds without judging it. On a standard PR since retargeted to a branch the
+  `evaluator` merges into, its residual filing after the merge takes them (`evaluator/playbooks/standard.md`). A `Filed:` line is never removed when
   its issue closes — the issue's state is the live fact, read at evaluation time.
 - **Writes go through the single write path** — the staged body through `gh_persist.py edit-pr-body`,
   or the resolver's staged `pr.md` on a fresh PR.

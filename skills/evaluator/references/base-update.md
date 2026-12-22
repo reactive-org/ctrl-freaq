@@ -29,9 +29,9 @@ The update runs on a **standard or story PR** (`facts.pr_type`) when a prep repo
 4. **The S7-merge pre-merge refresh.**
 
 On a standard PR the merger merges, a `base-moved` read at the second or third point changes nothing: the join goes on to
-its next step and the gate to its card, and the approval covers the head this session gated. One exception: a PR whose
+its next step and the gate to its card, and the approval covers the head this session gated. One exception among moved bases: a PR whose
 record would hold `Inputs: none` (§5) stops at S7 as `base-moved`, before its approval. The merger never brings a base in
-under such a record, so it could only remove the approval; a fresh evaluation brings the base in at its opening.
+under such a record, so it could only remove the approval; a fresh evaluation brings the base in at its opening. A conflict (`mergeStateStatus` `DIRTY`) stops at S7 too, as `DIRTY`: the merger could only send it back.
 
 `head-moved` outranks it, as in S7-skip: a head that moved under the session takes today's `head-moved` route, and
 nothing here runs. The **epic-integration PR never runs `sync-base`**: its `base-moved` and `DIRTY` still go to the
@@ -172,8 +172,8 @@ replaced, which record counts, how it is voided and the `BODY_TOO_LONG` fallback
 [`../../_shared/verdict-record.md`](../../_shared/verdict-record.md). This section keeps the evaluator's two
 commands, where each flag's value comes from, and when in the spine they run.
 
-**Every APPROVE writes it** (the shared file's "When it is written"), save one whose record even the fallback
-cannot post (the last bullet below) — on every PR type, a carried APPROVE and an
+**Every APPROVE writes it** (the shared file's "When it is written"), save one whose record cannot be posted
+(the last bullet below) — on every PR type, a carried APPROVE and an
 epic-integration PR's included — after S5.5 and S6, and **before S7's post timing** — or, on a PR the merger merges, at S7-queued: after
 its refresh and any **Approve** the operator had to give, and just before the review posts (the shared file's "When it is
 written"):
@@ -214,8 +214,10 @@ the void reports both `null`. That `null` is never `--inputs none`, never "no co
   the same `comment`. A second `BODY_TOO_LONG` (the squash body alone passes the cap) writes no record: void the
   counted record, if any, with the COMMENT render below, and say in the review body that this APPROVE has no verdict
   record (the shared file's "When the fallback is refused too"). On a standard PR the merger merges whose last refresh read
-  `base-moved`, post no fallback: it would hold `Inputs: none`, so this is §1's stop, S7-skip as `base-moved`. On a PR the merger merges, that APPROVE is queued nowhere:
-  the handoff is `merge: skipped (no-record)`. So is one whose record `comment` failed to post twice.
+  `base-moved`, post no fallback: it would hold `Inputs: none`, so this is §1's stop, S7-skip as `base-moved`. On a PR the merger merges, an APPROVE
+  whose record `comment` failed to post twice takes the same route: void the counted record, if any, and say so in the
+  review body. Either way the handoff is `merge: skipped (no-record)`. If that void fails too, the older APPROVE still
+  counts and a merger run could merge on it: the `Why:` quotes the error and gives that record's URL.
 
 **A COMMENT voids the record** whenever one is counted (the shared file's "Voiding"): the evaluator's own COMMENT
 verdict, or the operator's **Needs Revision** / **Reject** at S7-gate. Render the same command with

@@ -41,7 +41,7 @@ nothing (§ "Voiding").
 ## When it is written
 
 **Every APPROVE writes one**, on every PR type: a carried APPROVE and an epic-integration PR's APPROVE included.
-The one exception is an APPROVE whose record no comment can hold even without its carried blocks: it writes none
+The one exception is an APPROVE whose record no comment can hold even without its carried blocks or, on a PR the merger merges, one whose post failed twice: it writes none
 and voids the counted record instead (§ "The `BODY_TOO_LONG` fallback", **When the fallback is refused too**).
 It is written once the verdict is settled and the merge is decided, and **before S7's post timing**:
 
@@ -52,7 +52,7 @@ It is written once the verdict is settled and the merge is decided, and **before
 **On a PR the merger merges, the record is written last** (#287), just before the review posts. A record puts the PR in
 the merge queue, and the evaluator's `Approve PR` card is the operator's only say on a standard one. So the record waits
 for the operator's **Approve**, when that card is asked, and for a last refresh that still shows the gated head. A session
-that ends at the card, a last refresh that failed, a head that moved, a security dismissal its thread no longer confirms,
+that ends at the card, a last refresh that failed, a PR turned back to draft, a head that moved, a security dismissal its thread no longer confirms,
 a code review with issues nobody has judged, and a PR the merger could only send back all leave no new record. Nothing is
 lost by waiting: these PRs take no base update at the card.
 
@@ -147,4 +147,6 @@ record can be written for this APPROVE, and the writer handles it without a card
 there is one, as § "Voiding" says, so no older record outlives this verdict; and it says in the review body that
 this APPROVE has no verdict record, so nothing carries it and nothing merges on it, and the next evaluation runs in
 full. On a PR the merger merges, the evaluator hands off to another evaluation instead of the merger
-(`merge: skipped (no-record)`), naming the summary to shorten first.
+(`merge: skipped (no-record)`), naming the summary to shorten first. There, a record whose post failed twice voids the counted one the
+same way. A void that fails leaves the older APPROVE counting, so the handoff names that record and says a merger run
+could merge on it.

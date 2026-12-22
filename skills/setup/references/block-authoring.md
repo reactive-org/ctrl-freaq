@@ -209,9 +209,9 @@ the default branch joins the merge queue, and `/ctrl-freaq:merger` merges it aft
 
 ### pr-evaluator-sensitive-paths
 
-The paths that always need a person at the merge gate (#96). When a PR changes a path matching one of
-these patterns, the evaluator's merge step routes through its **operator decision gate** — whatever
-`pr-evaluator-merge-policy` says for the PR's type. One list item per pattern: a backtick-quoted
+The paths whose changes always need a person's approval (#96). When a PR changes a path matching one of
+these patterns, the evaluator asks at its **operator decision gate** before it approves — whatever
+`pr-evaluator-merge-policy` says for the PR's type, and whether it or the merger then merges. One list item per pattern: a backtick-quoted
 pattern, then optionally ` — ` and the reason a person must look:
 
 ```markdown
@@ -280,7 +280,7 @@ per line:
   | `rigor:light` | `C5DEF5` | `ctrl-freaq: review the happy path only` |
 - **No block, no change.** An absent block is every run at `full`, so a repo that wants full rigor needs none.
 - **A change to it is gated.** A PR that adds, edits or removes this block runs on `full` rules in every session
-  that judges it, and forces the evaluator's merge gate to `ask`, as a change to the sensitive-path declaration
+  that judges it, and makes the evaluator ask before it approves, as a change to the sensitive-path declaration
   does.
 - **Not detected — it's a preference, not a repo fact.** Ask whether the repo wants any level below `full`; no →
   write nothing. Yes → ask for the floor (the lowest level a label may choose) and the default. Propose `default:
