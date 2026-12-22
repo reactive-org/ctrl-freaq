@@ -585,7 +585,8 @@ def _author_trusted(facts, repo, number, root):
     if facts["self_review"]:
         return True
     association = facts["pr"]["author_association"]
-    if association is None and facts["config"]["sensitive_paths"]["forced_ask"]:
+    # No declaration is read on a PR that merged or closed since this check began.
+    if association is None and (facts["config"]["sensitive_paths"] or {}).get("forced_ask"):
         association = (prep_evaluator._fetch_pr_author_association(repo, number, root)
                        or prep_evaluator._fetch_pr_author_association(repo, number, root))
     return trust.is_trusted(association)
@@ -789,7 +790,9 @@ def build_update(repo, number, target, token, root, folder):
     state["updates"] += 1
     _write_json(folder / "state.json", state)
     names = _check_names(pr["statusCheckRollup"]) | _expected_checks(folder, worktree)
-    _write_json(folder / "checks.json", {"head": pr["headRefOid"], "names": sorted(names, key=str)})
+    checks = folder / "checks.json"
+    earlier = checks.read_text(encoding="utf-8") if checks.exists() else None
+    _write_json(checks, {"head": pr["headRefOid"], "names": sorted(names, key=str)})
 
     log = io.StringIO()
     try:
@@ -803,6 +806,11 @@ def build_update(repo, number, target, token, root, folder):
     if sync["conflict"]:
         return answer("route", "eject", [("conflict", ", ".join(sync["conflict"]["files"]))], "conflict", **extra)
     if sync["already_current"]:
+        # The head did not move, so what it owes is still what the update that made it recorded.
+        if earlier is None:
+            checks.unlink()
+        else:
+            atomic.write_text(checks, earlier, ".checks-")
         return answer(None, result="already-current", **extra)
     if sync["pushed"]:
         return answer(None, result="pushed", after=sync["after"], **extra)

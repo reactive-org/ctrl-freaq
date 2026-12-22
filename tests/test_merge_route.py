@@ -15,6 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import carry_forward  # noqa: E402
+import gh_pr_gather  # noqa: E402
 import merge_route  # noqa: E402
 import merger_lock  # noqa: E402
 import workspace  # noqa: E402
@@ -401,6 +402,18 @@ class CheckTests(CheckCase):
         self.pr.base, self.pr.state = "main", "CLOSED"
         self.assertEqual(self.route("check", self.pr)["state"], "CLOSED")
 
+    def test_a_contributors_pr_merged_while_it_is_read_is_gone(self):
+        self.pr.author = "someone"
+        real = self._answers
+
+        def answers():
+            for argv, answer in real():
+                yield argv, dict(answer, state="MERGED") if argv[-1] == gh_pr_gather._VIEW_JSON_FIELDS else answer
+
+        self._answers = answers
+        answer = self.route("check", self.pr)
+        self.assertEqual((answer["step"], answer["state"]), ("gone", "MERGED"))
+
     def test_the_answer_is_compact_and_its_evidence_is_on_disk(self):
         result = self.route_result("check", self.pr)
         self.assertLess(len(result.stdout), 2000)
@@ -454,7 +467,7 @@ class AuthorTrustedTests(unittest.TestCase):
 
     def read(self, answers, self_review=False, association=None, forced_ask=True):
         facts = {"self_review": self_review, "pr": {"author_association": association},
-                 "config": {"sensitive_paths": {"forced_ask": forced_ask}}}
+                 "config": {"sensitive_paths": None if forced_ask is None else {"forced_ask": forced_ask}}}
         with mock.patch.object(merge_route.prep_evaluator, "_fetch_pr_author_association",
                                side_effect=answers) as fetch:
             return merge_route._author_trusted(facts, REPO, 1, "."), fetch.call_count
@@ -468,6 +481,7 @@ class AuthorTrustedTests(unittest.TestCase):
         self.assertEqual(self.read([], association="COLLABORATOR"), (True, 0))
         self.assertEqual(self.read([], association="NONE"), (False, 0))
         self.assertEqual(self.read([], forced_ask=False), (False, 0))
+        self.assertEqual(self.read([], forced_ask=None), (False, 0))
 
 
 class LostLockTests(MergerSandbox):
@@ -542,6 +556,27 @@ class LateCheckTests(MergerSandbox):
         # A check that never comes back holds no approval given at this head.
         self.approve(pr, "2026-12-21T10:00:00Z")
         self.assertEqual(check()["outcome"], "merge")
+
+
+    def test_an_update_that_moved_nothing_keeps_the_checks_the_head_owes(self):
+        pr = self.open_pr(1)
+        pr.rollup = GREEN + [self.SUITE]
+        self.approve(pr)
+        self.push_to_main({"other.txt": "x\n"})
+        self.prep()
+        checks = self.scratch / "pr-1" / "checks.json"
+        self.assertEqual(self.route("update", pr)["result"], "pushed")
+        owed = checks.read_text(encoding="utf-8")
+        pr.rollup = GREEN
+        self.assertEqual(self.route("update", pr)["result"], "already-current")
+        self.assertEqual(checks.read_text(encoding="utf-8"), owed)
+        with self.in_process():
+            answer = merge_route.build_check(REPO, 1, "main", self.token, str(self.root), self.scratch / "pr-1")[0]
+        self.assertEqual(answer["step"], "wait-ci")
+        # With nothing owed before, nothing is owed after.
+        checks.unlink()
+        self.assertEqual(self.route("update", pr)["result"], "already-current")
+        self.assertFalse(checks.exists())
 
 
 class MismatchTests(unittest.TestCase):
