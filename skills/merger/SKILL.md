@@ -44,11 +44,16 @@ act on the answer, and re-run the call. No decision removes an approval. Three c
 - `AMBIGUOUS` — a target other than the default branch. This tool merges into the default branch only: a story PR is
   merged by its evaluator.
 
-Exit 2 is a usage error (fix the arguments and re-run). Any other non-zero exit is a hard failure with no envelope:
-report its stderr verbatim. A number that is an issue, not a PR, fails here. A prep that failed gives back the lock it took itself; one run with
-`--token`, and every later call, leaves the lock with this run. When that failed prep was re-reading the queue for a set the
+Exit 2 is a usage error (fix the arguments and re-run). Any other non-zero exit of `prep_merger.py` or
+`merge_route.py` is a hard failure with no envelope: report its stderr verbatim. A number that is an issue, not a PR,
+fails the prep. A prep that failed gives back the lock it took itself; one run with `--token`, and every
+`merge_route.py` call, leaves the lock with this run. When that failed prep was re-reading the queue for a set the
 operator typed, the queue in hand still holds: report the error and ask the up-front card again over it. After any
-other failure, go to the playbook's "Ending the run".
+other hard failure, go to the playbook's "Ending the run".
+
+**No other command's failure ends the run.** When a `gh_persist.py`, `carry_forward.py` or `gh` call fails, do what
+the step that runs it says. Where it says nothing, report the error, count that write as not done, and go on: the PRs
+behind it still get their turn.
 
 ## 2. Route — one linear flow
 

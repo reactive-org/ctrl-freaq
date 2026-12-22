@@ -126,6 +126,16 @@ class RouterStructureTests(unittest.TestCase):
                       self.flat)
 
 
+    def test_only_the_merger_scripts_can_end_the_run(self):
+        self.assertIn("Any other non-zero exit of `prep_merger.py` or `merge_route.py` is a hard failure", self.flat)
+        self.assertIn("**No other command's failure ends the run.**", self.flat)
+        self.assertIn("After any other hard failure, go to the playbook's", self.flat)
+        self.assertNotIn("Any other non-zero exit is a hard failure", self.flat)
+        end = _section(_flat(FLOW), "**Not done**", "**Not checked**")
+        self.assertIn("a slice still open", end)
+        self.assertIn("an approval that could not be removed and still stands", end)
+
+
 class CommandsTests(unittest.TestCase):
     """The prompts' commands, parsed by the scripts' own parsers."""
 
@@ -300,6 +310,14 @@ class PostMergeTests(unittest.TestCase):
     def test_each_filed_issue_replaces_its_to_file_lines(self):
         self.assertIn("the `To file:` lines an issue covers are replaced by its one `Filed:` line", self.flat)
         self.assertIn("an item whose filing failed keeps its `To file:` line", self.flat)
+
+    def test_a_slice_that_will_not_close_stops_nothing(self):
+        slices = _section(self.flat, "## 1. Close the slices", "## 2. File what")
+        self.assertIn("A slice that will not close stops nothing", slices)
+        self.assertIn("go on to the next slice and to step 2", slices)
+
+    def test_nothing_is_filed_when_the_already_filed_search_fails(self):
+        self.assertIn("If that search fails, file none for this PR", self.flat)
 
     def test_a_recovered_merge_looks_for_issues_already_filed(self):
         self.assertIn("**For a PR this run did not just merge**", self.flat)

@@ -31,6 +31,9 @@ backstop. For each entry of `slices` (never an epic's stories, which the script 
 ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py close <owner/repo> <slice> --reason completed
 ```
 
+A slice that will not close stops nothing: keep the error for the summary, then go on to the next slice and to step 2.
+`/ctrl-freaq:merger #<N>` tries it again.
+
 Tick none of its criteria: the resolver owns those.
 
 ## 2. File what was left for after the merge
@@ -47,6 +50,9 @@ Look first, and treat an item an issue already covers as filed by it:
 ```bash
 gh issue list --repo <owner/repo> --state all --search '"pull/<N>" in:body' --json number,title,url,body --limit 50
 ```
+
+If that search fails, file none for this PR, since an item could be filed twice. List the items as not filed, with
+`/ctrl-freaq:merger #<N>` to try again, and go on.
 
 Then group what is left and file it through the shared protocol, [`../../_shared/follow-up-filing.md`](../../_shared/follow-up-filing.md): one
 sub-agent per group, all in one message, the parent reference this PR and its `issues`.
@@ -66,4 +72,5 @@ absent:
 ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py edit-pr-body <owner/repo> <N> "<scratch>/pr-<N>/pr-body-filed.md"
 ```
 
-If that write fails, give the operator the issue links: a later run cannot see that they were filed from the body.
+If that write fails, give the operator the issue links, since a later run cannot see from the body that they were filed,
+and go on.

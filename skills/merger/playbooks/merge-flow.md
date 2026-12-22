@@ -168,7 +168,9 @@ holds the checks an updated head still has to show, which the next run reads.
 - **Passed over** — each with its reason and what clears it, the approval kept. A PR GitHub took but has not merged
   goes here.
 - **Not reached** — on a run that stopped early: which PRs, that their approvals stand, and why it stopped.
-- **Not filed** — findings of a PR whose text is not trusted, and any item whose filing failed.
+- **Not done** — findings of a PR whose text is not trusted, any item whose filing failed, and every other write that
+  failed, with its error: a slice still open, a PR body not updated (with the issue links), an approval that could not
+  be removed and still stands.
 - **Not checked** — each script notice, in plain words, and a merge tested by static checks alone.
 - **Next** — what the operator does now: the commands above, and `/ctrl-freaq:workspace-close <branch>` for each merged
   PR that still has a worktree. When nothing is needed, say that.
