@@ -1080,7 +1080,8 @@ class DefaultBranchSplitTests(unittest.TestCase):
         self.assertIn("under either policy", queued)
         order = [queued.index(token) for token in (
             "`--refresh --gated-head <gated head>`", "a refresh that failed", "a `state` that isn't `open`",
-            "`head-moved`", "`thread.confirmed` is not `true`", "Then write the verdict record", "then S7-post")]
+            "`head-moved`", "`thread.confirmed` is not `true`",
+            "a `/code-review` run that found issues", "Then write the verdict record", "then S7-post")]
         self.assertEqual(order, sorted(order))
         self.assertIn("a refresh that failed is a stop, never an approval", queued)
         # Every stop posts no review, whatever the operator answered, and each has its row.

@@ -53,7 +53,7 @@ It is written once the verdict is settled and the merge is decided, and **before
 the merge queue, and the evaluator's `Approve PR` card is the operator's only say on a standard one. So the record waits
 for the operator's **Approve**, when that card is asked, and for a last refresh that still shows the gated head. A session
 that ends at the card, a last refresh that failed, a head that moved, a security dismissal its thread no longer confirms,
-and a PR the merger could only send back all leave no new record. Nothing is
+a code review with issues nobody has judged, and a PR the merger could only send back all leave no new record. Nothing is
 lost by waiting: these PRs take no base update at the card.
 
 Nothing between S6 and S7's post timing can turn the verdict, and at the card only the operator can.
