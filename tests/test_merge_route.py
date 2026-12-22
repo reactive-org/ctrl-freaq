@@ -1,0 +1,616 @@
+"""Unit tests for scripts/merge_route.py (#287): the route table over synthetic facts (one row per rule and reason),
+and each subcommand's reads against the merger sandbox. Whole runs are tests/test_merger_run.py."""
+
+import copy
+import io
+import json
+import re
+import sys
+import unittest
+from contextlib import redirect_stderr
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
+import carry_forward  # noqa: E402
+import merge_route  # noqa: E402
+import workspace  # noqa: E402
+from tests.support.mergersandbox import REPO, MergerSandbox, git  # noqa: E402
+
+HEAD = "a" * 40
+OTHER = "b" * 40
+SINCE = "2026-12-20T10:00:00Z"
+
+
+def _thread(**fields):
+    return dict({"f": 1, "url": "u", "state": "unreviewed", "replaced": False, "retired": None, "advisory": False},
+                **fields)
+
+
+def clean_facts():
+    """A standard PR every rule passes, at the head it was approved at."""
+    return {
+        "target": {"state": "OPEN"},
+        "pr_type": "standard",
+        "pr": {"headRefOid": HEAD, "isDraft": False, "reviewDecision": None, "mergeStateStatus": "CLEAN"},
+        "ci": {"class": "green", "fail_checks": []},
+        "merge_guard": {"base_moved": False},
+        "config": {"static_checks": ["make lint"], "merge_policy": {"standard": "auto"},
+                   "sensitive_paths": {"forced_ask": False}},
+        "carry_forward": {"holds": False, "reasons": ["same-head"]},
+        "review_threads": {"available": True, "truncated": False, "threads": []},
+        "highlights": {"phases": []},
+        "security": {"entries": [], "unparsed": [], "dismissals_trusted": True},
+        "blocked_by": {"42": []},
+        "design": None,
+        "self_review": True,
+        "rigor": {"level": "full"},
+    }
+
+
+def _set(facts, path, value):
+    keys = path.split(".")
+    for key in keys[:-1]:
+        facts = facts[key]
+    facts[keys[-1]] = value
+
+
+def _drop(facts, path):
+    keys = path.split(".")
+    for key in keys[:-1]:
+        facts = facts[key]
+    del facts[keys[-1]]
+
+
+MOVED = {"carry_forward": {"holds": True, "reasons": []}}
+INTEGRATION = {"pr_type": "epic-integration",
+               "carry_forward": {"holds": False, "reasons": ["epic-integration", "same-head"]}}
+
+
+class RouteTableTests(unittest.TestCase):
+    def derive(self, changes=None, **inputs):
+        facts = clean_facts()
+        for path, value in (changes or {}).items():
+            _set(facts, path, value)
+        moved = facts["carry_forward"]["holds"] if facts["carry_forward"] else False
+        args = dict(pass_reason=None, record={"head": HEAD, "created_at": SINCE}, conversation=[],
+                    flags={"new": [], "untriaged": []} if moved else None, updates=0, unregistered=0,
+                    cache_green=False)
+        args.update(inputs)
+        step, outcome, reasons = merge_route.derive_route(facts, **args)
+        return step, outcome, [reason for reason, _detail in reasons]
+
+    def test_a_clean_pr_merges_at_the_approved_head_and_at_a_base_only_one(self):
+        self.assertEqual(self.derive(), ("route", "merge", []))
+        self.assertEqual(self.derive(MOVED), ("route", "merge", []))
+
+    def test_a_pr_no_longer_open_is_gone(self):
+        for state in ("MERGED", "CLOSED"):
+            self.assertEqual(self.derive({"target.state": state, "merge_guard": None}), ("gone", None, []))
+
+    def test_every_pass_reason_passes_over_whatever_else_fails(self):
+        for reason in set(merge_route.PASS_REASONS) - {"no-checks"}:
+            self.assertEqual(self.derive({"pr.isDraft": True}, pass_reason=reason), ("pass-over", None, [reason]))
+
+    def test_no_checks(self):
+        nothing = {"ci.class": "none", "config.static_checks": []}
+        passed = ("pass-over", None, ["no-checks"])
+        self.assertEqual(self.derive(nothing), passed)
+        self.assertEqual(self.derive(nothing, cache_green=True), ("route", "merge", []))
+        # With the base moved the update would push a head this cache says nothing about.
+        moved_base = dict(nothing, **{"merge_guard.base_moved": True})
+        self.assertEqual(self.derive(moved_base), passed)
+        self.assertEqual(self.derive(moved_base, cache_green=True), passed)
+        # An integration PR is never updated: its moved base still goes to the resolver.
+        self.assertEqual(self.derive(dict(moved_base, **INTEGRATION)), ("route", "eject", ["base-moved"]))
+        # It never hides a failing gate at an unmoved base.
+        self.assertEqual(self.derive(dict(nothing, **{"design": {"check": "hold"}})),
+                         ("route", "leave", ["design-hold"]))
+
+    def test_an_approval_that_does_not_cover_the_pr_leaves(self):
+        self.assertEqual(self.derive({"pr.isDraft": True}), ("route", "leave", ["draft"]))
+        self.assertEqual(self.derive(record=None), ("route", "leave", ["no-record"]))
+        for reason in carry_forward.CARRY_REASONS:
+            if reason != "same-head":
+                self.assertEqual(self.derive({"carry_forward.reasons": [reason]}), ("route", "leave", [reason]))
+        both = ["same-head", "inputs-changed"]
+        self.assertEqual(self.derive({"carry_forward.reasons": both}), ("route", "leave", both))
+
+    def test_an_integration_pr_asks_at_its_recorded_head_only(self):
+        self.assertEqual(self.derive(INTEGRATION), ("route", "ask", []))
+        self.assertEqual(self.derive(INTEGRATION, record={"head": OTHER, "created_at": SINCE}),
+                         ("route", "leave", ["head-moved"]))
+        self.assertEqual(self.derive(dict(INTEGRATION, **{"merge_guard.base_moved": True})),
+                         ("route", "eject", ["base-moved"]))
+        self.assertEqual(self.derive(dict(INTEGRATION, **{"pr.mergeStateStatus": "DIRTY"})),
+                         ("route", "eject", ["conflict"]))
+
+    def test_each_live_gate_leaves(self):
+        dismissed = {"id": "SEC-1", "disposition": "dismissed"}
+        phase = {"phase": 2, "thread": None, "reviewed": False, "retired": None}
+        found = {"url": "c", "createdAt": "2026-12-20T10:00:01Z", "body": "### Code review\n\nFound 2 issues:\n"}
+        blocker = [{"number": 7, "state": "OPEN"}]
+        rows = (
+            ("threads-unread", {"review_threads.available": False}, {}),
+            ("threads-unread", {"review_threads.truncated": True}, {}),
+            ("threads", {"review_threads.threads": [_thread()]}, {}),
+            ("highlight-owed", {"highlights.phases": [phase]}, {}),
+            ("highlight-owed", {"highlights.phases": [dict(phase, reviewed=True, retired="F3")]}, {}),
+            ("security-open", {"security.entries": [{"id": "SEC-1", "disposition": "open"}]}, {}),
+            ("security-open", {"security.unparsed": ["- SEC-2 · maybe"]}, {}),
+            # An own-account PR: the body is trusted, but the thread it cites does not confirm it.
+            ("security-open", {"security.entries": [dict(dismissed, thread={"url": "u", "confirmed": False})]}, {}),
+            ("security-open", {"security.entries": [dict(dismissed, thread={"url": "u", "confirmed": None})]}, {}),
+            ("security-open", {"security.entries": [dict(dismissed, thread=None)],
+                               "security.dismissals_trusted": False}, {}),
+            ("blocked-by", {"blocked_by": {"42": [], "43": blocker}}, {}),
+            ("changes-requested", {"pr.reviewDecision": "CHANGES_REQUESTED"}, {}),
+            ("code-review-open", {}, {"conversation": [found]}),
+            ("code-review-open", {}, {"conversation": [dict(found, body="Found 1 issue:\n1. x")]}),
+            ("design-hold", {"design": {"check": "hold"}}, {}),
+            ("design-check-owed", dict(MOVED, design={"check": "run"}), {}),
+            ("new-flags", MOVED, {"flags": {"new": ["sensitive:x"], "untriaged": []}}),
+            ("new-flags", MOVED, {"flags": {"new": [], "untriaged": ["x.py"]}}),
+            ("forced-ask", dict(MOVED, **{"config.sensitive_paths.forced_ask": True, "self_review": False,
+                                          "rigor.level": "medium"}), {}),
+        )
+        for reason, changes, inputs in rows:
+            with self.subTest(reason, changes=changes):
+                self.assertEqual(self.derive(changes, **inputs), ("route", "leave", [reason]))
+                # The gates are read before the base and CI: a PR that cannot merge costs no wait.
+                late = dict(changes, **{"merge_guard.base_moved": True, "ci.class": "red"})
+                self.assertEqual(self.derive(late, **inputs), ("route", "leave", [reason]))
+
+    def test_what_the_live_gates_let_through(self):
+        phase = {"phase": 2, "thread": None, "reviewed": True, "retired": None}
+        old = {"url": "c", "createdAt": "2026-12-20T09:59:59Z", "body": "Found 2 issues:\n"}
+        clear = dict(old, createdAt="2026-12-20T11:00:00Z", body="No issues found. Checked for bugs.")
+        quoted = dict(old, createdAt="2026-12-20T11:00:00Z", body="It said:\nFound 2 issues:\n")
+        gate_free = [_thread(state="accepted"), _thread(replaced=True), _thread(retired={"at": "x"}),
+                     _thread(advisory=True), _thread(advisory=True, state="superseded")]
+        dismissed = {"id": "SEC-1", "disposition": "dismissed"}
+        forced = dict(MOVED, **{"config.sensitive_paths.forced_ask": True, "self_review": False,
+                                "rigor.level": "medium"})
+        rows = (
+            ({"review_threads.threads": gate_free}, {}),
+            ({"highlights.phases": [phase, dict(phase, thread="F2", reviewed=False)]}, {}),
+            ({"security.entries": [dict(dismissed, thread={"url": "u", "confirmed": True}),
+                                   dict(dismissed, thread=None), {"id": "SEC-2", "disposition": "fixed"}]}, {}),
+            ({"blocked_by": {"42": [{"number": 7, "state": "CLOSED"}]}}, {}),
+            ({}, {"conversation": [old, clear, quoted]}),
+            ({"design": {"check": "run"}}, {}),  # at the approved head the evaluator's own check stands
+            (dict(MOVED, design={"check": "none"}), {}),
+            (dict(forced, self_review=True), {}),
+            (dict(forced, **{"config.merge_policy": {}}), {}),
+            (dict(forced, **{"rigor.level": "full"}), {}),
+        )
+        for changes, inputs in rows:
+            with self.subTest(changes, **inputs):
+                self.assertEqual(self.derive(changes, **inputs), ("route", "merge", []))
+
+    def test_an_advisory_batch_a_person_asked_changes_on_still_holds(self):
+        changes = {"review_threads.threads": [_thread(advisory=True, state="changes-requested")]}
+        self.assertEqual(self.derive(changes), ("route", "leave", ["threads"]))
+
+    def test_every_failing_gate_is_listed(self):
+        changes = {"pr.reviewDecision": "CHANGES_REQUESTED", "design": {"check": "hold"}}
+        self.assertEqual(self.derive(changes), ("route", "leave", ["changes-requested", "design-hold"]))
+
+    def test_a_moved_base_is_updated_before_ci_up_to_the_bound(self):
+        moved = {"merge_guard.base_moved": True, "ci.class": "red"}
+        bound = merge_route.BASE_UPDATE_BOUND
+        self.assertEqual(self.derive(moved, updates=bound - 1), ("update", None, []))
+        self.assertEqual(self.derive(moved, updates=bound), ("route", "leave", ["update-bound"]))
+
+    def test_ci(self):
+        pending = {"ci.class": "pending"}
+        self.assertEqual(self.derive(pending, unregistered=2), ("wait-ci", None, []))
+        self.assertEqual(self.derive(pending, unregistered=3), ("route", "leave", ["ci-not-registered"]))
+        self.assertEqual(self.derive({"ci.class": "red"}), ("route", "eject", ["ci-red"]))
+        # A red check ejects even where the evaluator recorded a green local gate over it.
+        self.assertEqual(self.derive({"ci.class": "red"}, cache_green=True, local_gate=("pass", HEAD)),
+                         ("route", "eject", ["ci-red"]))
+
+    def test_the_local_gate_decides_only_with_no_ci_and_at_this_head(self):
+        none = {"ci.class": "none"}
+        self.assertEqual(self.derive(none), ("local-gate", None, []))
+        self.assertEqual(self.derive(none, cache_green=True), ("route", "merge", []))
+        self.assertEqual(self.derive(none, local_gate=("pass", HEAD)), ("route", "merge", []))
+        self.assertEqual(self.derive(none, local_gate=("pass", OTHER)), ("local-gate", None, []))
+        self.assertEqual(self.derive(none, local_gate=("fail", OTHER)), ("local-gate", None, []))
+        for cache_green in (False, True):
+            self.assertEqual(self.derive(none, local_gate=("fail", HEAD), cache_green=cache_green),
+                             ("route", "eject", ["local-gate-red"]))
+
+    def test_what_github_says_of_the_merge_comes_last(self):
+        self.assertEqual(self.derive({"pr.mergeStateStatus": "DIRTY"}), ("route", "eject", ["conflict"]))
+        self.assertEqual(self.derive({"pr.mergeStateStatus": "BLOCKED"}), ("route", "leave", ["blocked"]))
+        # Unfinished checks block a merge too: that is a wait, not a lost approval.
+        self.assertEqual(self.derive({"pr.mergeStateStatus": "BLOCKED", "ci.class": "pending"}),
+                         ("wait-ci", None, []))
+
+    def test_no_fact_the_table_reads_can_go_missing_and_still_merge(self):
+        # At a moved head, by another author, below `full`, on a planned UI issue: the rows that read the most.
+        full = clean_facts()
+        for path, value in dict(MOVED, self_review=False, design={"check": "none"},
+                                **{"rigor.level": "medium", "config.sensitive_paths.forced_ask": True,
+                                   "config.merge_policy": {"standard": "ask"}}).items():
+            _set(full, path, value)
+        args = dict(pass_reason=None, record={"head": HEAD, "created_at": SINCE}, conversation=[],
+                    flags={"new": [], "untriaged": []}, updates=0, unregistered=0, cache_green=False)
+        self.assertEqual(merge_route.derive_route(full, **args), ("route", "merge", []))
+        paths = [
+            "target", "target.state", "pr_type", "pr", "pr.headRefOid", "pr.isDraft", "pr.reviewDecision",
+            "pr.mergeStateStatus", "ci", "ci.class", "merge_guard", "merge_guard.base_moved", "config",
+            "config.static_checks", "config.merge_policy", "config.sensitive_paths",
+            "config.sensitive_paths.forced_ask", "carry_forward", "carry_forward.holds", "carry_forward.reasons",
+            "review_threads", "review_threads.available", "review_threads.truncated", "review_threads.threads",
+            "highlights", "highlights.phases", "security", "security.entries", "blocked_by", "design", "design.check",
+        ]
+        for path in paths:
+            facts = copy.deepcopy(full)
+            _drop(facts, path)
+            with self.subTest(path):
+                step, outcome, reasons = merge_route.derive_route(facts, **args)
+                self.assertEqual((step, outcome, reasons[0][0]), ("route", "leave", "gate-unread"))
+        for name, value in (("flags", None), ("record", {"head": HEAD, "created_at": None})):
+            with self.subTest(name):
+                self.assertEqual(merge_route.derive_route(full, **dict(args, **{name: value}))[1], "leave")
+
+    def test_every_reason_is_one_the_code_gives_but_the_two_the_prompt_decides(self):
+        source = (REPO_ROOT / "scripts" / "merge_route.py").read_text(encoding="utf-8")
+        given = set(re.findall(r'"([a-z-]+)"', source.split("# Shared with prep_merger.py")[1]))
+        reasons = merge_route.PASS_REASONS + merge_route.LEAVE_REASONS + merge_route.EJECT_REASONS
+        self.assertEqual(len(set(reasons)), len(reasons))
+        self.assertEqual(set(reasons) - given, {"operator", "merge-refused"})
+
+
+class CountTests(MergerSandbox):
+    def test_unregistered_reads_count_per_head_and_run(self):
+        self.scratch.mkdir()
+
+        def count(head, notices, token="t"):
+            return merge_route._count_unregistered(self.scratch, token, head, notices)["unregistered"]
+
+        missing = ["CI_NOT_REGISTERED: no CI check registered"]
+        self.assertEqual([count(HEAD, missing), count(HEAD, missing)], [1, 2])
+        self.assertEqual(count(OTHER, missing), 1)
+        self.assertEqual(count(OTHER, missing), 2)
+        self.assertEqual(count(OTHER, []), 0)
+        self.assertEqual(count(OTHER, missing), 1)
+        self.assertEqual(count(OTHER, missing, token="another run"), 1)
+
+    def test_an_unreadable_state_file_reads_as_fresh_counts(self):
+        self.scratch.mkdir()
+        for text in ("", "[]", '{"token": "t"}',
+                     '{"token": "t", "updates": "3", "unregistered_head": null, "unregistered": 0}'):
+            (self.scratch / "state.json").write_text(text, encoding="utf-8")
+            self.assertEqual(merge_route._read_state(self.scratch, "t")["updates"], 0)
+
+
+class PassReasonTests(MergerSandbox):
+    def read(self, pr, expected=None):
+        return merge_route.read_pass_reason(str(self.root), self._view(pr), expected)
+
+    def test_each_reason_is_read_from_the_worktree_and_the_pr(self):
+        pr = self.open_pr(1)
+        path = str(self.worktree(pr))
+        self.assertEqual(self.read(pr), (path, None))
+        pr.review_decision = "REVIEW_REQUIRED"
+        self.assertEqual(self.read(pr), (path, "review-required"))
+        pushed = self.remote(pr.branch)
+        self.commit(self.worktree(pr), {"more.txt": "x\n"})
+        self.assertEqual(self.read(pr), (path, "unpushed-worktree"))
+        # The head this run just pushed, before GitHub reports it.
+        self.assertEqual(self.read(pr, git(["rev-parse", "HEAD"], path)), (path, "review-required"))
+        self.write(path, {"dirty.txt": "x\n"})
+        self.assertEqual(self.read(pr), (path, "dirty-worktree"))
+        (Path(path) / "dirty.txt").unlink()
+        git(["reset", "-q", "--hard", pushed + "~1"], path)
+        self.assertEqual(self.read(pr), (path, "stale-worktree"))
+        pr.cross = True
+        self.assertEqual(self.read(pr), (None, "fork"))
+        pr.cross = False
+        git(["worktree", "remove", "--force", path], self.root)
+        self.assertEqual(self.read(pr), (None, "no-worktree"))
+
+    def test_a_head_this_clone_has_never_fetched_is_stale(self):
+        pr = self.open_pr(1)
+        pr.head = "d" * 40
+        self.assertEqual(self.read(pr)[1], "stale-worktree")
+
+
+class CheckCase(MergerSandbox):
+    def setUp(self):
+        super().setUp()
+        self.pr = self.open_pr(1)
+        self.approve(self.pr)
+        self.prep()
+
+
+class CheckTests(CheckCase):
+    def test_a_passed_over_pr_costs_no_facts_and_writes_nothing(self):
+        self.write(self.worktree(self.pr), {"dirty.txt": "x\n"})
+        self.fail = [["api"]]  # every read the facts would need
+        answer = self.route("check", self.pr)
+        self.assertEqual((answer["step"], answer["reasons"]), ("pass-over", ["dirty-worktree"]))
+        self.assertIsNone(answer["evidence_path"])
+
+    def test_a_pr_merged_closed_or_pointed_elsewhere_is_gone(self):
+        self.pr.base = "release"
+        answer = self.route("check", self.pr)
+        self.assertEqual((answer["step"], answer["base"]), ("gone", "release"))
+        self.pr.base, self.pr.state = "main", "CLOSED"
+        self.assertEqual(self.route("check", self.pr)["state"], "CLOSED")
+
+    def test_the_answer_is_compact_and_its_evidence_is_on_disk(self):
+        result = self.route_result("check", self.pr)
+        self.assertLess(len(result.stdout), 2000)
+        answer = self.envelope(result)
+        evidence = json.loads(Path(answer["evidence_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(evidence["facts"]["pr"]["headRefOid"], answer["head"])
+        self.assertEqual(answer["record"], {
+            "comment_id": 1000, "url": "https://github.com/octo/widgets/pull/1#issuecomment-1000",
+            "head": answer["head"], "rigor": "full", "full_rules": False})
+
+    def test_a_read_that_fails_twice_leaves_with_its_stderr_kept(self):
+        real = self._answers
+        self._answers = lambda: ((argv, a) for argv, a in real() if "/compare/" not in " ".join(argv))
+        answer = self.route("check", self.pr)
+        self.assertEqual((answer["outcome"], answer["reasons"]), ("leave", ["gate-unread"]))
+        log = (self.scratch / "pr-1" / "unread.txt").read_text(encoding="utf-8")
+        self.assertEqual(log.count("gh-shim: MISS"), 2)
+        self.assertIn("unread.txt", answer["details"]["gate-unread"])
+
+
+class CheckReadTests(CheckCase):
+    def test_an_auth_failure_is_the_decision_and_nothing_else(self):
+        for prefix in (["pr", "view"], ["api", "user"]):
+            self.auth_fail = [prefix]
+            answer = self.route("check", self.pr)
+            self.assertEqual((answer["status"], answer["decision"]["code"]), ("needs_decision", "AUTH_REQUIRED"))
+
+    def test_another_decision_of_the_assembly_is_an_unread_gate_with_its_code(self):
+        self.pr.issue_body = "## Definition of done\n- [x] It works (closed by magic)\n"
+        answer = self.route("check", self.pr)
+        self.assertEqual((answer["outcome"], answer["reasons"]), ("leave", ["gate-unread"]))
+        self.assertIn("DOD_MALFORMED", answer["details"]["gate-unread"])
+
+    def test_an_all_green_cache_at_this_head_stands_in_for_ci_and_a_trusted_red_does_not(self):
+        self.pr.rollup = []
+        body = "<!-- pr-evaluator-health-cache:v1 -->\n**Health checks** at `x` — %s — now\n\nSHA: %s\n"
+        for state, sha, step in (("all green ✅", self.remote(self.pr.branch), "route"),
+                                 ("local-green over red CI ⚠️", self.remote(self.pr.branch), "pass-over"),
+                                 ("all green ✅", OTHER, "pass-over")):
+            self.pr.marked_comments = [{"id": 5, "body": body % (state, sha), "user": {"login": "reviewer-bot"},
+                                        "author_association": "MEMBER", "html_url": "u"}]
+            with self.subTest(state, sha=sha):
+                self.assertEqual(self.route("check", self.pr)["step"], step)
+
+
+class LostLockTests(MergerSandbox):
+    def setUp(self):
+        super().setUp()
+        self.pr = self.open_pr(1)
+        self.prep()
+
+    def test_a_token_that_lost_the_lock_is_refused_before_any_read(self):
+        old = self.token
+        self.prep("--take-over", old)
+        self.token, taken = old, self.token
+        self.fail = [["pr"], ["api"]]
+        for subcommand in ("check", "update", "post-merge"):
+            answer = self.route(subcommand, self.pr)
+            self.assertEqual(answer["decision"]["code"], "TARGET_LOCKED")
+            self.assertEqual(answer["decision"]["context"]["holder_token"], taken)
+        self.token = taken
+        self.route("release", None)
+        self.token = old
+        answer = self.route("release", None)
+        self.assertIsNone(answer["decision"]["context"]["holder_token"])
+        self.assertEqual(len(answer["decision"]["options"]), 1)
+
+
+class MismatchTests(unittest.TestCase):
+    """What ``_assemble`` does with the evaluator assembly's own decisions."""
+
+    PUSHED = {"code": "WORKSPACE_MISMATCH", "context": {"head_sha": HEAD}, "summary": "s"}
+
+    def assemble(self, decisions, after_push):
+        with mock.patch.object(merge_route.prep_evaluator, "assemble_facts",
+                               side_effect=[(None, [], d) if d else ({"ok": 1}, [], None) for d in decisions]) as call:
+            facts, _notices, decision = merge_route._assemble(REPO, 1, "r", "w", Path("s"), after_push, False)
+        return facts, decision, call.call_count
+
+    def test_a_mismatch_naming_the_pushed_head_is_read_once_more(self):
+        self.assertEqual(self.assemble([self.PUSHED, None], HEAD), ({"ok": 1}, None, 2))
+        self.assertEqual(self.assemble([self.PUSHED, self.PUSHED], HEAD), (None, self.PUSHED, 2))
+        self.assertEqual(self.assemble([self.PUSHED], None), (None, self.PUSHED, 1))
+        self.assertEqual(self.assemble([self.PUSHED], OTHER), (None, self.PUSHED, 1))
+
+
+class MismatchAnswerTests(MergerSandbox):
+    def test_a_workspace_mismatch_passes_over(self):
+        pr = self.open_pr(1)
+        self.scratch.mkdir()
+        with mock.patch.object(merge_route, "read_pr", return_value=self._view(pr)), \
+                mock.patch.object(merge_route, "_assemble", return_value=(None, [], MismatchTests.PUSHED)):
+            answer, _notices = merge_route.build_check(REPO, 1, "main", "t", str(self.root), self.scratch)
+        self.assertEqual((answer["step"], answer["reasons"]), ("pass-over", ["stale-worktree"]))
+
+
+class NewFlagTests(MergerSandbox):
+    """The review threads owed at a head the approval carried to, read by the evaluator's own steps."""
+
+    def moved(self, **record):
+        self.push_to_main({"CLAUDE.md": "<!-- pr-evaluator-sensitive-paths -->\n- `infra/`\n"
+                                        "<!-- /pr-evaluator-sensitive-paths -->\n"})
+        pr = self.open_pr(1, {"infra/a.txt": "a\n"})
+        self.approve(pr, full_rules=True, **record)
+        self.push_to_main({"other.txt": "x\n"})
+        self.prep()
+        after = self.route("update", pr)["after"]
+        return pr, self.route("check", pr, "--after-push", after)
+
+    def test_a_flag_with_no_thread_leaves_and_posts_nothing(self):
+        _pr, answer = self.moved()
+        self.assertEqual((answer["outcome"], answer["reasons"]), ("leave", ["new-flags"]))
+        self.assertEqual(answer["details"]["new-flags"], "sensitive:infra/a.txt")
+
+    def test_at_the_approved_head_the_evaluators_own_flags_stand(self):
+        self.push_to_main({"CLAUDE.md": "<!-- pr-evaluator-sensitive-paths -->\n- `infra/`\n"
+                                        "<!-- /pr-evaluator-sensitive-paths -->\n"})
+        pr = self.open_pr(1, {"infra/a.txt": "a\n"})
+        self.approve(pr, full_rules=True)
+        self.prep()
+        self.assertEqual(self.route("check", pr)["outcome"], "merge")
+
+
+class UpdateTests(MergerSandbox):
+    def setUp(self):
+        super().setUp()
+        self.pr = self.open_pr(1)
+        self.approve(self.pr)
+        self.prep()
+
+    def state(self):
+        return json.loads((self.scratch / "pr-1" / "state.json").read_text(encoding="utf-8"))
+
+    def test_every_run_counts_and_the_bound_stops_the_next(self):
+        for count in range(1, merge_route.BASE_UPDATE_BOUND + 1):
+            answer = self.route("update", self.pr)
+            self.assertEqual((answer["step"], answer["result"], self.state()["updates"]),
+                             (None, "already-current", count))
+        self.assertEqual(self.route("update", self.pr)["reasons"], ["update-bound"])
+        self.assertEqual(self.state()["updates"], merge_route.BASE_UPDATE_BOUND)
+        self.route("release", None)
+        self.prep()
+        self.assertEqual(self.route("update", self.pr)["result"], "already-current")
+
+    def test_a_worktree_that_became_unusable_keeps_the_approval(self):
+        self.write(self.worktree(self.pr), {"dirty.txt": "x\n"})
+        answer = self.route("update", self.pr)
+        self.assertEqual((answer["step"], answer["reasons"]), ("pass-over", ["dirty-worktree"]))
+        self.assertFalse((self.scratch / "pr-1" / "state.json").exists())
+
+    def test_a_rejected_push_leaves_with_the_worktree_back_at_its_head(self):
+        self.push_to_main({"other.txt": "x\n"})
+        hook = self.origin.path / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho no pushes today >&2\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        head = self.remote(self.pr.branch)
+        answer = self.route("update", self.pr)
+        self.assertEqual((answer["outcome"], answer["reasons"], answer["result"]),
+                         ("leave", ["update-refused"], "refused"))
+        self.assertIn("no pushes today", answer["details"]["update-refused"])
+        self.assertEqual(git(["rev-parse", "HEAD"], self.worktree(self.pr)), head)
+
+    def test_a_refusal_and_a_hard_exit_leave(self):
+        folder = self.scratch / "pr-1"
+
+        def hard_exit(*_args):
+            sys.stderr.write("fetch failed")
+            sys.exit(1)
+
+        for core, said in ((mock.Mock(return_value=(None, [], {"summary": "no worktree"})), "no worktree"),
+                           (hard_exit, "fetch failed")):
+            with mock.patch.object(merge_route, "read_pr", return_value=self._view(self.pr)), \
+                    mock.patch.object(workspace, "_build_sync_base", core), redirect_stderr(io.StringIO()):
+                answer = merge_route.build_update(REPO, 1, "main", "t", str(self.root), folder)
+            self.assertEqual((answer["outcome"], answer["reasons"], answer["details"]),
+                             ("leave", ["update-refused"], {"update-refused": said}))
+
+
+class PostMergeTests(MergerSandbox):
+    BODY = (
+        "Fixes #101\n\n## Polish\n"
+        "- P1.1 · file — first — a.py / f — auto: out of scope; group: helpers\n"
+        "- P1.2 · file — second — b.py / g — it reaches past this PR · group: helpers\n"
+        "- P1.3 · file — third — c.py / h — group: other; narrowed: half of it\n"
+        "- P1.4 · file — filed already — d.py / i — group: other\n"
+        "- P1.5 · file — no group — e.py / j — out of scope\n"
+        "- P1.6 · drop — dropped — f.py / k — no shown cost: none\n"
+        "\n## Follow-ups\n- Filed: #300 — the other one · covers P1.4\n"
+        "- To file: bug — the timer keeps running (`x.py`), see #9\n- Note: nothing\n"
+    )
+
+    def merged(self, **fields):
+        pr = self.open_pr(1)
+        pr.body = self.BODY
+        pr.sub_issues = [{"number": 201, "title": "One", "state": "OPEN"},
+                         {"number": 202, "title": "Two", "state": "CLOSED"}]
+        for name, value in fields.items():
+            setattr(pr, name, value)
+        self.prep()
+        pr.state = "MERGED"
+        return pr
+
+    def test_what_a_merged_pr_still_owes(self):
+        pr = self.merged()
+        owed = self.route("post-merge", pr)
+        self.assertEqual((owed["merged"], owed["trusted"], owed["issues"]), (True, True, [101]))
+        self.assertEqual(owed["slices"], [{"number": 201, "title": "One", "parent": 101}])
+        self.assertEqual([(i["type"], i["line"]) for i in owed["to_file"]],
+                         [("bug", "- To file: bug — the timer keeps running (`x.py`), see #9")])
+        self.assertEqual([(g["group"], [e["id"] for e in g["entries"]]) for g in owed["polish_groups"]],
+                         [("helpers", ["P1.1", "P1.2"]), ("other", ["P1.3"]), (None, ["P1.5"])])
+        self.assertEqual((owed["branch"], owed["worktree"]), (pr.branch, str(self.worktree(pr))))
+        self.assertEqual(Path(owed["body_path"]).read_text(encoding="utf-8"), self.BODY)
+
+    def test_an_epics_stories_are_never_closed_as_slices(self):
+        for fields in ({"issue_labels": ["epic"]}, {"issue_title": "Epic: widgets"}):
+            self.prs.clear()
+            pr = self.merged(**fields)
+            self.assertEqual(self.route("post-merge", pr)["slices"], [])
+            self.route("release", None)
+            git(["worktree", "remove", "--force", str(self.worktree(pr))], self.root)
+            git(["branch", "-D", pr.branch], self.root)
+            git(["push", "-q", "origin", "--delete", pr.branch], self.root)
+
+    def test_another_authors_findings_need_a_trusted_author(self):
+        pr = self.merged(author="someone")
+        real = self._answers
+        for association, trusted in (("MEMBER", True), ("CONTRIBUTOR", False)):
+            self._answers = lambda: ((argv, association if ".author_association" in argv else answer)
+                                     for argv, answer in real())
+            self.assertEqual(self.route("post-merge", pr)["trusted"], trusted)
+
+    def test_a_pr_not_merged_into_this_target_owes_nothing(self):
+        pr = self.merged()
+        for state, base in (("OPEN", "main"), ("CLOSED", "main"), ("MERGED", "release")):
+            pr.state, pr.base = state, base
+            owed = self.route("post-merge", pr)
+            self.assertEqual((owed["merged"], owed["slices"], owed["to_file"], owed["polish_groups"]),
+                             (False, [], [], []))
+
+
+class UsageTests(MergerSandbox):
+    def test_bad_arguments_exit_2_with_no_envelope(self):
+        tail = ["--target", "main", "--token", "t", "--scratch-dir", self.scratch, "--lock-dir", self.locks]
+        for args in ([], ["check", REPO] + tail, ["check", "widgets", "1"] + tail, ["check", REPO, "0"] + tail,
+                     ["check", REPO, "1", "--after-push", "abc"] + tail,
+                     ["check", REPO, "1", "--local-gate", "pass"] + tail, ["check", REPO, "1", "--target", "main"]):
+            result = self.run_script("merge_route.py", args)
+            self.assertEqual((result.returncode, result.stdout), (2, ""), msg=str(args))
+        self.assertFalse(self.locks.exists())
+
+    def test_an_untrusted_lock_or_scratch_path_is_a_hard_failure(self):
+        pr = self.open_pr(1)
+        self.approve(pr)
+        self.prep()
+        folder = self.scratch / "pr-1"
+        folder.chmod(0o777)
+        result = self.route_result("check", pr)
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn(str(folder), result.stderr)
+        self.locks.chmod(0o777)
+        result = self.route_result("check", pr)
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn(str(self.locks), result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
