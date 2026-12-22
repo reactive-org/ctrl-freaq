@@ -1183,6 +1183,17 @@ class DefaultBranchSplitTests(unittest.TestCase):
         contract = self._flat(self.SHARED / "follow-ups-section.md")
         self.assertIn("An evaluation that approves again re-checks the `To file:` lines an earlier approval left",
                       contract)
+        # An epic branch's story route reads none, and the contract says so rather than promising a filer.
+        self.assertIn("Retargeted onto an epic branch it is a story PR, whose route reads no `To file:` line: nothing files "
+                      "them", contract)
+
+    def test_an_evaluators_own_merge_is_never_into_the_default_branch(self):
+        text = self._flat(self.SHARED / "handoff-format.md")
+        ending = _between(text, "## Terminal endings", "Terminal endings exist on:")
+        self.assertNotIn("merged into main", ending)
+        self.assertNotIn("auto-close", ending)
+        self.assertIn("The issue stays open until `<base>` reaches the default branch", ending)
+        self.assertIn("After `squash →` / `merge →` it is never the default branch", text)
 
     def test_the_closed_set_and_the_routes_name_the_merger(self):
         text = (self.SHARED / "handoff-format.md").read_text(encoding="utf-8")

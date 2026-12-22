@@ -49,6 +49,7 @@ def clean_facts():
         "security": {"entries": [], "unparsed": [], "dismissals_trusted": True},
         "blocked_by": {"42": []},
         "design": None,
+        "workspace": {"setup": {"succeeded": True}},
     }
 
 
@@ -99,6 +100,26 @@ class RouteTableTests(unittest.TestCase):
     def test_every_pass_reason_passes_over_whatever_else_fails(self):
         for reason in set(merge_route.PASS_REASONS) - {"no-checks"}:
             self.assertEqual(self.derive({"pr.isDraft": True}, pass_reason=reason), ("pass-over", None, [reason]))
+
+    def test_a_worktree_whose_setup_failed_is_no_usable_worktree(self):
+        """The evaluator's assembly runs the repo's setup commands and reports a failure as a value. A local gate or an
+        update run in that worktree would cost the approval for a fault of the environment."""
+        failed = {"workspace.setup": {"succeeded": False, "first_failure": {"step": 2, "command": "make deps"}}}
+        passed = ("pass-over", None, ["no-worktree"])
+        for name, changes, inputs in (
+                ("green", {}, {}), ("no CI", {"ci.class": "none"}, {}), ("a moved base", {"merge_guard.base_moved": True}, {}),
+                ("files the setup left", {}, {"pass_reason": "dirty-worktree"}), ("an integration PR", INTEGRATION, {})):
+            with self.subTest(name):
+                self.assertEqual(self.derive(dict(changes, **failed), **inputs), passed)
+        facts = clean_facts()
+        _set(facts, "workspace.setup", failed["workspace.setup"])
+        args = dict(pass_reason=None, record=RECORD, conversation=[], flags=None, updates=0, unregistered=0,
+                    cache_green=False, tip_missing=False, author_trusted=True)
+        detail = merge_route.derive_route(facts, **args)[2][0][1]
+        self.assertIn("step 2", detail)
+        self.assertIn("make deps", detail)
+        _set(facts, "workspace.setup", {"succeeded": False})
+        self.assertEqual(merge_route.derive_route(facts, **args)[0], "pass-over")
 
     def test_no_checks(self):
         nothing = {"ci.class": "none", "config.static_checks": []}
@@ -307,6 +328,7 @@ class RouteTableTests(unittest.TestCase):
             "config.sensitive_paths.forced_ask", "carry_forward", "carry_forward.holds", "carry_forward.reasons",
             "review_threads", "review_threads.available", "review_threads.truncated", "review_threads.threads",
             "highlights", "highlights.phases", "security", "security.entries", "blocked_by", "design", "design.check",
+            "workspace", "workspace.setup", "workspace.setup.succeeded",
         ]
         for path in paths:
             facts = copy.deepcopy(full)

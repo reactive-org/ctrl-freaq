@@ -9,20 +9,21 @@ them.
 The *mechanics* — where workspaces live, reuse rules, when hooks fire, how failures are
 classified — belong to `scripts/workspace.py` and
 [architecture.md §6](../../docs/architecture.md); this file does not restate them. `setup` authors
-these blocks (see `skills/setup/references/block-authoring.md`). The setup commands run at three
+these blocks (see `skills/setup/references/block-authoring.md`). The setup commands run at four
 trigger points, all "ensures" in this file's sense: **workspace-open** creates or reuses the
 worktree (`workspace.py ensure`), and **every resolver or evaluator session entry** re-runs them
-via the prep's workspace assertion (`workspace.py attach`); the landing tools' self-created staging
+via the prep's workspace assertion (`workspace.py attach`), as **every `check` a merger run makes of a PR** does in that
+PR's worktree (#287), where a failure passes the PR over with its approval kept; the landing tools' self-created staging
 workspaces keep the plain ensure wiring. The teardown commands run once, by **workspace-close**
 (`workspace.py remove --work`), before removal.
 
 **Which checkout supplies the block.** The working tree of the checkout the command runs in —
 committed or not. workspace-open reads the checkout the operator invoked it from (so the branch
 they chose to stand on is the one that supplies the commands); a resolver or evaluator session
-entry reads its own worktree; workspace-close reads the worktree being closed. Through v3 all of
+entry reads its own worktree, and a merger's `check` the PR's; workspace-close reads the worktree being closed. Through v3 all of
 these read `origin/main` blobs at a pin, and an uncommitted or unmerged block was invisible; the
 pin is retired, which is what makes a hook change testable before it merges. Two consequences worth
-stating plainly: a branch can supply hook commands that run automatically on session entry, and a
+stating plainly: a branch can supply hook commands that run automatically on session entry and when a merger checks its PR, and a
 branch that deletes its `COMMANDS.md`/`CLAUDE.md` block silently runs no hooks. The facts block
 reports the supplying checkout, branch, SHA, and dirty state (`setup.source` / `teardown.source`);
 reporting is the whole of the control — there is deliberately no confirmation gate.

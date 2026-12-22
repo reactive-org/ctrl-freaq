@@ -520,7 +520,7 @@ ground these are produced by implementation step S1. Lettered items are individu
   - (h) Slices are **phase markers**, not sub-stories: the resolver ships each as a phase on the
     parent's branch and closes it as its last serving phase lands, so the parent's rollup is a live
     progress record ([`skills/_shared/epic-story-hierarchy.md`](../skills/_shared/epic-story-hierarchy.md)).
-    The evaluator is a merge-time backstop only.
+    The skill that merges the PR is a merge-time backstop only: the merger into the default branch, else the evaluator.
 - **§5.7 designer.** Appended after §5.6, like it, so the §5.x letters cited elsewhere keep their
   numbers. The conceptual position is a detour off planning, beside the researcher: an issue whose user
   interface should be agreed before it is planned or built is designed here, and the stage hands back to

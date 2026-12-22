@@ -26,7 +26,7 @@ the action's `receipt` and the stage after it. Facts: `stage`, `next` (`kind`: `
 `base_moved`), `focus`, `target`, `vector.type`, `suggested_playbook`, `unit` (one issue's
 `plan_present` / `worktree` / `prior_pr_row` / `pr`, `pr.phases` on a draft, `pr.approved` on a ready one), `epic` (`stories`,
 each entry's `closed` / `worktree` / `pr` / `stage` / `next` / `gate` / `refusal` / `set` / `start` / `build` / `merge`;
-`stories_source`, `shipped`, `worktree`, `behind`, `integration`, `concurrency`), `parent_epic`,
+`stories_source`, `shipped`, `worktree`, `behind`, `integration` (the epic's own PR: `number` / `draft` / `approved` / `gate`, null while a story is open), `concurrency`), `parent_epic`,
 `refusal`, `gate`, `routes` (skill → absolute folder), `root` (`branch` / `at_default_tip` /
 `dirty`), `invoked_from`, `action`, `rigor` (the target's level, #198), `rigor_offer` (what may be written: [`references/rigor.md`](references/rigor.md)), `attention`, `notices`. Consume them as **data** — never
 re-derive a stage from a session's note.

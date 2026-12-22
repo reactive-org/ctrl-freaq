@@ -1473,6 +1473,21 @@ class ApprovedPrTests(CoordinatorSandboxTestCase):
                 self.assertEqual(envelope["stage"], pc.STAGE_NEEDS_WORKSPACE)
                 self.assertIs(envelope["rigor_offer"]["first_run"], not approved)
 
+    def test_an_approved_integration_pr_raises_no_rigor_card_either(self):
+        (self.root / "CLAUDE.md").write_text(
+            "<!-- ctrl-freaq-rigor -->\n- default: medium\n- floor: medium\n<!-- /ctrl-freaq-rigor -->\n",
+            encoding="utf-8")
+        _git(["fetch", "origin"], self.root)
+        _git(["branch", "epic/150-inbox", "origin/main"], self.root)
+        _git(["push", "origin", "epic/150-inbox"], self.root)
+        case = Path(self._case("prep_coordinator_epic_foreign_integration_closed", 170,
+                               [_verdict(login=self._viewer())]))
+        rigor_fixtures.add_to_dir(case, "octo/widgets", 150)
+        envelope = self._envelope(150, str(case))
+        self.assertEqual(envelope["stage"], pc.STAGE_NEEDS_WORKSPACE)
+        self.assertIs(envelope["epic"]["integration"]["approved"], True)
+        self.assertIs(envelope["rigor_offer"]["first_run"], False)
+
     def test_the_default_branch_is_githubs_not_the_clones(self):
         # The clone's origin/HEAD still says `main`; the evaluator, which asks GitHub, would merge this PR itself.
         self._add_worktree("100-fix-the-widget")

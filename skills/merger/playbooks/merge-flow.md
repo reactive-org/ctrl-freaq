@@ -34,7 +34,7 @@ Print its supporting block after the brief, one line per PR, each PR a link with
 
 | `pass_reason` | What clears it |
 |---|---|
-| `no-worktree` | `/ctrl-freaq:workspace-open #<issue>`: the merger never opens one |
+| `no-worktree` | `/ctrl-freaq:workspace-open #<issue>`: the merger never opens one. With a detail from `check`, the worktree is open but its setup commands failed: fix what the detail names, then the same command runs them again |
 | `dirty-worktree` | commit or discard the changes in the PR's worktree |
 | `unpushed-worktree` | push or drop the worktree's extra commits; pushing them needs a fresh evaluation |
 | `stale-worktree` | pull the PR's branch in its worktree |
@@ -56,7 +56,8 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/merge_route.py check <owner/repo> <N> --target <ta
   --scratch-dir "<scratch>" --root "<facts.root>" [--after-push <after>] [--expect-ci] [--local-gate <pass|fail>@<head>]
 ```
 
-A `check` can wait minutes for CI to register on a new head, and an `update` runs the repo's own git hooks: give each
+A `check` can wait minutes for CI to register on a new head and runs the repo's `<!-- worktree-setup -->` commands in the
+PR's worktree, and an `update` runs the repo's own git hooks: give each
 the host's longest timeout, or run it in the background and wait for its exit. A call the host stopped for time is no
 answer. Run `check` next, whichever call it was: it reads what a stopped `update` left, and passes the PR over with
 its approval kept when the merge was made and not pushed.
@@ -68,7 +69,7 @@ Act on its `step`, and on nothing else:
 | `update` | Bring the base in (below), then `check` again. |
 | `wait-ci` | Wait for CI (below), then `check` again. |
 | `local-gate` | [`../references/local-gate.md`](../references/local-gate.md), then `check` again with its result. |
-| `pass-over` | Write nothing: the approval stands. Say the `reasons` and what clears each (§2's table), then the next PR. |
+| `pass-over` | Write nothing: the approval stands. Say the `reasons`, their `details` and what clears each (§2's table), then the next PR. |
 | `gone` | Write nothing. `state` `MERGED` with `base` the target → §6, since the merge it owes work for has landed. Closed, or now into another branch → say so, then the next PR. |
 | `route` | By its `outcome`: |
 | `route` · `merge` | §4, at once. |

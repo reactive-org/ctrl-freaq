@@ -82,6 +82,18 @@ class RuleOneTests(MergerRunCase):
         git(["merge", "-q", "--no-ff", "--no-edit", "origin/main"], worktree)
         self.assertRoutes(self.route("check", pr), "pass-over", None, ["unpushed-worktree"])
 
+    def test_a_failed_worktree_setup_keeps_the_approval(self):
+        self.push_to_main({"CLAUDE.md": "<!-- pr-evaluator-static-checks -->\n- `false`\n"
+                                        "<!-- /pr-evaluator-static-checks -->\n"
+                                        "<!-- worktree-setup -->\n- `echo no network; exit 3`\n<!-- /worktree-setup -->\n"})
+        pr = self.open_pr(1)
+        pr.rollup = []
+        self.approve(pr)
+        self.prep()
+        answer = self.route("check", pr)
+        self.assertEqual((answer["step"], answer["outcome"], answer["reasons"]), ("pass-over", None, ["no-worktree"]))
+        self.assertIn("exit 3", answer["details"]["no-worktree"])
+
     def test_with_no_ci_the_declared_checks_gate_the_head_they_ran_at(self):
         blocks = ("<!-- pr-evaluator-static-checks -->\n- `make lint`\n<!-- /pr-evaluator-static-checks -->\n"
                   "<!-- pr-evaluator-test-target -->\n- wrapper: `make test`\n<!-- /pr-evaluator-test-target -->\n")

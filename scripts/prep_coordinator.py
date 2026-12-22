@@ -1189,7 +1189,7 @@ RIGOR_CARD_STAGES = (STAGE_NEEDS_PLAN, STAGE_NEEDS_WORKSPACE, STAGE_RESOLVING, S
 
 def _rigor_offer(rigor_fact, stage, target_type, approved=False):
     """`rigor.offer`, its `first_run` cleared on a stage whose start reads no label (`RIGOR_CARD_STAGES`), and once the
-    unit's PR is `approved` (#287), the merger's start and the open before it alike: the merger chooses no level, and a
+    unit's PR, or an epic's integration PR, is `approved` (#287), the merger's start and the open before it alike: the merger chooses no level, and a
     stricter label written now would only cost the approval."""
     offer = rigor.offer(rigor_fact)
     if offer is not None:
@@ -1302,7 +1302,9 @@ def build(issue_number, repo, root=".", scratch_dir=None, open_issue=None,
         # first-run card's trigger and the target's own `rigor:*` labels — `rigor.offer`, so no prompt
         # compares levels.
         "rigor_offer": _rigor_offer(rigor_fact, derived["stage"], target["type"],
-                                    approved=bool(((state.get("unit") or {}).get("pr") or {}).get("approved"))),
+                                    approved=bool(((state.get("unit") or {}).get("pr")
+                                                   or (state.get("epic") or {}).get("integration")
+                                                   or {}).get("approved"))),
         "attention": attention,
     }
     gate = (payload["unit"] or {}).get("gate") or ((state.get("epic") or {}).get("integration") or {}).get("gate")

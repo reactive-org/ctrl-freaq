@@ -66,7 +66,7 @@ it is not a segment of it. Nor is the resolver's `## Session summary`, printed i
 | PR `health` | `✅ at <short-sha>`, `❌ at <short-sha>`, `not run` |
 | PR `merge` | `squash → <ref>@<short-sha>`, `merge → <ref>@<short-sha>`, `skipped (<reason>)` — `skipped (deferred)`, `skipped (DIRTY)`, `skipped (BLOCKED)`, `skipped (head-moved)`, `skipped (base-moved)`, `skipped (verdict)`, `skipped (no-record)` —, `queued`, `not run` |
 
-`<short-sha>` is a 7-character hex prefix. `<ref>` is the merge target (`main` for standard PRs and Epic integration PRs, `epic/<N>-<slug>` for story PRs). When the plan marker carries a URL (planner clean exit), append the URL in parentheses: `plan: ✓ (https://github.com/owner/repo/issues/N#issuecomment-...)`.
+`<short-sha>` is a 7-character hex prefix. `<ref>` is the PR's base branch: `main` (the default branch), `epic/<N>-<slug>` for a story PR, or the branch a standard PR targets instead. After `squash →` / `merge →` it is never the default branch: the `merger` makes that merge and writes no handoff (#287). When the plan marker carries a URL (planner clean exit), append the URL in parentheses: `plan: ✓ (https://github.com/owner/repo/issues/N#issuecomment-...)`.
 
 The `(operator)` / `(operator: …)` `review` variants are evaluator-only: they record that a **human operator**, not the skill's automated evaluation, made the call at the evaluator's merge-approval gate — `APPROVE (operator)` for an operator Approve, `COMMENT (operator: needs-revision)` / `COMMENT (operator: reject)` for the two soft-reject decisions. The attribution mirrors the `operator action <ISO-date>` form in [`dod-annotations.md`](dod-annotations.md). For the `merge` marker, `skipped (deferred)` is the reason when the operator approved but chose to merge manually later; `skipped (DIRTY)` / `skipped (BLOCKED)` name an unmergeable branch; `skipped (verdict)` names a soft-reject. The two merge-guard reasons hold an approval to the one commit it covered: `skipped (head-moved)` — the PR head is no longer the commit the evaluator gated and reviewed; `skipped (base-moved)` — the base gained commits the gated head does not contain. Both, and `DIRTY`, clear only by a new head that a fresh evaluator session re-gates — on the epic-integration PR, `base-moved` and `DIRTY` reach it through the resolver's epic drift rectification — so their handoff carries no `gh pr merge`. Two markers belong to a PR the `merger` merges, one into the default branch (#287): `queued` — approved, its verdict record written, and not merged yet — and `skipped (no-record)` — approved, but no verdict record could be written, so the merger cannot see it and another evaluation is needed.
 
@@ -120,7 +120,7 @@ Some clean exits end the pipeline for this issue — there's no next skill to in
 
     /ctrl-freaq:workspace-close <branch>
 
-**Why:** the PR satisfied every dimension cleanly and merged into main. The issue is closed by GitHub's auto-close; no follow-up skill is required for this issue.
+**Why:** the PR satisfied every dimension cleanly and merged into `<base>`, which is not the default branch. The issue stays open until `<base>` reaches the default branch; no follow-up skill is required for this issue.
 ```
 
 The drafter's question-issue terminal has no workspace and no fence — its `Next:` is the literal `(terminal — no follow-up skill)` and its `Why:` explains it awaits a human answer.

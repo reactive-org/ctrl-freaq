@@ -14,7 +14,8 @@ Subcommands, all ``merge_route.py <subcommand> <owner/repo> [<PR>] --target <bra
 - ``post-merge`` reports what a merged PR still owes: slices to close, findings and polish groups to file.
 - ``release`` gives the target's lock back.
 
-**Nothing merges on an unread fact.** ``merge`` is reached only by falling through every rule. A fact missing from the
+**Nothing merges on an unread fact.** ``merge`` is reached only by falling through every rule. (A merge state GitHub has not
+computed yet, ``UNKNOWN``, is not one: it falls through, and GitHub itself refuses a pinned merge it blocks.) A fact missing from the
 assembled block, and a read that failed twice, is ``leave``: as ``gate-unread``, or under the reason of the gate or step it
 feeds (``threads-unread``, ``rigor-raised``, ``forced-ask``, ``update-refused``). The evaluator's assembly turns some failed
 reads into a strict value and a notice: those facts are assembled once more before they can cost an approval.
@@ -70,7 +71,8 @@ STEPS = ("update", "wait-ci", "local-gate", "pass-over", "route", "gone")
 # Where a PR ends up. A later rule story adds conditions under which a PR reaches one, never another outcome.
 OUTCOMES = ("merge", "ask", "leave", "eject")
 
-# Why the run cannot act on a PR though its approval stands: conditions another evaluation would not fix.
+# Why the run cannot act on a PR though its approval stands: conditions another evaluation would not fix. `no-worktree` is no
+# usable one: none open, or one whose setup commands failed, which only `check`'s own assembly runs and can see.
 PASS_REASONS = ("no-worktree", "dirty-worktree", "unpushed-worktree", "stale-worktree", "fork", "review-required",
                 "no-checks")
 
@@ -132,7 +134,7 @@ def locked_decision(target, holder):
     does any more."""
     holder = holder or {"token": None, "started_at": None, "pr": None}
     if holder["token"] is None:
-        summary = "this merger run no longer holds %s, and no other run does" % target
+        summary = "this merger run does not hold %s, and no other run does any more" % target
         options = ["start the merger again without a token; it takes the lock and reads the queue afresh"]
     else:
         summary = "another merger run holds %s (started %s)" % (target, holder["started_at"])
@@ -303,6 +305,13 @@ def _need(value, *keys):
     return value
 
 
+def _setup_detail(setup):
+    """What a failed ``<!-- worktree-setup -->`` run says of itself. Its output stays in the evidence file."""
+    failure = setup.get("first_failure") or {}
+    return "the worktree is open but its setup failed%s" % (
+        " at step %s: %s" % (failure.get("step"), failure["command"]) if failure.get("command") else "")
+
+
 def gating_threads(threads):
     """The threads that hold an approval, by the evaluator's gating rule
     (``skills/evaluator/references/review-threads.md`` §5)."""
@@ -455,9 +464,13 @@ def _derive(facts, pass_reason, record, conversation, flags, updates, unregister
     base_moved = _need(facts, "merge_guard", "base_moved") or tip_missing
     runnable_checks = bool(_need(facts, "config", "static_checks"))  # the legacy block's list when only it is declared
 
-    # 2. The run cannot act on it. With the base moved, an update would push a head nothing can check, whatever the
+    # 2. The run cannot act on it. A setup that failed comes first: it can leave files behind, and `dirty-worktree` would
+    #    name the wrong remedy. With the base moved, an update would push a head nothing can check, whatever the
     #    cache says of this one. A late check proves there is CI to wait for. An integration PR is never updated, so
     #    rule 5 decides it.
+    setup = _need(facts, "workspace", "setup")
+    if not _need(facts, "workspace", "setup", "succeeded"):
+        return "pass-over", None, [("no-worktree", _setup_detail(setup))]
     if pass_reason is not None:
         return "pass-over", None, [(pass_reason, None)]
     if base_moved and not integration and ci == "none" and not runnable_checks and not late_checks:

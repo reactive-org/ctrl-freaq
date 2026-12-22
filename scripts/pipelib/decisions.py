@@ -48,7 +48,8 @@ Meaning + canonical emitter per code (architecture.md §3):
   commits. Readers skip a bad line silently, so the gate sits on the write side, where the session
   that broke the line can still fix it.
 - ``TARGET_LOCKED`` — this run does not hold the target branch's lock (``merger_lock.py``): another merger run
-  holds it, or the run's own hold was taken over and the lock has since been released; ``prep_merger.py``, before the
+  holds it, or none does any more: the run's own hold was taken over and has since been released, or the run it was told
+  to take over from has finished; ``prep_merger.py``, before the
   queue is read, and ``merge_route.py``, when the run's own token no longer holds the lock. With no holder the
   context's start time, PR and token are null, and the one option is to start the merger again without a token.
 """

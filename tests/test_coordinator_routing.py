@@ -33,7 +33,7 @@ BRIEF = SKILL_DIR / "references" / "stage-brief.md"
 
 # A new tool — no v1 counterpart, so no ≤half-v1 metric (prd §10's bar is a pipeline-stage bar).
 # Growth ceiling only, for the largest loaded set (router + spine + epic.md).
-LOADED_SET_CEILING = 263
+LOADED_SET_CEILING = 264
 
 
 def _iter_md(dir_path):
@@ -498,6 +498,12 @@ class MergerSessionTests(unittest.TestCase):
         stopped = self.merger[self.merger.index("stopped for another reason"):]
         self.assertNotIn("queued", stopped[:stopped.index(")")])
 
+    def test_the_folded_open_names_the_merger_on_either_target(self):
+        # An epic target has no `unit`: its integration PR's approval is its own fact.
+        opened = self.spine[self.spine.index("- **`open`**"):self.spine.index("- **`stories`**")]
+        self.assertIn("once it is approved (`unit.pr.approved`; on an epic, `epic.integration.approved`)", opened)
+        self.assertIn("`integration` (the epic's own PR: `number` / `draft` / `approved` / `gate`", self.router)
+
     def test_a_conflict_asks_the_resolver_to_bring_the_target_in(self):
         self.assertIn("For a `conflict` on a standard PR the line also asks it to merge the target's tip in (never a "
                       "rebase), resolve the files, re-run its gates and push, as §3 does", self.merger)
@@ -604,8 +610,14 @@ class ConcurrentDrivingLanguageTests(unittest.TestCase):
         self.assertIn("the entry's evaluator `next` (`next.base_moved`) agree, never a card", self.spine)
         self.assertIn("offer the evaluator restart", self.spine)
         # A conflicting base update is the one moved-base case the evaluator cannot clear (#255 R4.3).
-        self.assertIn("**Except a conflict**: a skip as `DIRTY` after its base update conflicted", self.spine)
-        self.assertIn("offer, on one card, a resolver re-entry in that worktree", self.spine)
+        # #287: a standard PR the merger merges stops on a conflict too, with no files named.
+        self.assertIn("**The evaluator stopped on a conflict** (`merge: skipped (DIRTY)`, naming `evaluator #<PR>`; a story "
+                      "PR or a standard one)", self.spine)
+        self.assertIn("naming the files its `Why:` names, or saying that GitHub reports a conflict and names none", self.spine)
+        self.assertIn("Offer, on one card, a resolver re-entry in the PR's worktree", self.spine)
+        self.assertIn("but never one that stopped on a conflict, the next bullet's", self.spine)
+        self.assertIn("evaluator → resolver on an epic-integration PR (`base-moved` or `DIRTY`: the PR stays ready, so "
+                      "`next` still reads the evaluator)", self.spine)
         epic = " ".join((SKILL_DIR / "playbooks" / "epic.md").read_text(encoding="utf-8").split())
         self.assertIn("A ready story PR whose base moved is `pr-ready` too (`next.base_moved`): its evaluator brings the epic "
                       "tip in itself", epic)
