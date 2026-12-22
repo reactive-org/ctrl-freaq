@@ -79,6 +79,12 @@ class HoldingTests(MergerLockTestCase):
         self.assertEqual(self.on_disk()["pr"], 41)
         self.assertIsNone(merger_lock.note_pr(REPO, "main", token, None, self.base)["holder"]["pr"])
 
+    def test_note_pr_never_writes_a_pr_the_lock_cannot_be_read_back_with(self):
+        token = self.acquire()["token"]
+        self.assertEqual(merger_lock.note_pr(REPO, "main", token, "41", self.base)["holder"]["pr"], 41)
+        self.assertEqual(merger_lock.note_pr(REPO, "main", token, "#42", self.base)["reason"], "unreadable")
+        self.assertEqual(merger_lock.holds(REPO, "main", token, self.base)["holder"]["pr"], 41)
+
     def test_release_frees_the_target_for_the_holder_only(self):
         token = self.acquire()["token"]
         self.assertEqual(merger_lock.release(REPO, "main", "0" * 32, self.base)["reason"], "not-holder")

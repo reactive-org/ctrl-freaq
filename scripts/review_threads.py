@@ -1481,6 +1481,8 @@ def read_threads(repo, pr, root, head, scratch_dir, cwd=None, env=None):
         for node in nodes:
             if kind == "review" and node.get("state") == "PENDING":
                 continue  # this viewer's own unsubmitted review: no one else can see it
+            if kind == "comment" and parse.is_verdict_record(node.get("body")):
+                continue  # the evaluator's verdict record, which quotes the PR summary: never review input (#287)
             if not trust.is_trusted(node.get("authorAssociation")):
                 untrusted["comments"] += 1
                 continue

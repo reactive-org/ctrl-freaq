@@ -174,11 +174,12 @@ def take_over(repo, target, holder_token, base_dir=None):
 
 
 def note_pr(repo, target, token, pr, base_dir=None):
-    """Record the PR the holder has in hand (``None`` for none), which a refused second merger is told."""
+    """Record the PR the holder has in hand (``None`` for none), which a refused second merger is told. A ``pr`` that is
+    no number is ``unreadable`` with the lock unchanged: written, it would make the lock unreadable to its own holder."""
     def step(path, record):
         if not _is_holder(record, token):
             return _result(record, "not-holder")
-        record = dict(record, pr=pr)
+        record = dict(record, pr=None if pr is None else int(pr))
         _replace(path, record)
         return _result(record)
     return _locked(repo, target, base_dir, step)

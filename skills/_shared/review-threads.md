@@ -912,7 +912,8 @@ not open, the resolver with no continued PR or integration PR, and on its `--ref
   decision}`: `decision` is the viewer's decision reply's value (§2), `null` on every other comment. `conversation_path` holds the PR's
   trusted top-level comments and review bodies, each `{kind, author, body, createdAt, url, marked, phase, state}`;
   a review body is `marked` on a review stamp by the viewer or a resolution-grade author (§2, §5), and `phase` is
-  a marked review's phase (`null` otherwise, #170).
+  a marked review's phase (`null` otherwise, #170). A verdict record ([`verdict-record.md`](verdict-record.md)) is
+  left out and counted nowhere, so the PR summary it quotes never reads as a person's request (#287).
 - `flags`' `new[]` entries (not a fact, the subcommand's payload) each carry `group`, `pattern`, `advisory` and
   `riders` (`[{path, subject, reason}]`, `reason` only when trusted, `[]` when none), as §7 defines them (#181), and
   `target` / `design` (#206) and `summary` (#241), and a `highlight:<N>` entry its own `phase` (#257); its payload
