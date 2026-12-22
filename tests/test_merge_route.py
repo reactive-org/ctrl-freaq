@@ -1005,7 +1005,9 @@ class PostMergeTests(MergerSandbox):
         for association, trusted in (("MEMBER", True), ("CONTRIBUTOR", False)):
             self._answers = lambda: ((argv, association if ".author_association" in argv else answer)
                                      for argv, answer in real())
-            self.assertEqual(self.route("post-merge", pr)["trusted"], trusted)
+            owed = self.route("post-merge", pr)
+            self.assertEqual(owed["trusted"], trusted)
+            self.assertEqual(len(owed["slices"]), 1)  # still reported: the operator needs its number
 
     def test_a_failed_read_after_the_merge_still_answers(self):
         pr = self.merged()

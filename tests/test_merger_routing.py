@@ -336,8 +336,11 @@ class PostMergeTests(unittest.TestCase):
         self.assertIn("**Merge not confirmed**", end)
         self.assertIn("each PR a read showed as merged", end)
 
-    def test_nothing_is_filed_from_an_untrusted_body(self):
-        self.assertIn("**`trusted` false → file none**", self.flat)
+    def test_nothing_is_closed_or_filed_for_an_untrusted_author(self):
+        # The author's closing references name the slices, as the author's body names the findings (SEC-2 on PR #294).
+        gate = "**`trusted` false → close no slice and file none.**"
+        self.assertIn(gate, self.flat)
+        self.assertLess(self.flat.index(gate), self.flat.index("## 1. Close the slices left open"))
 
     def test_an_unread_pr_and_an_unread_author_are_said_as_unread(self):
         self.assertIn("**`merged` null** → the PR could not be read. Run it once more, whoever merged it.", self.flat)
@@ -362,7 +365,11 @@ class PostMergeTests(unittest.TestCase):
 
     def test_a_recovered_merge_looks_for_issues_already_filed(self):
         self.assertIn("**For a PR this run did not just merge**", self.flat)
-        self.assertTrue(_calls("gh issue list"))
+        # Anyone can open an issue naming the PR, so only this account's own counts (SEC-1 on PR #294).
+        calls = _calls("gh issue list")
+        self.assertTrue(calls)
+        for call in calls:
+            self.assertIn('--author "@me"', str(call))
 
 
 class TokenGateTests(unittest.TestCase):

@@ -975,7 +975,7 @@ def build_post_merge(repo, number, target, root, folder):
     """What PR ``number`` still owes once merged into ``target``: ``(payload, notices)``, every payload with the same keys.
     ``merged`` false, with nothing owed, on a PR that is not, and ``None``, with a ``POST_MERGE_UNREAD`` notice, when it
     could not be read: the merge may already have happened, so the caller asks again rather than stopping. ``trusted`` is
-    whether the PR body's findings may be filed: this account's PR, or a trusted author's. ``worktree`` is ``None`` when
+    whether its slices may be closed and its findings filed, both being the author's own text: this account's PR, or a trusted author's. ``worktree`` is ``None`` when
     there is none, or with a ``WORKTREE_UNREAD`` notice. Raises :class:`_Decision` on ``AUTH_REQUIRED``."""
     payload = {"pr": number, "url": None, "state": None, "base": None, "merged": None, "merge_commit": None, "issues": [],
                "slices": [], "to_file": [], "polish_groups": [], "trusted": False, "branch": None, "worktree": None,

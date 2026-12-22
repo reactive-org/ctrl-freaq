@@ -174,7 +174,7 @@ holds the checks an updated head still has to show, which the next run reads.
 - **Not in the queue** — each `left_out` PR but a `merged` one, with its reason in §2's words, and every `attention`
   line. Say it whether or not a card did.
 - **Not reached** — on a run that stopped early: which PRs, that their approvals stand, and why it stopped.
-- **Not done** — findings of a PR whose author is not trusted or could not be read, any item whose filing failed, and every other write that
+- **Not done** — findings and open slices of a PR whose author is not trusted or could not be read, any item whose filing failed, and every other write that
   failed, with its error: a slice still open, what a merged PR owes that could not be read, a PR body not updated (with the issue links), an approval that could not
   be removed and still stands.
 - **Not checked** — each script notice, in plain words, and a merge that only the declared checks tested, naming the

@@ -23,13 +23,19 @@ when it only added the PR to GitHub's own merge queue.
   `OPEN` → the PR is **not merged**. Say that GitHub took it but has not merged it, never list it as merged, leave its approval as it stands, and name `/ctrl-freaq:merger #<N>` for what it
   owes once it has merged. Then go on.
 - **`merged` false otherwise** → do nothing for it, and report the `state` and `base` it reads.
-- **`merged` true** → the two steps below.
+- **`merged` true** → the trust test, then the two steps below.
 
 A lost lock or a hard failure here leaves the PR as a second null does: report it by the same two cases. The summary also says what each notice
 left undone: `POST_MERGE_UNREAD`, `PR_AUTHOR_ASSOCIATION_UNAVAILABLE`, `SLICES_UNREAD`, `SLICES_ELSEWHERE`,
 `WORKTREE_UNREAD`.
 
 The issue itself closes by GitHub's own auto-close.
+
+**`trusted` false → close no slice and file none.** The PR's author chose which issues it closes and wrote its body, and
+the repo does not trust that author's text. List each open slice, `To file:` item and polish group in the summary, for
+the operator to check and handle by hand, then go on to the next PR; with none of them, say nothing. With the notice
+`PR_AUTHOR_ASSOCIATION_UNAVAILABLE` the author could not be read, twice: say that, not that they are untrusted, and name
+`/ctrl-freaq:merger #<N>` to try again.
 
 ## 1. Close the slices left open
 
@@ -50,15 +56,12 @@ Tick none of its criteria: the resolver owns those.
 `to_file` is the PR body's `To file:` lines, the findings its approval left, and `polish_groups` the `## Polish`
 entries marked `file` that no issue covers yet. Both empty → nothing to file, and nothing to say.
 
-**`trusted` false → file none**, list each item in the summary for the operator, and stop here. With the notice
-`PR_AUTHOR_ASSOCIATION_UNAVAILABLE` the author could not be read, twice: say that, not that they are untrusted, and name
-`/ctrl-freaq:merger #<N>` to try again. Without it, someone whose text the repo does not trust wrote that body.
-
 **For a PR this run did not just merge**, an earlier run may have filed some and stopped before it recorded them.
-Look first, and treat an item an issue already covers as filed by it:
+Look first, and treat an item an issue **this account opened** already covers as filed by it. Anyone can open an issue that
+names the PR, so another account's proves nothing:
 
 ```bash
-gh issue list --repo <owner/repo> --state all --search '"pull/<N>" in:body' --json number,title,url,body --limit 50
+gh issue list --repo <owner/repo> --state all --author "@me" --search '"pull/<N>" in:body' --json number,title,url,body --limit 50
 ```
 
 If that search fails, file none for this PR, since an item could be filed twice. List the items as not filed, with

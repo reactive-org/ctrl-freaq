@@ -777,7 +777,7 @@ merges anything.
   comment says why and names the next command, and one the resolver must fix (red checks, a conflict, an epic branch the
   base moved past) goes back to draft. A PR closed or moved to another branch during the run, an epic-integration PR the
   operator answers "not now" on, and one GitHub only added to its own merge queue keep their record. The queue goes on either way. After each merge it closes the deliverable slices GitHub's auto-close misses
-  and files the findings the approval left (`skills/_shared/follow-ups-section.md`), none from a PR body a trusted
+  and files the findings the approval left (`skills/_shared/follow-ups-section.md`), neither on a PR a trusted
   author did not write. It ends with a plain summary.
   (Appended after §6.10, for the same reason.)
 
