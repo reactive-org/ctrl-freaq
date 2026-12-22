@@ -12,7 +12,7 @@ them** — a doc-grounded requirement points at the document that records it; an
 one is recorded on the issue, which becomes its source of record. **The operator owns the
 requirement set — never you.** You suggest the grounding, draft the candidate set, and iterate;
 every requirement that lands was shown to and approved by the operator. One interactive session;
-ends with a plain summary, never a `## Handoff`.
+ends with a plain summary, never a `## Handoff`. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 ## 1. Prep
 

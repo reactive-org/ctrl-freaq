@@ -9,7 +9,7 @@ The implementation stage of the pipeline: a filed, planned issue in → a PR (or
 `## Handoff` out. One issue-resolution attempt per session, shipping phases until a checkpoint; a fresh
 session on every re-entry (nothing survives between sessions except what is persisted to GitHub). Read
 this router, run prep, route to exactly one playbook, then hand off. Scripts own the mechanical work; your
-judgment is the audit call, the plan-gate call, the code, the review verdicts, and the handoff `Why:`.
+judgment is the audit call, the plan-gate call, the code, the review verdicts, and the handoff `Why:`. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 ## 1. Prep
 
@@ -130,7 +130,7 @@ Universal across every route:
 - **Faithful reporting.** Lead with the outcome; report failures verbatim with evidence; declare
   skipped work. Print each judgment sub-agent's rationale before acting on it — the plan summary is one
   such print, compressing the state-distiller's effective plan rather than restating its raw output.
-- **Handoff on clean exit** (§4). One `## Handoff` block ends every clean session; it replaces any ad-hoc narration. Separate from it, and at session **start** rather than exit, the code-shipping routes render the
+- **Handoff on clean exit** (§4). One `## Handoff` block ends every clean session; it replaces any ad-hoc closing narration. Separate from it, and at session **start** rather than exit, the code-shipping routes render the
   `## Plan summary` block ([`../_shared/plan-summary.md`](../_shared/plan-summary.md)) — the digest of the plan this run is about to build, focused on the phase it will ship.
 
 ## 4. Handoff

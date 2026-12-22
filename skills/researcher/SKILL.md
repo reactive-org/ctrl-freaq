@@ -9,7 +9,7 @@ Turn a filed GitHub issue into a verified, durable **research dossier** of curre
 planner ingests before it designs the approach — *what does whoever plans this need to know from the
 outside world that the model can't reliably recall?* One session; nothing survives except the marker
 comment. Read this router, run prep, run the one routed playbook, hand off. Your judgment is the
-currency-risk / decline call, question derivation, source tiering, synthesis, and the `Why:`.
+currency-risk / decline call, question derivation, source tiering, synthesis, and the `Why:`. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 ## 1. Prep
 

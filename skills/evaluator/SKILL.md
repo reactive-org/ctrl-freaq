@@ -7,7 +7,7 @@ description: Evaluate a pull request against its origin issue, post a formal Git
 
 The final gate between "code reviewed" and "merged cleanly into main." One PR, one session. Read
 this router, run prep, route to exactly one playbook, then hand off. Scripts own the mechanical
-work; your judgment is the verdict, the merge call, and the handoff `Why:`.
+work; your judgment is the verdict, the merge call, and the handoff `Why:`. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 ## 1. Prep
 

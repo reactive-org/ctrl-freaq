@@ -9,7 +9,7 @@ description: Reconcile a project's open questions between its docs and the GitHu
 Reconcile a project's **open questions** (OQs) between the docs that raise them and the GitHub tracker
 that answers them. The **registry of record is the set of `question`-type issues**, not a doc field (a doc
 marker can lag a decision in a question's thread). Find that drift and close it — **report first, apply on
-confirmation**. One interactive session; ends with a plain summary, never a `## Handoff`.
+confirmation**. One interactive session; ends with a plain summary, never a `## Handoff`. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 ## 1. Prep
 

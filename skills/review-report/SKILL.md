@@ -9,7 +9,7 @@ description: Report how the resolver's review loop has behaved across a repo's p
 A read-only standalone tool. One call reads a repo's PRs — their loop comments, `## Polish` ledgers and
 `## Security review` records — and reports what the review loop found and what became of it, per the
 record contract [`../_shared/review-loop-record.md`](../_shared/review-loop-record.md). It ends with a
-plain summary. It changes nothing, so there is no landing gate and nothing to confirm.
+plain summary. It changes nothing, so there is no landing gate and nothing to confirm. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 ## 1. Prep
 

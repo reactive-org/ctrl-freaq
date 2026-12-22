@@ -1021,7 +1021,10 @@ now the same rule everything else follows rather than an exception.
   follows whatever the persona (conclusion first; say what the operator must do or decide, or that nothing is
   needed; the operator's altitude; no undecoded pipeline vocabulary; every reference paired with its name;
   internals out of prose; link to the thing
-  itself; say what was not checked), the rule that an output's own contract wins inside its ids, `file:line`
+  itself; say what was not checked), when a session gives a progress update (its plan before the first tool call, then a short
+  update alongside the next one when a major new part starts, the plan changes or something slow is launched; from the
+  Opus 5.6 prompting guide, and carried word for word in every router's opening paragraph because that first update
+  precedes any read of `voice.md`), the rule that an output's own contract wins inside its ids, `file:line`
   evidence, quotes and parsed lines (proposed GitHub text shown for approval keeping its own template), and the
   precedence rule for the consuming repo's `<!-- ctrl-freaq-voice -->` block, which replaces the persona and
   nothing else. Its reach is every message a session writes to the operator in chat: all seventeen routers carry

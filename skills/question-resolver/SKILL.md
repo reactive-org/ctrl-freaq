@@ -12,7 +12,7 @@ operator reach a decision, record that decision durably, and **propose** (never 
 You ground the question, surface the constraints, present the viable options with a recommendation, and
 faithfully record the operator's call. This matters most because a question's `## Constraints` are often
 regulatory/legal — the exact place a model must not decide silently. One interactive session; ends with a
-plain summary, never a `## Handoff`.
+plain summary, never a `## Handoff`. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 ## 1. Prep
 
