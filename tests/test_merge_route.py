@@ -18,7 +18,7 @@ import carry_forward  # noqa: E402
 import merge_route  # noqa: E402
 import merger_lock  # noqa: E402
 import workspace  # noqa: E402
-from tests.support.mergersandbox import GREEN, REPO, MergerSandbox, git  # noqa: E402
+from tests.support.mergersandbox import GREEN, REPO, MergerSandbox, git, issue_node  # noqa: E402
 
 HEAD = "a" * 40
 OTHER = "b" * 40
@@ -641,6 +641,16 @@ class PostMergeTests(MergerSandbox):
                          [("helpers", ["P1.1", "P1.2"]), ("other", ["P1.3"]), (None, ["P1.5"])])
         self.assertEqual((owed["branch"], owed["worktree"]), (pr.branch, str(self.worktree(pr))))
         self.assertEqual(Path(owed["body_path"]).read_text(encoding="utf-8"), self.BODY)
+
+    def test_an_issue_elsewhere_is_never_read_as_the_one_with_its_number_here(self):
+        other = self.open_pr(2)
+        other.sub_issues = [{"number": 203, "title": "Unrelated", "state": "OPEN"}]
+        there = [issue_node(number, "octo/other") for number in (other.issue, 204, 205)]
+        pr = self.merged(closes_elsewhere=there[:1])
+        pr.sub_issues += [dict(there[1], state="OPEN"), dict(there[2], state="CLOSED")]
+        owed = self.route("post-merge", pr)
+        self.assertEqual((owed["issues"], [s["number"] for s in owed["slices"]]), ([101], [201]))
+        self.assertEqual([n.split()[1] for n in owed["notices"]], [there[0]["url"], there[1]["url"]])
 
     def test_an_epics_stories_are_never_closed_as_slices(self):
         for fields in ({"issue_labels": ["epic"]}, {"issue_title": "Epic: widgets"}):

@@ -759,7 +759,20 @@ def build_update(repo, number, target, token, root, folder):
 # ---------------------------------------------------------------------------
 
 
-def _open_slices(repo, issues, folder, notices):
+def _in_this_repo(nodes, home, notices):
+    """The ``nodes`` (closing references or sub-issues) that are issues of the repository at ``home``, its web URL.
+    Either can name an issue elsewhere, whose number is a different issue here: each of those is a notice."""
+    local = []
+    for node in nodes:
+        if node.get("url") == "%s/issues/%s" % (home, node["number"]):
+            local.append(node)
+        else:
+            notices.append("SLICES_ELSEWHERE: %s is in another repository, where this run closes nothing"
+                           % (node.get("url") or "#%s" % node["number"]))
+    return local
+
+
+def _open_slices(repo, home, issues, folder, notices):
     """The open sub-issues of each non-epic closing issue: its deliverable slices, which GitHub's auto-close misses."""
     slices = []
     for issue in issues:
@@ -778,8 +791,9 @@ def _open_slices(repo, issues, folder, notices):
             notices.append("SLICES_UNREAD: this host serves no sub-issues, so none of #%s's was closed" % number)
         if branching.detect_type([label["name"] for label in envelope["labels"]], envelope["title"]) == "epic":
             continue
+        still_open = [s for s in envelope["sub_issues"] if (s.get("state") or "").upper() == "OPEN"]
         slices += [{"number": s["number"], "title": s.get("title"), "parent": number}
-                   for s in envelope["sub_issues"] if (s.get("state") or "").upper() == "OPEN"]
+                   for s in _in_this_repo(still_open, home, notices)]
     return slices
 
 
@@ -826,9 +840,11 @@ def build_post_merge(repo, number, target, root, folder):
     follow_ups = parse.scan_follow_ups(body, repo)
     if not pr["isCrossRepository"] and pr["headRefName"] in workspace.list_work_branches(root):
         payload["worktree"] = str(workspace._work_path(root, pr["headRefName"]))
-    issues = pr["closingIssuesReferences"] or []
+    # The PR's own URL, not the `repo` argument, whose spelling can differ from GitHub's.
+    home = pr["url"].rsplit("/pull/", 1)[0]
+    issues = _in_this_repo(pr["closingIssuesReferences"] or [], home, notices)
     payload.update(
-        issues=[issue["number"] for issue in issues], slices=_open_slices(repo, issues, folder, notices),
+        issues=[issue["number"] for issue in issues], slices=_open_slices(repo, home, issues, folder, notices),
         to_file=follow_ups["to_file"], polish_groups=_unfiled_polish(body, follow_ups["covers"]), trusted=trusted,
         body_path=str(body_path),
     )
