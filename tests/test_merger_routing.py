@@ -116,6 +116,15 @@ class RouterStructureTests(unittest.TestCase):
         self.assertIn("only once the operator confirms that session is gone", rule)
         self.assertIn("No decision removes an approval.", rule)
 
+    def test_a_fresh_start_never_reuses_the_dead_token_and_keeps_the_named_prs(self):
+        self.assertIn("**Start again** (run prep with neither `--token` nor `--take-over`: the old token is dead)",
+                      self.flat)
+        self.assertIn("Either prep takes the PRs the operator named", self.flat)
+
+    def test_a_mistyped_set_asks_the_card_again_instead_of_ending_the_run(self):
+        self.assertIn("the queue in hand still holds: report the error and ask the up-front card again over it",
+                      self.flat)
+
 
 class CommandsTests(unittest.TestCase):
     """The prompts' commands, parsed by the scripts' own parsers."""
@@ -207,6 +216,12 @@ class StepAndOutcomeTests(unittest.TestCase):
         self.assertIn("pass `--expect-ci` on every later `check` of this PR", flat)
 
 
+    def test_a_call_the_host_stopped_is_followed_by_a_check(self):
+        flat = " ".join(self.each.split())
+        self.assertIn("give each the host's longest timeout", flat)
+        self.assertIn("Run `check` next, whichever call it was", flat)
+
+
 class MergeTests(unittest.TestCase):
     def test_the_merge_directly_follows_its_check(self):
         self.assertIn("No card, wait, filing or other PR's work comes between them.", _flat(ROUTER))
@@ -274,6 +289,10 @@ class ApprovalAndLockTests(unittest.TestCase):
 class PostMergeTests(unittest.TestCase):
     def setUp(self):
         self.flat = _flat(POST_MERGE)
+
+    def test_a_pr_github_only_queued_is_never_reported_as_merged(self):
+        self.assertIn("`state` `OPEN` → the PR is **not merged**.", self.flat)
+        self.assertIn("never list it as merged, leave its approval as it stands", self.flat)
 
     def test_nothing_is_filed_from_an_untrusted_body(self):
         self.assertIn("**`trusted` false → file none.**", self.flat)

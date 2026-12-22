@@ -56,8 +56,10 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/merge_route.py check <owner/repo> <N> --target <ta
   --scratch-dir "<scratch>" --root "<facts.root>" [--after-push <after>] [--expect-ci] [--local-gate <pass|fail>@<head>]
 ```
 
-One call can wait minutes for CI to register on a new head: give it the host's longest timeout, or run it in the
-background and wait for its exit. A call the host stopped for time is no answer; run it again.
+A `check` can wait minutes for CI to register on a new head, and an `update` runs the repo's own git hooks: give each
+the host's longest timeout, or run it in the background and wait for its exit. A call the host stopped for time is no
+answer. Run `check` next, whichever call it was: it reads what a stopped `update` left, and passes the PR over with
+its approval kept when the merge was made and not pushed.
 
 Act on its `step`, and on nothing else:
 
@@ -163,7 +165,8 @@ holds the checks an updated head still has to show, which the next run reads.
 
 - **Merged** — each PR, linked, with how it merged, and what was filed or closed after it.
 - **Went back** — each PR that left: why, that its approval was removed, and its next command.
-- **Passed over** — each with its reason and what clears it, the approval kept.
+- **Passed over** — each with its reason and what clears it, the approval kept. A PR GitHub took but has not merged
+  goes here.
 - **Not reached** — on a run that stopped early: which PRs, that their approvals stand, and why it stopped.
 - **Not filed** — findings of a PR whose text is not trusted, and any item whose filing failed.
 - **Not checked** — each script notice, in plain words, and a merge tested by static checks alone.

@@ -35,7 +35,9 @@ act on the answer, and re-run the call. No decision removes an approval. Three c
 - `TARGET_LOCKED` (`header: "Locked"`) — with a `context.holder_token`, another merger holds the target:
   **Wait** (end here; the operator starts this again later) / **Take over**, only once the operator confirms that
   session is gone: run prep again with `--take-over <context.holder_token>`. A holder that changed since the card is
-  refused again, with a fresh card. With a `null` `holder_token` no run holds it any more: **Start again** / **Stop**.
+  refused again, with a fresh card. With a `null` `holder_token` no run holds it any more: **Start again** (run prep
+  with neither `--token` nor `--take-over`: the old token is dead) / **Stop**. Either prep takes the PRs the operator
+  named, as the first one did.
   From a call after prep it means this run lost the lock: nothing more merges or is written on the old queue. Either
   answer that goes on is a new run, from prep and the up-front card, and the summary covers what the old one did.
 - `AUTH_REQUIRED` — the operator signs `gh` in, then the same call runs again.
@@ -44,7 +46,9 @@ act on the answer, and re-run the call. No decision removes an approval. Three c
 
 Exit 2 is a usage error (fix the arguments and re-run). Any other non-zero exit is a hard failure with no envelope:
 report its stderr verbatim. A number that is an issue, not a PR, fails here. A prep that failed gives back the lock it took itself; one run with
-`--token`, and every later call, leaves the lock with this run, so go to the playbook's "Ending the run".
+`--token`, and every later call, leaves the lock with this run. When that failed prep was re-reading the queue for a set the
+operator typed, the queue in hand still holds: report the error and ask the up-front card again over it. After any
+other failure, go to the playbook's "Ending the run".
 
 ## 2. Route — one linear flow
 

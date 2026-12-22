@@ -72,6 +72,16 @@ class RuleOneTests(MergerRunCase):
             evidence = json.loads(Path(answer["evidence_path"]).read_text(encoding="utf-8"))
             self.assertEqual(evidence["facts"]["carry_forward"]["reasons"], reasons)
 
+    def test_an_update_stopped_before_its_push_passes_over_with_the_approval_kept(self):
+        pr = self.open_pr(1)
+        self.approve(pr)
+        self.push_to_main({"other.txt": "a base commit\n"})
+        self.prep()
+        worktree = self.worktree(pr)
+        git(["fetch", "-q", "origin"], worktree)
+        git(["merge", "-q", "--no-ff", "--no-edit", "origin/main"], worktree)
+        self.assertRoutes(self.route("check", pr), "pass-over", None, ["unpushed-worktree"])
+
     def test_with_no_ci_the_declared_checks_gate_the_head_they_ran_at(self):
         blocks = ("<!-- pr-evaluator-static-checks -->\n- `make lint`\n<!-- /pr-evaluator-static-checks -->\n"
                   "<!-- pr-evaluator-test-target -->\n- wrapper: `make test`\n<!-- /pr-evaluator-test-target -->\n")

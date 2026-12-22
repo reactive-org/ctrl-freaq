@@ -8,9 +8,15 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/merge_route.py post-merge <owner/repo> <N> --targe
   --scratch-dir "<scratch>" --root "<facts.root>"
 ```
 
-- **`merged` null or false right after this run's own merge** → the merge has landed and GitHub has not answered, or lags:
-  run it once more. Still not `true` → say what is unfinished, name `/ctrl-freaq:merger #<N>` as the way to finish it,
-  and go on. A lost lock here is the same: the summary names that command.
+- **`merged` null or false right after this run's own merge** → GitHub has not answered, or lags: run it once more.
+  Still not `true`:
+  - `state` `OPEN` → the PR is **not merged**. `gh pr merge` also exits 0 when it only added the PR to GitHub's own
+    merge queue. Say so, never list it as merged, leave its approval as it stands, and name
+    `/ctrl-freaq:merger #<N>` for what it owes once it has merged.
+  - `state` null → it could not be read. Say that the merge command succeeded and what is unfinished, and name the same
+    command.
+
+  Then go on. A lost lock here leaves the same work unfinished: the summary names that command.
 - **`merged` true** → the two steps below. A notice (`SLICES_UNREAD`, `SLICES_ELSEWHERE`, `WORKTREE_UNREAD`) names
   what this run could not do; the summary says it.
 
