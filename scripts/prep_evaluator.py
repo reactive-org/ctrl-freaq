@@ -1365,7 +1365,7 @@ def _build_attention(workspace_envelope, pr_envelope, blocked_by_by_issue=None, 
         attention.append(
             "%s is %s commit(s) ahead of this PR's head — %s" % (
                 base.get("ref"), base.get("behind_by"),
-                "the merger brings it in before it merges" if merger_brings_base else
+                "the evaluation brings it in at its opening, and after that the merger does" if merger_brings_base else
                 "the merge will skip as base-moved until the branch is updated and re-gated")
         )
     if pr_envelope.get("mergeStateStatus") == "DIRTY":

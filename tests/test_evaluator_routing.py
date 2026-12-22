@@ -1073,6 +1073,31 @@ class DefaultBranchSplitTests(unittest.TestCase):
         gate = _between(self.spine, "4. **Route:**", "**S7-queued**")
         self.assertLess(gate.index("`facts.merged_by` `merger` and an Approve → S7-queued"), gate.index("→ S7-merge"))
 
+    def test_an_approval_is_written_only_over_a_fresh_read_under_either_policy(self):
+        # Review of phase 4: with S7-merge gone, nothing re-read the head after the opening under `auto`, or after
+        # the card under `ask`, before the record queued the PR.
+        queued = _between(self.spine, "**S7-queued** (APPROVE", "**S7-merge** (APPROVE")
+        self.assertIn("under either policy", queued)
+        order = [queued.index(token) for token in (
+            "`--refresh --gated-head <gated head>`", "`head-moved`", "Then write the verdict record", "then S7-post")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("a refresh that failed is a stop, never an approval", queued)
+        timing = _between(self.spine, "**Post timing.**", "**S7-post**")
+        self.assertIn("on a PR the merger merges, S7-queued, which posts it", timing)
+        self.assertIn("S7-skip only for a stop found before the approval is written", self.spine)
+
+    def test_a_pr_the_merger_could_only_send_back_is_never_approved(self):
+        gate = _between(self.spine, "**S7-gate**", "2. **Ask**")
+        self.assertIn("on a standard PR a `base-moved` when its record would hold `Inputs: none`", gate)
+        when = _between(self._flat(self.REFS / "base-update.md"), "## §1 When", "## §2 The update")
+        self.assertIn("stops at S7 as `base-moved`, before its approval", when)
+        # Red CI the operator overrides is approvable, but the merger refuses it: the card and the handoff say so.
+        discrepancy = _between(self.spine, "**Trust local gate**", "**Treat as red**")
+        self.assertIn("the merger merges only on green CI", discrepancy)
+        row = next(line for line in (self.REFS / "handoff-renderings.md").read_text(encoding="utf-8").splitlines()
+                   if line.startswith("| Approved, and the merger merges it"))
+        self.assertIn("CI still red under a trusted local gate", row)
+
     def test_the_default_branch_routes_hold_no_merge_or_post_merge_action(self):
         epic_raw = (PLAYBOOKS_DIR / "epic-integration.md").read_text(encoding="utf-8")
         self.assertNotIn("```", epic_raw)
@@ -1101,7 +1126,7 @@ class DefaultBranchSplitTests(unittest.TestCase):
             self.assertNotIn("Approve (merge commit", text, path.name)
             self.assertNotIn("Approve (squash)", text, path.name)
         gate = _between(self.spine, "**S7-gate**", "2. **Ask**")
-        self.assertIn("On the epic-integration PR `mergeStateStatus` `DIRTY` skips here too, as `base-moved` does", gate)
+        self.assertIn("on the epic-integration PR `mergeStateStatus` `DIRTY`, as `base-moved` already does", gate)
         self.assertIn("one the merger merges goes on to the card, since the merger brings the base in", gate)
         row = next(line for line in (self.REFS / "handoff-renderings.md").read_text(encoding="utf-8").splitlines()
                    if line.startswith("| Epic-integration PR, would approve"))
@@ -1128,6 +1153,7 @@ class DefaultBranchSplitTests(unittest.TestCase):
         self.assertIn("**`To file:` lines** (`facts.merged_by` `merger`, on a verdict still APPROVE", polish)
         self.assertIn("a `## Polish` `file` entry gets none, since the merger reads the ledger", polish)
         self.assertIn("removed when it no longer holds at head", polish)
+        self.assertIn("that nothing filed and no `To file:` line already records", polish)
         contract = self._flat(self.SHARED / "follow-ups-section.md")
         self.assertIn("An evaluation that approves again re-checks the `To file:` lines an earlier approval left",
                       contract)
@@ -1308,14 +1334,15 @@ class BaseUpdateTests(unittest.TestCase):
         self.assertIn("The verdict record waits for S5.5 and S6: S6's last step writes or voids it", s5)
         self.assertIn("Once S5.5's answers have settled the verdict and S6 has decided the merge (after any "
                       "confirmation S6 asked), and before S7's post timing", s6)
-        # #287: the record is what queues a PR for the merger, so an asked approval waits for its answer.
-        self.assertIn("or, when the merger merges this PR and S7 asks its card, only once that card is answered "
-                      "**Approve** (S7-gate step 3), since a record is what queues the PR — an APPROVE writes", s6)
+        # #287: the record is what queues a PR for the merger, so it waits for S7's answer and last refresh.
+        self.assertIn("or, on a PR the merger merges, at S7-queued, since a record is what queues the PR — an APPROVE "
+                      "writes", s6)
         self.assertLess(s6.index("**Merge-readiness flags**"), s6.index("**The verdict record.**"))
         gate = self.spine[self.spine.index("**S7-gate**"):self.spine.index("**S7-merge**")]
-        self.assertLess(gate.index("write the verdict record"), gate.index("then the deferred S7-post"))
-        self.assertIn("at S7-gate step 3, once the operator answered **Approve** and before the review posts", record)
-        self.assertIn("**On a PR the merger merges, an asked approval waits for its answer** (#287)", shared)
+        self.assertIn("on an **Approve** of a PR the merger merges, S7-queued makes it", gate)
+        self.assertIn("or, on a PR the merger merges, at S7-queued: after its refresh and any **Approve** the operator "
+                      "had to give, and just before the review posts", record)
+        self.assertIn("**On a PR the merger merges, the record is written last** (#287)", shared)
         self.assertIn("write the composed subject, one line, to `<facts.scratch>/squash-subject.txt` with the "
                       "file-write tool, never on a shell line", s6)
         # The merge reads the subject from that file, so the PR title never reaches a shell line.

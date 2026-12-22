@@ -29,7 +29,9 @@ The update runs on a **standard or story PR** (`facts.pr_type`) when a prep repo
 4. **The S7-merge pre-merge refresh.**
 
 On a standard PR the merger merges, a `base-moved` read at the second or third point changes nothing: the join goes on to
-its next step and the gate to its card, and the approval covers the head this session gated.
+its next step and the gate to its card, and the approval covers the head this session gated. One exception: a PR whose
+record would hold `Inputs: none` (§5) stops at S7 as `base-moved`, before its approval. The merger never brings a base in
+under such a record, so it could only remove the approval; a fresh evaluation brings the base in at its opening.
 
 `head-moved` outranks it, as in S7-skip: a head that moved under the session takes today's `head-moved` route, and
 nothing here runs. The **epic-integration PR never runs `sync-base`**: its `base-moved` and `DIRTY` still go to the
@@ -69,7 +71,7 @@ evaluator's one commit, made in its own asserted workspace. Route its outcome by
 So `base-moved` ends a standard or story PR's session in exactly **four cases**: past the bound (never on a PR the merger
 merges), an `AMBIGUOUS` card
 answered without the update, a hard exit, and a rejected push that left the head where it was. Anything else that
-finds the base moved updates it.
+finds the base moved updates it, or leaves it to the merger, or is S7's stop for a PR whose record would hold `Inputs: none` (§1).
 
 ## §3 The full prep at the new head
 
@@ -172,9 +174,9 @@ commands, where each flag's value comes from, and when in the spine they run.
 
 **Every APPROVE writes it** (the shared file's "When it is written"), save one whose record even the fallback
 cannot post (the last bullet below) — on every PR type, a carried APPROVE and an
-epic-integration PR's included — after S5.5 and S6, and **before S7's post timing** — or, on a PR the merger merges whose
-approval S7 asks about, at S7-gate step 3, once the operator answered **Approve** and before the review posts (the shared
-file's "When it is written"):
+epic-integration PR's included — after S5.5 and S6, and **before S7's post timing** — or, on a PR the merger merges, at S7-queued: after
+its refresh and any **Approve** the operator had to give, and just before the review posts (the shared file's "When it is
+written"):
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/scripts/carry_forward.py render --head <gated head> --verdict APPROVE \

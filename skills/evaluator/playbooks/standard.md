@@ -82,7 +82,7 @@ On any other **no-merge** exit, emit the matching rubric shape instead — **sof
 `/ctrl-freaq:resolver #<issue>` (COMMENT verdict or operator Needs-Revision / Reject; PR is
 back in draft, `merge: skipped (verdict)`, no Cleanup line) — or to `/ctrl-freaq:planner revise
 #<issue>` when the soft-reject carries an S4-untick, a plan-changing polish `apply`, or a thread reply
-that would reverse a locked plan decision (S4.6), since only a re-plan clears any of them — or the **re-gate** route (`merge: skipped (DIRTY|head-moved|base-moved)` — `base-moved` only in [`../references/base-update.md`](../references/base-update.md) §2's four cases, since this PR's evaluator brings a moved base in itself; `merge: not run` when no check registered after a base update, its §3: a
+that would reverse a locked plan decision (S4.6), since only a re-plan clears any of them — or the **re-gate** route (`merge: skipped (DIRTY|head-moved|base-moved)` — `base-moved` only in [`../references/base-update.md`](../references/base-update.md) §2's four cases, since this PR's evaluator brings a moved base in itself, or at S7 on a merger's PR whose record would hold `Inputs: none` (its §1); `merge: not run` when no check registered after a base update, its §3: a
 `Workspace:` line, the fence updates the branch or worktree and re-runs `/ctrl-freaq:evaluator
 #<PR>`, no `gh pr merge`) — or, on a PR this session would have merged, **APPROVE-but-skipped** (BLOCKED or operator-deferred;
 `merge: skipped (BLOCKED|deferred)`, the `Next:` quotes the manual `gh pr merge` command, pinned with

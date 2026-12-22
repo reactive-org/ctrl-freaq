@@ -49,11 +49,11 @@ It is written once the verdict is settled and the merge is decided, and **before
 - **after S6**, whose strategy, subject and body the record holds, after any confirmation S6 asked;
 - before S7's post timing, so a `base-moved` refresh at S7-gate step 1, which posts no review, still finds it.
 
-**On a PR the merger merges, an asked approval waits for its answer** (#287). A record puts the PR in the merge queue,
-and the evaluator's `Approve PR` card is the operator's only say on a standard one. So when that card is asked, the
-record is written once it is answered **Approve**, just before the review posts. A session that ends at the card, a head
-that moved under it and an epic-integration PR stopped there for a moved base all leave no new record. Nothing is lost by
-waiting: these PRs take no base update at the card.
+**On a PR the merger merges, the record is written last** (#287), just before the review posts. A record puts the PR in
+the merge queue, and the evaluator's `Approve PR` card is the operator's only say on a standard one. So the record waits
+for the operator's **Approve**, when that card is asked, and for a last refresh that still shows the gated head. A session
+that ends at the card, a head that moved, and a PR the merger could only send back all leave no new record. Nothing is
+lost by waiting: these PRs take no base update at the card.
 
 Nothing between S6 and S7's post timing can turn the verdict, and at the card only the operator can.
 

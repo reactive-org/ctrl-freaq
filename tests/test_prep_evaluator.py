@@ -1577,7 +1577,7 @@ class MergeGuardTests(PrepEvaluatorSandboxTestCase):
         line = [a for a in envelope["attention"] if "2 commit" in a]
         self.assertEqual(len(line), 1, envelope["attention"])
         self.assertIn("main", line[0])
-        self.assertIn("the merger brings it in before it merges", line[0])
+        self.assertIn("the evaluation brings it in at its opening, and after that the merger does", line[0])
         story = prep_evaluator._build_attention(None, {}, None, guard)
         self.assertIn("will skip as base-moved until the branch is updated and re-gated", story[0])
 

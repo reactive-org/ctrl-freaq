@@ -47,7 +47,8 @@ epic after its issue had shipped.
 
 - **Writers add, never rewrite.** Each filing appends its `Filed:` lines, except that the `merger`'s replaces the
   `To file:` lines the issue covers. An evaluation that approves again re-checks the `To file:` lines an earlier approval
-  left, and removes one that no longer holds at head or that a `Filed:` line covers: the PR was reworked in between, and
+  left: it adds no second line for a finding one already records, and removes one that no longer holds at head or that a
+  `Filed:` line covers: the PR was reworked in between, and
   the merger files what it finds without judging it. A `Filed:` line is never removed when
   its issue closes — the issue's state is the live fact, read at evaluation time.
 - **Writes go through the single write path** — the staged body through `gh_persist.py edit-pr-body`,
