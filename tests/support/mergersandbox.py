@@ -5,6 +5,7 @@ The shim replays a static manifest, while a merger run moves heads and bases bet
 :meth:`MergerSandbox.publish` writes a fresh fixture case each time, computing each PR's head and its ``behind_by``
 from the origin itself. A script under test therefore sees what GitHub would report after the last push or merge."""
 
+import contextlib
 import itertools
 import json
 import os
@@ -13,8 +14,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import carry_forward
+import ci_rollup
 import gh_gather
 import gh_pr_gather
 import merge_route
@@ -87,8 +90,9 @@ class MergerSandbox(unittest.TestCase):
         self.tmp = Path(tmp.name).resolve()
         self.scratch, self.locks = self.tmp / "scratch", self.tmp / "locks"
         self.prs = {}
-        self.fail = ()  # argv prefixes the shim answers with exit 1
+        self.gh_fail = ()  # argv prefixes the shim answers with exit 1
         self.auth_fail = ()  # and with gh's auth exit code
+        self.stale_compare = False  # GitHub's compare not yet reporting the last merge
         self._cases = itertools.count()
         self.push_to_main({"docs/README.md": CATALOGUE, "docs/prd.md": "# PRD\n", ".gitignore": ".worktrees/\n",
                            "shared.txt": "one\ntwo\nthree\n"})
@@ -178,7 +182,8 @@ class MergerSandbox(unittest.TestCase):
             for fields in (merge_route._PR_FIELDS, gh_pr_gather._VIEW_JSON_FIELDS):
                 yield ["pr", "view", str(pr.number), "--repo", REPO, "--json", fields], view
             yield ["api", gh_pr_gather._ISSUE_COMMENTS_ENDPOINT % (REPO, pr.number)], pr.marked_comments
-            behind = git(["rev-list", "--count", "%s..refs/heads/main" % view["headRefOid"]], self.origin.path)
+            behind = 0 if self.stale_compare else git(
+                ["rev-list", "--count", "%s..refs/heads/main" % view["headRefOid"]], self.origin.path)
             yield (["api", "repos/%s/compare/%s...%s" % (REPO, pr.base, view["headRefOid"]), "--jq",
                     prep_evaluator._BASE_COMPARE_JQ],
                    {"status": "diverged", "ahead_by": 1, "behind_by": int(behind), "sha": self.remote("main")})
@@ -210,7 +215,7 @@ class MergerSandbox(unittest.TestCase):
         case.mkdir()
         manifest = []
         for index, (argv, answer) in enumerate(self._answers()):
-            code = next((code for prefixes, code in ((self.fail, 1), (self.auth_fail, 4))
+            code = next((code for prefixes, code in ((self.gh_fail, 1), (self.auth_fail, 4))
                          for prefix in prefixes if argv[:len(prefix)] == prefix), 0)
             entry = {"argv": argv, "exit_code": code}
             if code == 0:
@@ -235,6 +240,13 @@ class MergerSandbox(unittest.TestCase):
         envelope = json.loads(lines[0])
         envelope_asserts.assert_decision_payload_shape(envelope)
         return envelope
+
+    @contextlib.contextmanager
+    def in_process(self):
+        """``gh`` answered by the shim for calls made in this process, with the wait for CI checks cut to nothing."""
+        env = shimenv.intercepted_env(base_env=os.environ, extra={"GH_SHIM_FIXTURES": str(self.publish())})
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(ci_rollup, "EXPECT_CI_DELAY", 0):
+            yield
 
     def prep_result(self, *args):
         return self.run_script("prep_merger.py", [REPO, *args, "--scratch-dir", self.scratch, "--lock-dir",

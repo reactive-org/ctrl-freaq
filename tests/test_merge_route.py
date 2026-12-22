@@ -7,7 +7,7 @@ import json
 import re
 import sys
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -16,8 +16,9 @@ sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import carry_forward  # noqa: E402
 import merge_route  # noqa: E402
+import merger_lock  # noqa: E402
 import workspace  # noqa: E402
-from tests.support.mergersandbox import REPO, MergerSandbox, git  # noqa: E402
+from tests.support.mergersandbox import GREEN, REPO, MergerSandbox, git  # noqa: E402
 
 HEAD = "a" * 40
 OTHER = "b" * 40
@@ -190,6 +191,17 @@ class RouteTableTests(unittest.TestCase):
             with self.subTest(changes, **inputs):
                 self.assertEqual(self.derive(changes, **inputs), ("route", "merge", []))
 
+    def test_unread_flags_fail_their_own_gate_and_no_earlier_rule(self):
+        unread = {"flags": {"unread": "why"}}
+        self.assertEqual(self.derive(MOVED, **unread), ("route", "leave", ["gate-unread"]))
+        self.assertEqual(self.derive(dict(MOVED, **{"design": {"check": "hold"}}), **unread),
+                         ("route", "leave", ["design-hold", "gate-unread"]))
+        self.assertEqual(self.derive(dict(MOVED, **{"review_threads.available": False}), flags=None),
+                         ("route", "leave", ["threads-unread"]))
+        self.assertEqual(self.derive(dict(MOVED, **{"ci.class": "none", "config.static_checks": [],
+                                                    "merge_guard.base_moved": True}), **unread),
+                         ("pass-over", None, ["no-checks"]))
+
     def test_an_advisory_batch_a_person_asked_changes_on_still_holds(self):
         changes = {"review_threads.threads": [_thread(advisory=True, state="changes-requested")]}
         self.assertEqual(self.derive(changes), ("route", "leave", ["threads"]))
@@ -203,12 +215,23 @@ class RouteTableTests(unittest.TestCase):
         bound = merge_route.BASE_UPDATE_BOUND
         self.assertEqual(self.derive(moved, updates=bound - 1), ("update", None, []))
         self.assertEqual(self.derive(moved, updates=bound), ("route", "leave", ["update-bound"]))
+        # The target's fetched tip counts where GitHub's compare has not caught up.
+        self.assertEqual(self.derive(tip_missing=True), ("update", None, []))
+        self.assertEqual(self.derive(INTEGRATION, tip_missing=True), ("route", "eject", ["base-moved"]))
 
     def test_ci(self):
         pending = {"ci.class": "pending"}
         self.assertEqual(self.derive(pending, unregistered=2), ("wait-ci", None, []))
         self.assertEqual(self.derive(pending, unregistered=3), ("route", "leave", ["ci-not-registered"]))
         self.assertEqual(self.derive({"ci.class": "red"}), ("route", "eject", ["ci-red"]))
+        # A check the head before the update had is not registered yet: whatever the others say, this is no result.
+        for ci in ("green", "none"):
+            for gate in (None, ("pass", HEAD)):
+                late = dict(late_checks=True, local_gate=gate, cache_green=True)
+                self.assertEqual(self.derive({"ci.class": ci}, unregistered=2, **late), ("wait-ci", None, []))
+                self.assertEqual(self.derive({"ci.class": ci}, unregistered=3, **late),
+                                 ("route", "leave", ["ci-not-registered"]))
+        self.assertEqual(self.derive({"ci.class": "red"}, late_checks=True), ("route", "eject", ["ci-red"]))
         # A red check ejects even where the evaluator recorded a green local gate over it.
         self.assertEqual(self.derive({"ci.class": "red"}, cache_green=True, local_gate=("pass", HEAD)),
                          ("route", "eject", ["ci-red"]))
@@ -271,14 +294,14 @@ class CountTests(MergerSandbox):
     def test_unregistered_reads_count_per_head_and_run(self):
         self.scratch.mkdir()
 
-        def count(head, notices, token="t"):
-            return merge_route._count_unregistered(self.scratch, token, head, notices)["unregistered"]
+        def count(head, missing, token="t"):
+            return merge_route._count_unregistered(self.scratch, token, head, missing)["unregistered"]
 
-        missing = ["CI_NOT_REGISTERED: no CI check registered"]
+        missing = True
         self.assertEqual([count(HEAD, missing), count(HEAD, missing)], [1, 2])
         self.assertEqual(count(OTHER, missing), 1)
         self.assertEqual(count(OTHER, missing), 2)
-        self.assertEqual(count(OTHER, []), 0)
+        self.assertEqual(count(OTHER, False), 0)
         self.assertEqual(count(OTHER, missing), 1)
         self.assertEqual(count(OTHER, missing, token="another run"), 1)
 
@@ -333,7 +356,7 @@ class CheckCase(MergerSandbox):
 class CheckTests(CheckCase):
     def test_a_passed_over_pr_costs_no_facts_and_writes_nothing(self):
         self.write(self.worktree(self.pr), {"dirty.txt": "x\n"})
-        self.fail = [["api"]]  # every read the facts would need
+        self.gh_fail = [["api"]]  # every read the facts would need
         answer = self.route("check", self.pr)
         self.assertEqual((answer["step"], answer["reasons"]), ("pass-over", ["dirty-worktree"]))
         self.assertIsNone(answer["evidence_path"])
@@ -354,6 +377,7 @@ class CheckTests(CheckCase):
         self.assertEqual(answer["record"], {
             "comment_id": 1000, "url": "https://github.com/octo/widgets/pull/1#issuecomment-1000",
             "head": answer["head"], "rigor": "full", "full_rules": False})
+        self.assertTrue(answer["record_read"])
 
     def test_a_read_that_fails_twice_leaves_with_its_stderr_kept(self):
         real = self._answers
@@ -363,6 +387,8 @@ class CheckTests(CheckCase):
         log = (self.scratch / "pr-1" / "unread.txt").read_text(encoding="utf-8")
         self.assertEqual(log.count("gh-shim: MISS"), 2)
         self.assertIn("unread.txt", answer["details"]["gate-unread"])
+        # Its null record is "not read", never "none to rewrite".
+        self.assertEqual((answer["record"], answer["record_read"]), (None, False))
 
 
 class CheckReadTests(CheckCase):
@@ -400,7 +426,7 @@ class LostLockTests(MergerSandbox):
         old = self.token
         self.prep("--take-over", old)
         self.token, taken = old, self.token
-        self.fail = [["pr"], ["api"]]
+        self.gh_fail = [["pr"], ["api"]]
         for subcommand in ("check", "update", "post-merge"):
             answer = self.route(subcommand, self.pr)
             self.assertEqual(answer["decision"]["code"], "TARGET_LOCKED")
@@ -411,6 +437,54 @@ class LostLockTests(MergerSandbox):
         answer = self.route("release", None)
         self.assertIsNone(answer["decision"]["context"]["holder_token"])
         self.assertEqual(len(answer["decision"]["options"]), 1)
+
+
+class LockLostMidCheckTests(CheckCase):
+    def test_an_answer_reached_after_the_lock_was_taken_over_is_refused(self):
+        def taken_over(*_args, **_kwargs):
+            merger_lock.take_over(REPO, "main", self.token, self.locks)
+            return {"step": "route", "outcome": "merge"}, []
+
+        argv = ["check", REPO, "1", "--target", "main", "--token", self.token, "--root", str(self.root),
+                "--scratch-dir", str(self.scratch), "--lock-dir", str(self.locks)]
+        out = io.StringIO()
+        with mock.patch.object(merge_route, "build_check", taken_over), redirect_stdout(out):
+            self.assertEqual(merge_route.main(argv), 0)
+        self.assertEqual(json.loads(out.getvalue())["decision"]["code"], "TARGET_LOCKED")
+
+
+class LateCheckTests(MergerSandbox):
+    """CI checks register on a pushed head one at a time: the fast ones alone are not a result."""
+
+    SUITE = {"name": "suite", "workflowName": "CI", "status": "COMPLETED", "conclusion": "SUCCESS"}
+
+    def test_a_head_missing_a_check_it_had_before_the_update_waits_up_to_the_bound(self):
+        pr = self.open_pr(1)
+        pr.rollup = GREEN + [self.SUITE]
+        self.approve(pr)
+        self.push_to_main({"other.txt": "x\n"})
+        self.prep()
+        self.assertEqual(self.route("check", pr)["step"], "update")
+        self.assertEqual(self.route("update", pr)["result"], "pushed")
+        pr.rollup = GREEN
+        folder = self.scratch / "pr-1"
+
+        def check(token=None):
+            with self.in_process():
+                return merge_route.build_check(REPO, 1, "main", token or self.token, str(self.root), folder)[0]
+
+        answers = [check() for _ in range(merge_route.UNREGISTERED_BOUND)]
+        self.assertEqual([(a["step"], a["reasons"]) for a in answers],
+                         [("wait-ci", []), ("wait-ci", []), ("route", ["ci-not-registered"])])
+        # A running rollup still grows: that is a wait, and it spends none of the bound.
+        pr.rollup = [dict(GREEN[0], status="IN_PROGRESS", conclusion=None)]
+        self.assertEqual([check()["step"] for _ in range(2)], ["wait-ci"] * 2)
+        self.assertEqual(merge_route._read_state(folder, self.token)["unregistered"], 0)
+        pr.rollup = GREEN + [self.SUITE]
+        self.assertEqual(check()["outcome"], "merge")
+        # Another run never saw the head before the update, and expects nothing of this one.
+        pr.rollup = GREEN
+        self.assertEqual(check("another run")["outcome"], "merge")
 
 
 class MismatchTests(unittest.TestCase):
@@ -458,6 +532,14 @@ class NewFlagTests(MergerSandbox):
         _pr, answer = self.moved()
         self.assertEqual((answer["outcome"], answer["reasons"]), ("leave", ["new-flags"]))
         self.assertEqual(answer["details"]["new-flags"], "sensitive:infra/a.txt")
+
+    def test_flags_that_cannot_be_read_name_their_gate_and_keep_the_record(self):
+        pr, _answer = self.moved()
+        with self.in_process(), mock.patch.object(merge_route, "rerun_flags", side_effect=SystemExit(2)) as flags:
+            answer, _notices = merge_route.build_check(REPO, 1, "main", self.token, str(self.root),
+                                                       self.scratch / "pr-1")
+        self.assertEqual((answer["reasons"], flags.call_count), (["gate-unread"], 2))
+        self.assertEqual((answer["record"]["comment_id"], answer["record_read"]), (1000, True))
 
     def test_at_the_approved_head_the_evaluators_own_flags_stand(self):
         self.push_to_main({"CLAUDE.md": "<!-- pr-evaluator-sensitive-paths -->\n- `infra/`\n"

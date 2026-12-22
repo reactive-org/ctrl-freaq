@@ -115,6 +115,15 @@ class QueueTests(MergerRunCase):
         merged = git(["ls-tree", "--name-only", "refs/heads/main"], self.origin.path).splitlines()
         self.assertLessEqual({"file1.txt", "file2.txt"}, set(merged))
 
+    def test_a_merge_githubs_compare_has_not_caught_up_with_still_moves_the_base(self):
+        first, second = self.open_pr(1), self.open_pr(2)
+        self.approve(first, "2026-12-20T10:00:00Z")
+        self.approve(second, "2026-12-20T11:00:00Z")
+        self.prep()
+        self.merge(first)
+        self.stale_compare = True
+        self.assertRoutes(self.route("check", second), "update")
+
     def test_an_epic_integration_pr_only_asks_and_a_moved_base_ejects_it(self):
         pr = self.open_pr(1, branch="epic/101-widgets")
         self.approve(pr, merge={"strategy": "merge", "subject": None, "body": None}, inputs="none")

@@ -20,9 +20,12 @@ assembled block, and a read that failed twice, is ``leave`` (``gate-unread``).
 **Only ``leave`` and ``eject`` remove an approval**, and this script removes none itself: it writes nothing to GitHub
 but ``update``'s push. ``pass-over`` and ``gone`` leave the record standing.
 
-**The lock.** Every call takes ``--token`` and is refused (``TARGET_LOCKED``) once the lock file no longer holds it.
+**The lock.** Every call takes ``--token`` and is refused (``TARGET_LOCKED``) once the lock file no longer holds it,
+tested again before the answer: a ``check`` can wait minutes, and a run whose lock was taken over meanwhile must not
+be told to merge.
 
-State lives in ``<scratch>/pr-<N>/``: ``state.json`` (the two counts, which a new token resets), ``check.json`` (the
+State lives in ``<scratch>/pr-<N>/``: ``state.json`` (the two counts, which a new token resets),
+``checks.json`` (the CI checks an updated head must show again, per token), ``check.json`` (the
 whole facts block an answer was derived from, ``evidence_path``), the squash subject and body to merge with, and the
 stderr of a read that failed. Only the compact answer reaches stdout.
 
@@ -36,6 +39,7 @@ import io
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -94,7 +98,7 @@ _ALL_GREEN = "all green ✅"
 _GROUP_RE = re.compile(r"(?:^|[\s;])group:\s*(.+?)\s*(?:;| · | — |$)")
 
 _PR_FIELDS = ("number,title,url,state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,reviewDecision,"
-              "author,body,closingIssuesReferences,mergeCommit")
+              "author,body,closingIssuesReferences,mergeCommit,statusCheckRollup")
 
 # What a composed core raises when a read fails. A programming error is none of these and stays a crash.
 _READ_FAILURES = (SystemExit, OSError, RuntimeError, ValueError)
@@ -216,16 +220,54 @@ def _write_json(path, value):
     atomic.write_text(path, json.dumps(value, ensure_ascii=False, indent=1) + "\n", ".%s-" % path.stem)
 
 
-def _count_unregistered(folder, token, head, notices):
-    """How many consecutive reads of ``head``, this one included, found no check registered."""
+def _count_unregistered(folder, token, head, missing):
+    """How many consecutive reads of ``head``, this one included, ended with a check still ``missing``: none at all
+    registered (the assembly's ``CI_NOT_REGISTERED``), or not every one the head before the update had."""
     state = _read_state(folder, token)
-    if any(notice.startswith(ci_rollup.CI_NOT_REGISTERED) for notice in notices):
+    if missing:
         state["unregistered"] = state["unregistered"] + 1 if state["unregistered_head"] == head else 1
         state["unregistered_head"] = head
     else:
         state["unregistered"], state["unregistered_head"] = 0, None
     _write_json(folder / "state.json", state)
     return state
+
+
+def _check_names(rollup):
+    """``{(kind, workflow, name)}`` of every check registered in ``rollup``."""
+    return {ci_failures._head_entry_key(entry) for entry in rollup or []}
+
+
+def _expected_checks(folder, token):
+    """The checks the PR's head had before this run updated it, or an empty set when it was not updated or had none."""
+    try:
+        kept = json.loads((folder / "checks.json").read_text(encoding="utf-8"))
+        return {tuple(name) for name in kept["names"]} if kept["token"] == token else set()
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
+
+
+def _late_checks(repo, number, root, expected, pr, facts):
+    """``(late, missing)``: the ``expected`` checks not registered when the facts were read, and those still not
+    registered after a bounded wait.
+
+    Checks register on a pushed head one by one, so a rollup holding only the fast ones can read ``green`` before the
+    slow ones exist. ``pr`` was read before the facts, so a check it lists at this head was in their rollup too. A late
+    check that appears during the wait still needs a fresh read, since the facts' ``ci.class`` never saw it."""
+    head = facts["pr"]["headRefOid"]
+
+    def absent(view):
+        return expected - _check_names(view["statusCheckRollup"]) if view["headRefOid"] == head else expected
+
+    late = missing = absent(pr)
+    if not late or facts["ci"]["class"] in ("pending", "red"):
+        return late, set()  # a running rollup still grows, and a red one is already decided
+    for _ in range(ci_rollup.EXPECT_CI_TRIES):
+        missing = absent(read_pr(repo, number, cwd=root))
+        if not missing:
+            break
+        time.sleep(ci_rollup.EXPECT_CI_DELAY)
+    return late, missing
 
 
 # ---------------------------------------------------------------------------
@@ -325,8 +367,12 @@ def _live_gates(facts, record, conversation, flags):
 
     if moved:
         if flags is None:
-            raise _Unread("flags")
-        if flags["new"] or flags["untriaged"]:
+            # They are read over the threads, so unread threads already say why.
+            if not any(reason == "threads-unread" for reason, _detail in failed):
+                raise _Unread("flags")
+        elif flags.get("unread"):
+            failed.append(("gate-unread", flags["unread"]))
+        elif flags["new"] or flags["untriaged"]:
             failed.append(("new-flags", ", ".join(flags["new"] + flags["untriaged"])))
         # A sensitive match puts the record on `full` rules, so a forced ask first seen here has already failed
         # carry-forward. What is left is a record on `full` rules for another reason: an untrusted author's PR.
@@ -338,31 +384,35 @@ def _live_gates(facts, record, conversation, flags):
 
 
 def derive_route(facts, *, pass_reason, record, conversation, flags, updates, unregistered, cache_green,
-                 local_gate=None):
+                 tip_missing=False, late_checks=False, local_gate=None):
     """``(step, outcome | None, [(reason, detail)])``: the route table, the first rule that matches deciding.
 
     ``facts`` is ``prep_evaluator.assemble_facts``' block. The rest is what it does not carry: ``pass_reason`` from
     :func:`read_pass_reason`; ``record`` from ``carry_forward.approved_record`` over ``conversation``, this read's PR
-    comments; ``flags`` from :func:`rerun_flags`, ``None`` unless the approval carried to a moved head; the two counts;
-    ``cache_green``, whether the evaluator's health cache reads all green at this head; ``local_gate``, the
-    ``(result, head)`` the run passed back.
+    comments; ``flags`` from :func:`rerun_flags`, or ``{"unread": why}``, ``None`` unless the approval carried to a
+    moved head; the two counts; ``cache_green``, whether the evaluator's health cache reads all green at this head;
+    ``tip_missing``, whether the head lacks the target's tip as ``git`` just fetched it, since GitHub's compare can lag
+    the merge before this one; ``late_checks``, whether a check of the head before the update was not registered yet
+    (:func:`_late_checks`); ``local_gate``, the ``(result, head)`` the run passed back.
 
     Rules 3 and 4 come before the base update and CI, so a PR that cannot merge costs no CI wait. Every later check
     reads them again, so they hold at the head that merges. Pure."""
     try:
-        return _derive(facts, pass_reason, record, conversation, flags, updates, unregistered, cache_green, local_gate)
+        return _derive(facts, pass_reason, record, conversation, flags, updates, unregistered, cache_green,
+                       tip_missing, late_checks, local_gate)
     except _Unread as exc:
         return "route", "leave", [("gate-unread", str(exc))]
 
 
-def _derive(facts, pass_reason, record, conversation, flags, updates, unregistered, cache_green, local_gate):
+def _derive(facts, pass_reason, record, conversation, flags, updates, unregistered, cache_green, tip_missing,
+            late_checks, local_gate):
     # 1. No longer open.
     if _need(facts, "target", "state") != "OPEN":
         return "gone", None, []
     integration = _need(facts, "pr_type") == EPIC_INTEGRATION
     head = _need(facts, "pr", "headRefOid")
     ci = _need(facts, "ci", "class")
-    base_moved = _need(facts, "merge_guard", "base_moved")
+    base_moved = _need(facts, "merge_guard", "base_moved") or tip_missing
     runnable_checks = bool(_need(facts, "config", "static_checks"))  # the legacy block's list when only it is declared
 
     # 2. The run cannot act on it. With the base moved, an update would push a head nothing can check, whatever the
@@ -399,12 +449,12 @@ def _derive(facts, pass_reason, record, conversation, flags, updates, unregister
         return "update", None, []
 
     # 6. CI on this head, or the local gate where there is none.
-    if ci == "pending":
+    if ci == "red":
+        return "route", "eject", [("ci-red", ", ".join(facts["ci"].get("fail_checks") or []) or None)]
+    if ci == "pending" or late_checks:
         if unregistered >= UNREGISTERED_BOUND:
             return "route", "leave", [("ci-not-registered", None)]
         return "wait-ci", None, []
-    if ci == "red":
-        return "route", "eject", [("ci-red", ", ".join(facts["ci"].get("fail_checks") or []) or None)]
     if ci == "none":
         result = local_gate[0] if local_gate is not None and local_gate[1] == head else None
         if result == "fail":
@@ -545,11 +595,13 @@ def _merge_fact(record, merge_config, folder):
 
 
 def _answer(number, step, outcome=None, reasons=(), **extra):
-    """The one answer shape. ``reasons`` are the closed-set names; ``details`` says what each one found."""
+    """The one answer shape. ``reasons`` are the closed-set names; ``details`` says what each one found. ``record`` is
+    the approval a ``leave`` or ``eject`` rewrites; with ``record_read`` false this call did not read it, and the PR's
+    own queue entry holds the one to rewrite, so only ``record_read`` true makes a null ``record`` mean there is none."""
     answer = {
         "pr": number, "step": step, "outcome": outcome, "reasons": [reason for reason, _detail in reasons],
         "details": {reason: detail for reason, detail in reasons if detail}, "state": None, "head": None, "base": None,
-        "ci": None, "worktree": None, "record": None, "merge": None, "evidence_path": None,
+        "ci": None, "worktree": None, "record": None, "record_read": False, "merge": None, "evidence_path": None,
     }
     answer.update(extra)
     return answer
@@ -580,6 +632,8 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
     if reason is not None:
         return _answer(number, "pass-over", None, [(reason, None)], **_pr_extra(pr, worktree=worktree)), []
 
+    expected = _expected_checks(folder, token)
+
     def gather():
         facts, notices, decision = _assemble(repo, number, root, worktree, folder, after_push, expect_ci)
         if decision is not None:
@@ -587,13 +641,20 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
         conversation = load_thread(facts["sections"])
         fresh = {"isCrossRepository": pr["isCrossRepository"], "headRefName": facts["pr"]["headRefName"],
                  "headRefOid": facts["pr"]["headRefOid"], "reviewDecision": facts["pr"]["reviewDecision"]}
-        carry = facts["carry_forward"] or {}
+        fetched = workspace._git(["fetch", "origin", target], worktree)
+        if fetched.returncode != 0:
+            sys.stderr.write(fetched.stderr)
+            raise _Unread("the tip of %s" % target)
+        tip = workspace._git_stdout(["rev-parse", "refs/remotes/origin/%s" % target], worktree)
+        late, missing = _late_checks(repo, number, root, expected, pr, facts)
         return {
             "decision": None, "facts": facts, "notices": notices, "conversation": conversation,
             "counted": carry_forward.find_record(conversation, facts["current_user"])[0],
             "record": carry_forward.approved_record(conversation, facts["current_user"]),
             "pass_reason": read_pass_reason(root, fresh)[1],
-            "flags": rerun_flags(facts, folder / "flags") if carry.get("holds") else None,
+            "tip_missing": workspace.contains_commit(worktree, tip) is not True,
+            "late": bool(late), "missing": bool(missing) or any(
+                notice.startswith(ci_rollup.CI_NOT_REGISTERED) for notice in notices),
             "cache_green": _cache_green(facts),
         }
 
@@ -610,18 +671,27 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
 
     facts, record = read["facts"], read["record"]
     head = facts["pr"]["headRefOid"]
+    # Read apart from the facts: a failure here is one failed gate, and an earlier rule may still decide.
+    flags = None
+    if (facts["carry_forward"] or {}).get("holds") and facts["review_threads"].get("threads_path"):
+        flags, why = _read_twice(lambda: rerun_flags(facts, folder / "flags"), errors)
+        flags = flags or {"unread": why}
     evidence = folder / "check.json"
-    _write_json(evidence, {"facts": facts, "notices": read["notices"], "flags": read["flags"]})
+    _write_json(evidence, {"facts": facts, "notices": read["notices"], "flags": flags})
     extra.update(state=facts["target"]["state"], head=head, base=facts["pr"]["baseRefName"],
-                 ci=facts["ci"]["class"], record=_record_fact(read["counted"]), evidence_path=str(evidence))
+                 ci=facts["ci"]["class"], record=_record_fact(read["counted"]), record_read=True,
+                 evidence_path=str(evidence))
     if facts["target"]["state"] == "OPEN" and facts["pr"]["baseRefName"] != target:
         return _answer(number, "gone", **extra), read["notices"]
-    state = _count_unregistered(folder, token, head, read["notices"])
+    state = _count_unregistered(folder, token, head, read["missing"])
     step, outcome, reasons = derive_route(
-        facts, pass_reason=read["pass_reason"], record=record, conversation=read["conversation"], flags=read["flags"],
+        facts, pass_reason=read["pass_reason"], record=record, conversation=read["conversation"], flags=flags,
         updates=state["updates"], unregistered=state["unregistered"], cache_green=read["cache_green"],
-        local_gate=local_gate,
+        tip_missing=read["tip_missing"], late_checks=read["late"], local_gate=local_gate,
     )
+    if step == "update":
+        names = expected | (_check_names(pr["statusCheckRollup"]) if pr["headRefOid"] == head else set())
+        _write_json(folder / "checks.json", {"token": token, "names": sorted(names, key=str)})
     if outcome in ("merge", "ask"):
         extra["merge"] = _merge_fact(record, facts["merge_config"], folder)
     return _answer(number, step, outcome, reasons, **extra), read["notices"]
@@ -817,16 +887,22 @@ def _parser():
     return parser
 
 
+def _refused(args, held):
+    """Whether ``held`` says this run does not hold the target, once the ``TARGET_LOCKED`` decision is emitted."""
+    if held["reason"] == "unreadable":
+        lock_unreadable(args.repo, args.target, args.lock_dir)
+    if not held["ok"]:
+        emit_needs_decision(locked_decision(args.target, held["holder"]))
+    return not held["ok"]
+
+
 def main(argv):
     args = _parser().parse_args(argv)
     if args.subcommand == "release":
         held = merger_lock.release(args.repo, args.target, args.token, args.lock_dir)
     else:
         held = merger_lock.note_pr(args.repo, args.target, args.token, args.pr, args.lock_dir)
-    if held["reason"] == "unreadable":
-        lock_unreadable(args.repo, args.target, args.lock_dir)
-    if not held["ok"]:
-        emit_needs_decision(locked_decision(args.target, held["holder"]))
+    if _refused(args, held):
         return EXIT_OK
     if args.subcommand == "release":
         emit_ok(payload={"target": args.target, "released": True})
@@ -846,6 +922,8 @@ def main(argv):
             payload, notices = build_post_merge(args.repo, args.pr, args.target, root, folder)
     except _Decision as exc:
         emit_needs_decision(exc.decision)
+        return EXIT_OK
+    if _refused(args, merger_lock.holds(args.repo, args.target, args.token, args.lock_dir)):
         return EXIT_OK
     emit_ok(payload=payload, notices=notices)
     return EXIT_OK

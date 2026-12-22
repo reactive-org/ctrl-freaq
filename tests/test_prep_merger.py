@@ -68,7 +68,7 @@ class QueueTests(MergerSandbox):
         self.prs[1].draft = True
         self.approve(self.prs[3], merge=None, approved_at=None)
         # A draft's conversation is never read.
-        self.fail = [["pr", "view", "1"]]
+        self.gh_fail = [["pr", "view", "1"]]
         self.assertEqual(self.left(self.prep()), [(3, "no-approval-fields")])
 
     def test_a_pr_that_moved_since_the_list_is_judged_as_it_is_now(self):
@@ -118,7 +118,7 @@ class LockTests(MergerSandbox):
 
     def test_a_held_target_is_refused_before_the_queue_is_read(self):
         self.prep()
-        self.fail = [["pr"]]
+        self.gh_fail = [["pr"]]
         decision = self.decision()
         self.assertEqual(decision["code"], "TARGET_LOCKED")
         self.assertEqual(decision["context"]["holder_token"], self.token)
@@ -135,10 +135,10 @@ class LockTests(MergerSandbox):
                              ("TARGET_LOCKED", second["lock"]["token"]))
 
     def test_a_failed_read_gives_back_the_lock_this_call_took(self):
-        for name in ("fail", "auth_fail"):
+        for name in ("gh_fail", "auth_fail"):
             setattr(self, name, [["pr", "view"]])
             result = self.prep_result()
-            self.assertEqual(result.returncode, 1 if name == "fail" else 0, msg=result.stderr)
+            self.assertEqual(result.returncode, 1 if name == "gh_fail" else 0, msg=result.stderr)
             self.assertFalse(self.held())
             setattr(self, name, ())
         self.prep()
@@ -165,7 +165,7 @@ class LockTests(MergerSandbox):
     def test_an_untrusted_lock_path_is_a_hard_failure_that_reads_nothing(self):
         self.locks.mkdir(mode=0o777)
         self.locks.chmod(0o777)
-        self.fail = [["pr"]]
+        self.gh_fail = [["pr"]]
         result = self.prep_result()
         self.assertEqual((result.returncode, result.stdout), (1, ""))
         self.assertIn(str(self.locks), result.stderr)
