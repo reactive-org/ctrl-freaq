@@ -24,7 +24,7 @@ an advisory batch, which holds no approval). Every notice follows (`REVIEW_THREA
 `REVIEW_CAPTURE_UNSTAGED`, `REVIEW_COMPARE_PAGE_UNWRITTEN` — every design item then takes its own `Thread` card), since each qualifies what follows. In **phase mode**
 (`facts.phase` set) the phase review's bodies come next, each verbatim under the heading `Phase review — phase <P>`:
 context that asks for no decision and gets no card. A resolver may still be building beside this session (#257): its later pushes change nothing this review records or what prep staged, all judged at `<head>`, but discussion reads the shared checkout (§2 step 5), which may already hold the resolver's later work: when an answer turns on code the PR head may not carry, say so. Then the **agenda**,
-one line per item, `<seq>. <key> · <path> — <its kind>`, the kind from its rank in plain words: a security finding · a design difference (the build shows a recorded state differently from the approved design) · a design summary (the departures from the approved design the build declared, or the plan or the operator agreed, to approve at once) · a review-level raise (a sensitive path, or the blast-radius judgment) · a plan deviation · a file the plan never named · a thread no pipeline flag names (your own, answered, or the pipeline's re-post of one) · the routine batch. The items whose `on_page` is true share one line instead, at the first one's place: `<keys> · the design findings — one page, one card`, `<keys>` their keys in `items` order (§2b).
+one line per item, `<seq>. <key> · <title> — <its kind>`, the title the item's `title` (its `path` when `null`), the kind from its rank in plain words: a security finding · a design difference (the build shows a recorded state differently from the approved design) · a design summary (the departures from the approved design the build declared, or the plan or the operator agreed, to approve at once) · a review-level raise (a sensitive path, or the blast-radius judgment) · a plan deviation · a file the plan never named · a thread no pipeline flag names (your own, answered, or the pipeline's re-post of one) · the routine batch. The items whose `on_page` is true share one line instead, at the first one's place: `<keys> · the design findings — one page, one card`, `<keys>` their keys in `items` order (§2b).
 
 ## 2. Each item
 
@@ -32,27 +32,44 @@ In `items` order, one item at a time. Hold a tally for the summary: each item's 
 item whose `on_page` is true runs §2b instead, for every on-page item at once; a later on-page item is already
 answered there, so skip it. Every other item — a design item the page does not show included — takes steps 1–6.
 
-1. **Heading:** `### <key> · <path> · <seq> of <of>`.
-2. **The summary** — one paragraph saying what the finding is (its kind), what triggered it (the item's flags and its
-   root text, `root_text_path`, in plain words; on a security item its `claim`), what the plan said (what the staged
+1. **Heading:** `### <key> · <title>`, then the line `` `<path>` · <seq> of <of> ``; a `null` title makes it `### <key> · <path>`, then `<seq> of <of>`.
+2. **The change and why it's flagged** — the poster's own words, printed as step 3's fence lays them out, so the walk and the
+   thread read the same. `**Claim:**` prints on a security item only, from its `claim`. A part that is `null` (an older root, or a thread a person
+   opened) you write in that part's form (`review-threads.md` §2), two or three sentences: **The change** from the diff and the root text; **Why it's flagged** from the item's flags and its
+   root text, `root_text_path`, in plain words, and what the plan said (what the staged
    plan, `facts.plan.body_path`, says about this file or change — or that the plan names no change to this file, on an
-   out-of-plan item, or that there is no plan when `facts.plan.present` is false), and, on a thread the resolver has
-   answered (your own thread, or a pipeline thread back to unreviewed after a change request), that answer and what it
-   answered: the thread's trusted `comments` in `review.threads_path`, matched by `id`. A routine batch's summary also says that
+   out-of-plan item, or that there is no plan when `facts.plan.present` is false). `**Since then:**` prints just on a thread the resolver has
+   answered (your own thread, or a pipeline thread back to unreviewed after a change request): that answer and what it
+   answered, from the thread's trusted `comments` in `review.threads_path`, matched by `id`. `**Your answer covers:**` prints just on the kinds this step names next, in your words. A routine batch's says that
    **Accept** accepts every member, and that **Changes required** is the operator's notes, a change request the resolver
    answers on the batch — never a split: every member the notes name stays in the batch (§7 "Batch membership"). An `advisory`
-   batch comes last, its summary saying it does not hold approval while it waits (a change request does, §4). A sensitive group's **Accept** accepts every file. A **design summary** item (`design.summary` true, #241; every key `design-departure:`) is read first: its summary lists each explanation its `explanations` names (`D<n>` a departure the build declared, `U<n>` a plan's agreed deviation, `X<n>` a decided deviation) with its reason and the differences it covers, from its root text, and says **Accept** approves every departure listed at once and clears every difference it covers, while **Changes required** names the difference to fix instead, and **File as follow-up** posts an `accept` too, so it approves them all. A **design** item (a `design:` key, #206) names the recorded state, the difference (`captures.caption` when set) and both captures — the approved design's and the build's (step 4 shows them) — and adds one sentence: **Accept** approves the build as it is and clears the thread (#270) — the design record stays as approved — while **Changes required** asks the build session to fix the build to match the record. A **design group** (`group: design`, #241) is one design item for every state it names: its summary lists each state with its differences, and **Accept** or **Changes required** answers them all at once, on the same terms. A design difference's summary may also say that, when the build is right, **Changes required** with notes asking for a departure has the build session declare it, and the next check moves it to the summary. The options are a non-security item's, unchanged.
-3. **Decide, Impact and the links**, formatted markdown:
+   batch comes last, this line saying it does not hold approval while it waits (a change request does, §4). A sensitive group's **Accept** accepts every file. A **design summary** item (`design.summary` true, #241; every key `design-departure:`) is read first: **The change** lists each explanation its `explanations` names (`D<n>` a departure the build declared, `U<n>` a plan's agreed deviation, `X<n>` a decided deviation) with its reason and the differences it covers, from its root text, and this line says **Accept** approves every departure listed at once and clears every difference it covers, while **Changes required** names the difference to fix instead, and **File as follow-up** posts an `accept` too, so it approves them all. A **design** item (a `design:` key, #206) names in **The change** the recorded state and the difference (`captures.caption` when set), its captures shown at step 4, and this line says: **Accept** approves the build as it is and clears the thread (#270) — the design record stays as approved — while **Changes required** asks the build session to fix the build to match the record. A **design group** (`group: design`, #241) is one design item for every state it names: **The change** lists each state with its differences, and **Accept** or **Changes required** answers them all at once, on the same terms. A design difference's line may also say that, when the build is right, **Changes required** with notes asking for a departure has the build session declare it, and the next check moves it to the summary. The options are a non-security item's, unchanged.
+3. **The item**, formatted markdown, a line with nothing to say left out:
 
    ```markdown
+   **Claim:** <the item's `claim`>
+
+   **The change:** <the item's `change`, verbatim>
+
+   **Why it's flagged:** <the item's `why_flagged`, verbatim>
+
+   **Since then:** <the resolver's answer>
+
+   **Your answer covers:** <what an answer means for this kind>
+
    **Decide:** <the item's `what_to_decide`, verbatim; when `null`, the one question this thread asks>
 
    **Impact:** <the item's `impact`, verbatim; when `null`, in the Impact form: "<affected party> — <what changes for it>", or "None outside the code — <what it touches>">
 
+   **Checked:** <the item's `checked`, verbatim>
+
+   **Not checked:** <the item's `not_checked`, verbatim>
+
    [Thread](<url>) · [Change](<link>)
    ```
 
-   The two verbatim lines are the poster's (`review-threads.md` §2 template), words kept, markdown markers stripped.
+   The verbatim parts are the poster's (`review-threads.md` §2 template), words and markdown kept, never shortened or
+   reworded. A `null` `checked` or `not_checked` prints no line: never claim a check the poster did not record.
    Both links are prep's, never a URL the session builds: `url` is the thread's root comment, `link` its change in the
    Files view, line-anchored where the thread's lines are in the PR's diff. An item with `members` (a batch, a sensitive
    group, a file and its riding tests: one thread) gives one change link per member, `[<path>](<member link>)`, an
@@ -75,7 +92,7 @@ answered there, so skip it. Every other item — a design item the page does not
    between lines:
 
    ```text
-   <key> · <seq> of <of> · <path>
+   <key> · <title, or path when null> · <seq> of <of>
 
    Decide: <step 3's Decide line, markdown markers stripped>
    ```

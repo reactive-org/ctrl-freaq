@@ -79,6 +79,21 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual(rt.diff_anchor("a/b.py"),
                          "diff-d9584a802a2864f0af18e5362eb04b2a8b15bd33a7237167bcfa90be277602b8")
 
+    def test_a_leading_title_line_becomes_the_heading(self):
+        titled = rt.stamp_root(2, HEAD, "a.py", "line", 1, 2, ["security:SEC-1"],
+                               "Title:  Token  is logged \n\nClaim: token logged\n\nwhy")
+        self.assertEqual(titled.split("\n")[2:5], ["### F2 · Token is logged", "", "Claim: token logged"])
+        self.assertEqual(rt.root_claim(titled), "token logged")
+        self.assertEqual(rt.root_title("\n".join(titled.split("\n")[2:])), "Token is logged")
+        # A poster may bold the label, like the template's others.
+        bold = rt.stamp_root(2, HEAD, "a.py", "line", 1, 2, ["plan:a.py"], "**Title:** Token is logged\n\nwhy")
+        self.assertEqual(bold.split("\n")[2:5], ["### F2 · Token is logged", "", "why"])
+        # Only the first line counts, and a body without one keeps the bare heading.
+        for body in ("why\nTitle: late", "Title:\nwhy"):
+            root = rt.stamp_root(2, HEAD, "a.py", "line", 1, 2, ["plan:a.py"], body)
+            self.assertEqual(root.split("\n")[2:6], ["**F2**", ""] + body.split("\n"))
+            self.assertIsNone(rt.root_title("\n".join(root.split("\n")[2:])))
+
     def test_a_file_root_links_its_diff_and_every_root_ends_on_its_closing(self):
         text = rt.stamp_root(2, HEAD, "docs/a.md", "file", None, None, ["out-of-plan:docs/a.md"], "Body.\n",
                              pr_url=self.PR)

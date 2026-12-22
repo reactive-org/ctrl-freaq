@@ -23,8 +23,8 @@ FLOW = "review-flow.md"
 
 # A new tool with no v1 counterpart: a growth ceiling only (the prd §10 bar is a pipeline-stage bar; a standalone
 # tool is measured, never force-trimmed). #245 raised it for the voice block, the orientation and the link-first item;
-# #270 for the design findings' one page and one card (§2b).
-LOADED_SET_CEILING = 320
+# #270 for the design findings' one page and one card (§2b); the shared finding layout for its labelled parts' fence.
+LOADED_SET_CEILING = 340
 
 
 def _iter_md(dir_path):
@@ -209,7 +209,11 @@ class DecisionReplyTests(unittest.TestCase):
         self.assertNotIn("for_users", flow)
         self.assertNotIn("For users", flow)
         self.assertIn("**Decide:** <the item's `what_to_decide`, verbatim; when `null`,", flow)
-        self.assertIn("An `advisory` batch comes last, its summary saying it does not hold approval while it waits", flow)
+        for label, key in (("The change", "change"), ("Why it's flagged", "why_flagged"), ("Checked", "checked"),
+                           ("Not checked", "not_checked")):
+            self.assertIn("**%s:** <the item's `%s`, verbatim>" % (label, key), flow)
+        self.assertIn("never claim a check the poster did not record", flow)
+        self.assertIn("An `advisory` batch comes last, this line saying it does not hold approval while it waits", flow)
         self.assertIn("a file and its riding tests: one thread", flow)
 
     def test_the_router_passes_bare_digits_and_names_each_exit(self):
@@ -302,17 +306,17 @@ class ItemLayoutTests(unittest.TestCase):
                      "[Files view](<facts.pr.files_url>)"):
             self.assertIn(link, self.flow)
         self.assertIn("which deserve the most attention", self.flow)
-        self.assertIn("Then the **agenda**, one line per item, `<seq>. <key> · <path> — <its kind>`", self.flow)
+        self.assertIn("Then the **agenda**, one line per item, `<seq>. <key> · <title> — <its kind>`", self.flow)
         self.assertLess(self.flow.index("**orientation**"), self.flow.index("## 2. Each item"))
 
     def test_each_item_has_a_heading_a_summary_its_decide_and_impact_lines_and_links(self):
-        self.assertIn("**Heading:** `### <key> · <path> · <seq> of <of>`", self.flow)
-        self.assertIn("**The summary** — one paragraph", self.flow)
+        self.assertIn("**Heading:** `### <key> · <title>`", self.flow)
+        self.assertIn("**The change and why it's flagged** — the poster's own words", self.flow)
         self.assertTrue(any("[Thread](<url>) · [Change](<link>)" in b for b in _fences(PLAYBOOKS_DIR / FLOW)))
         self.assertIn("Both links are prep's, never a URL the session builds", self.flow)
         self.assertIn("one change link per member, `[<path>](<member link>)`", self.flow)
         self.assertIn("in place of `[Change](<link>)`", self.flow)
-        order = [self.flow.index(t) for t in ("**Heading:**", "**The summary**", "**Decide, Impact and the links**",
+        order = [self.flow.index(t) for t in ("**Heading:**", "**The change and why it's flagged**", "3. **The item**",
                                              "**The excerpt and the captures.**", "**The `Thread` card**")]
         self.assertEqual(order, sorted(order))
 
@@ -343,12 +347,12 @@ class ItemLayoutTests(unittest.TestCase):
                       self.router)
 
     def test_the_thread_card_carries_its_own_short_line_and_the_compact_core(self):
-        core = [b for b in _fences(PLAYBOOKS_DIR / FLOW) if b.strip().startswith("<key> · <seq> of <of> · <path>")]
+        core = [b for b in _fences(PLAYBOOKS_DIR / FLOW) if b.strip().startswith("<key> · <title, or path when null> · <seq> of <of>")]
         self.assertEqual(len(core), 1)
         self.assertIn("Decide: <step 3's Decide line, markdown markers stripped>", core[0])
         self.assertNotIn('Answer "more"', core[0])
         self.assertIn("and has no clear/close-call line and no \"more\" line: its evidence prints before it", self.flow)
-        # Step 2's summary still carries the trigger (the root text) and what the plan said, so no "more" is needed.
+        # Step 2, for a part the root lacks, still carries the trigger (the root text) and what the plan said, so no "more" is needed.
         self.assertIn("its root text, `root_text_path`, in plain words", self.flow)
         self.assertIn("what the plan said", self.flow)
         # The core names the block the card relies on (asking-the-user.md "The card's question", item 3): the
@@ -373,7 +377,7 @@ class ItemLayoutTests(unittest.TestCase):
         self.assertNotIn("busy senior colleague", self.router)
         self.assertNotIn("leave no pipeline vocabulary undecoded", self.router)
         head = ROUTER.read_text(encoding="utf-8").split("\n---", 1)[0]
-        self.assertIn("each with a summary, its Decide and Impact lines and links to the thread and the change", head)
+        self.assertIn("each with what changed, why it is flagged, its Decide and Impact lines and links to the thread and the change", head)
         self.assertNotIn("a script-cut code excerpt", head)
 
 

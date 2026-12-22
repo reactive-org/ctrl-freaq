@@ -3408,7 +3408,7 @@ class PauseReviewTests(unittest.TestCase):
         flat = " ".join((REFERENCES_DIR / "phase-continuation.md").read_text(encoding="utf-8").split())
         for phrase in ("one `<N> <path>:<line>[-<line>] — <what to look at>` line per place in this phase's shipped diff",
                        "Write at least one line.", "`rejected` `not-in-phase`", "`HIGHLIGHT_UNPOSTED`",
-                       "Phase review — phase <N> @ <7-hex head>", "A **highlight** thread's body names the phase"):
+                       "Phase review — phase <N> @ <7-hex head>", "A **highlight** thread's **Why it's flagged** names the phase"):
             self.assertIn(phrase, flat, phrase)
         self.assertNotIn("Review pause — phase", flat)
 

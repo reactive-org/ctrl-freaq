@@ -156,12 +156,12 @@ The **pipeline stages** are `drafter`, `researcher`, `slicer`, `designer`, `plan
 `review-report` (#98) is read-only: one prep call reads a repo's PRs and reports how the review loop
 behaved, from the record [`skills/_shared/review-loop-record.md`](skills/_shared/review-loop-record.md)
 defines. `review` (#171) runs in an issue's worktree and walks the operator through the PR's review
-threads still waiting on a person, one at a time, after a linked orientation and agenda (#245): each item a heading,
-a summary paragraph, its bold **Decide** / **Impact** lines and links first — the thread, and its change in the Files
+threads still waiting on a person, one at a time, after a linked orientation and agenda (#245): each item a titled heading,
+the poster's own labelled parts (**The change**, **Why it's flagged**, **Decide**, **Impact**, **Checked**, **Not checked**) and links first — the thread, and its change in the Files
 view, line-anchored where the thread's lines are in the diff — then its script-cut excerpt, rendered by the script as
 labelled code blocks in the file's language, Before and After for changed code, each linked to its change, which the
 walk prints as they stand (#277) (`scripts/prep_review.py` reads and orders them and builds both links, an advisory batch after every gating item; it
-takes each item's **What to decide** and **Impact** verbatim from a pipeline root's thread template, #181 — a root posted before #245 carries **For users**, still read — and shows every
+takes each item's parts verbatim from a pipeline root's thread template (`template_parts`), #181 — an older root carries **What to decide** and, before #245, **For users**, both still read — and shows every
 file a batch, a sensitive group or a file with its riders covers, one link each; for a design item, #237, it reads both captures from
 the counted root's captures line, stages them — an uploaded one through `design_record.fetch_capture`'s allowlist, a
 repo path from the checkout, a local path never — and writes one page for every design finding, each side by side with Flip and Overlay controls, through
@@ -789,11 +789,11 @@ per [architecture.md §7](docs/architecture.md)'s mapping table).
   read), and `prep_evaluator`'s `facts.highlights` lists each highlighted shipped phase with its live highlight head
   or none and any head a review retired when its file left the diff, the evaluator's backstop. No readable verdict
   (`OUT_OF_PLAN_TRIAGE_UNREAD`) batches nothing. Every root follows one **thread template** (#181,
-  `skills/_shared/review-threads.md` §2): `stamp_root` writes the stamp and `**F<n>**`, a `file` thread's
+  `skills/_shared/review-threads.md` §2): `stamp_root` writes the stamp and the heading (`### F<n> · <title>`, lifted from the body's `Title:` line; `**F<n>**` without one), a `file` thread's
   `[View the change](…)` link, one per file on a multi-file thread at its head name, up to `LINK_LINE_CAP` then one `LINK_REMAINDER` line to the Files view (`flags`' `link_paths`; `diff_link`, whose `diff_anchor` is the one formula `phase_review.build_links` also
   uses — its URLs byte-identical), and one closing line from `CLOSINGS` (`closing_kind`: security, group, batch,
   advisory batch, general), so the instruction always matches how the answer is read; the model writes the body
-  between — the signal, `**What to decide:**`, `**Impact:**` (#245; `prep_review.py` still reads the legacy `**For users:**`), what it checked. `review-post` builds the link from
+  between — `**The change:**`, `**Why it's flagged:**`, `**Decide:**`, `**Impact:**`, `**Checked:**`, `**Not checked:**`, which the review walk prints verbatim (`prep_review.py` still reads the legacy `**What to decide:**` and `**For users:**`). `review-post` builds the link from
   its own `<owner/repo>` and `<pr>` with no read, keeping the size gate ahead of the first `gh` call.
   `confirm_dismissals`, composed by both preps, sets `facts.security.entries[].thread`: a dismissal citing a
   thread counts only when that thread is the finding's own (its root's `Claim:` line equals the entry's claim,

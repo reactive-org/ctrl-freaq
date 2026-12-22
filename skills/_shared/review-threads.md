@@ -108,16 +108,27 @@ between them:
 ```
 <!-- review-thread:v1 -->
 <!-- F4 · head … · anchor docs/setup.md:file · flags out-of-plan:docs/setup.md -->
-**F4**
+### F4 · <title>
 
 [View the change](https://github.com/<owner/repo>/pull/<pr>/files#diff-<sha256 of the path>)
 
-<the body the model wrote>
+**The change:** <what the code now does>
+
+**Why it's flagged:** <the signal, and why it matters here>
+
+**Decide:** <the one question this thread asks>
+
+**Impact:** <affected party> — <what changes for it>
+
+**Checked:** <what the poster verified at that head>
+
+**Not checked:** <what it could not verify>
 
 <the closing line>
 ```
 
-- **Script lines.** The marker, the stamp and `**F<n>**`. Then, on a `file` subject only, a link to each file's
+- **Script lines.** The marker, the stamp and the heading: `### F<n> · <title>`, the title lifted from the `Title:` line that opens the
+  model's body file (`review_threads.split_title`), or the bare `**F<n>**` when the body has none. Then, on a `file` subject only, a link to each file's
   diff in the PR's Files view: one `[View the change](…)` line on a single-file thread; on a multi-file thread (a
   batch, a sensitive group, a subject with riders) one line per file it covers, up to 20
   (`review_threads.LINK_LINE_CAP`), the anchor's first, its path after it —
@@ -168,19 +179,33 @@ between them:
   and a successor that keeps an older record's `target` than the run's (`design-check.md` "The captures comment").
   A design group shows its first member's captures (verdict order), and a design summary none (#241): its subject is
   its explanations, not a state.
-- **Model lines**, in this order: one plain line naming the signal and the change; `**What to decide:** <the
-  one question this thread asks>`; `**Impact:** <affected party> — <what changes for it>, or None outside the code —
-  <what it touches>` (the party whoever is actually affected if this code is wrong: customers, on-call, stability,
-  the business; #245 renamed it from `**For users:**`, whose end-user lens did not fit most threads); then what the
-  poster checked at that head. A security root's
-  body opens with its `Claim: <claim>` line (§9) — on a `file` subject the script's link line sits above it, so a
-  reader finds the claim by its label (`root_claim`), never by position. Name a thing in plain words first; an internal id (`F<n>`,
-  `SEC-<n>`, a flag key) only after them.
-- **Read back.** The `review` tool's prep takes the text after the two labels as `what_to_decide` /
-  `impact`, from a pipeline root the reader counted (§5) and never from anyone else's, `null` when a label is
-  absent, as on a root posted before the template. A root posted before #245 carries `**For users:**` where
-  `**Impact:**` now goes; `impact` reads it when the root has no `**Impact:**` line, with no expiry, since such
-  roots live on open PRs.
+- **Model lines.** The review walk prints these parts word for word, so the thread and the walk show one finding in one
+  layout, written once by the session that examined the code. The body file opens with `Title: <title>` — the finding
+  in under about ten words, plain text — which the script moves into the heading. Then the labelled parts, in this
+  order, a blank line between them:
+  - `**The change:**` — what the code now does, in two or three plain sentences a reader who has not seen the diff can
+    follow. It comes before the reason because "this departs from the plan" cannot be judged until "this" is known. A
+    thread that covers several things (a batch's or group's members, riders, a highlight's places to look, a design
+    summary's explanations) lists them here.
+  - `**Why it's flagged:**` — the signal that raised it and why it matters here, in two or three sentences, with the
+    plan's own position where the plan is what the code is judged against. A successor's link to its predecessor goes
+    here.
+  - `**Decide:** <the one question this thread asks>`, on one line.
+  - `**Impact:** <affected party> — <what changes for it>, or None outside the code — <what it touches>`, on one line
+    (the party whoever is actually affected if this code is wrong: customers, on-call, stability, the business).
+  - `**Checked:**` — what the poster verified at that head — and `**Not checked:**` — what it could not, left out when
+    there is nothing to say.
+
+  Put no text outside these parts, since the walk would not show it, with one exception: a security root's `Claim: <claim>`
+  line (§9), right after the title. A reader finds the claim by its label (`root_claim`), never by position, and the walk
+  prints it from the item's `claim`. Name a thing in plain words first; an internal id (`F<n>`, `SEC-<n>`, a flag key)
+  only after them.
+- **Read back.** The `review` tool's prep (`prep_review.template_parts`) reports `title`, `change`, `why_flagged`,
+  `what_to_decide`, `impact`, `checked` and `not_checked`, from a pipeline root the reader counted (§5) and never from
+  anyone else's, each `null` when its label is absent. **Older roots** live on open PRs, so they are read with no
+  expiry: one posted before this layout has a bare `**F<n>**` heading, `**What to decide:**` where `**Decide:**` now
+  goes and none of the new parts, which the walk then writes itself from the root's text; one posted before #245
+  carries `**For users:**` for `**Impact:**`.
 
 `decision` (#169) appears only on a **decision reply**: the operator's answer on a consent card in a chat
 session, recorded by `review-reply --decision` (§10). The closed set is `accept`, `changes` and `dismiss`
