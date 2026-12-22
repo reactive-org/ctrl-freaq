@@ -9,7 +9,8 @@ the evaluator's own local gate, run on the head that would merge. Everything it 
    [`../../evaluator/references/test-selection-sub-agent.md`](../../evaluator/references/test-selection-sub-agent.md),
    unchanged, giving it `worktree`, `base`, `head`, `gate.pr_type`, `gate.escalation_label` and `gate.test_target`. Print its
    `RATIONALE:`, then run its `COMMAND:` in `worktree`; `(none)` runs nothing and is no failure. With
-   `gate.test_target` null, the static checks are the whole gate, and the summary says no tests ran.
+   `gate.test_target` null, the declared checks are the whole gate. They may include tests, so the summary names the
+   commands that ran and does not say that no tests did.
 
 Send each command's output to `<folder>/gate-<i>.log`, in the background when the repo's guidance calls it slow. **If a
 command begins with `xcodebuild`** (or a wrapper that runs it), delegate it to the

@@ -1024,9 +1024,9 @@ requirement) and the judgment sub-agent prompts a cutover step explicitly marks 
 `disable-model-invocation: true` — except `setup`, which v1 never carried the key on and the S17 parity
 run kept model-invocable (`docs/specs/parity/setup.md`, "ADJUDICATION RECORD"), and `review`, which the
 coordinator starts with a brief as it starts a stage, so the host would refuse the skill call that brief asks for, and
-`merger` (#287), for the same reason. Scratch dirs are uniformly `/tmp/gh-<skill>-<N>/`, `<N>` being the
+`merger` (#287), for the same reason. Scratch dirs are `/tmp/gh-<skill>-<N>/`, `<N>` being the
 session's key — the issue/PR number, or the process id for a new-mode drafter that has none yet, so
-the concurrently-spawned drafters of one follow-up batch never share a staging dir. Skill and
+the concurrently-spawned drafters of one follow-up batch never share a staging dir. The exception is `merger`: `/tmp/gh-merger-<owner>-<repo>-<target>/`, one per queue and kept between runs, with a `pr-<N>/` folder per PR. Skill and
 directory names are the [prd.md §2](prd.md) fixed names; nothing echoes the `ctrl-freaq`
 namespace.
 

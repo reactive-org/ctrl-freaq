@@ -1213,8 +1213,8 @@ the *consuming* repo provides — not by plugin config:
   (legacy: no longer written; resolver/evaluator-read until a revise folds it back), `<!-- issue-research:v1 -->` (researcher), `<!-- epic-delivery-log:v2:story:<N> -->`
   (evaluator-written, planner-read; `:v1` is its read-forever legacy tier), `<!-- pr-evaluator-health-cache:v1 -->` (evaluator, keyed on
   head SHA), `<!-- evaluator-verdict:v1 -->` (the evaluator's verdict record, #255: written at every APPROVE and
-  rewritten to `COMMENT` when a later verdict voids it; read through `scripts/carry_forward.py`, counted only when
-  this account wrote it), `<!-- question-decision:v1 -->` (question-resolver-written; the tiered status read's
+  rewritten to `COMMENT` when a later verdict voids it, or by the merger when the PR leaves its queue, #287; read by the
+  evaluator and the merger through `scripts/carry_forward.py`, counted only when this account wrote it), `<!-- question-decision:v1 -->` (question-resolver-written; the tiered status read's
   Tier 1, so a marked question reads as resolved deterministically), the
   `<!-- open-question-links:v1 -->` build-issue body section (drafter-written;
   planner/resolver/evaluator-read), and `<!-- review-loop:v1 -->` (the resolver's loop comment,
@@ -1294,10 +1294,10 @@ block only on Customise, with the operator's text verbatim, and re-ingests an ex
 - **`${CLAUDE_PLUGIN_ROOT}` substitution.** Skill bodies reference bundled files as
   `${CLAUDE_PLUGIN_ROOT}/...`; Claude Code substitutes the real install path inline before the
   model reads it. That path changes on every plugin update and is **read-only** — never write state
-  there. Scratch dirs are uniformly `/tmp/gh-<skill>-<N>/` — `<N>` the session's key: the issue/PR
+  there. Scratch dirs are `/tmp/gh-<skill>-<N>/` — `<N>` the session's key: the issue/PR
   number, or the **process id** for a new-mode drafter that has none yet, so the concurrently-spawned
   drafters of one follow-up batch never share a staging dir — and prep reports the one in use as
-  `facts.scratch`. Where a path must reach a *raw-read* reference file or a *dispatched sub-agent
+  `facts.scratch`. The exception is `merger`: `/tmp/gh-merger-<owner>-<repo>-<target>/`, one per queue and kept between runs, with a `pr-<N>/` folder per PR. Where a path must reach a *raw-read* reference file or a *dispatched sub-agent
   prompt* (which are **not** substituted), the orchestrating skill resolves the path itself and
   passes it as an explicit placeholder.
 - **Plugin namespace is baked in.** Skills resolve as `/ctrl-freaq:<skill>`; cross-session

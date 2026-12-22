@@ -43,7 +43,8 @@ is whoever picks the PR up next:
 **Next:** <what clears it>, then `<next command>`.
 ```
 
-One bullet per entry of `reasons`, each with its `details` text when it has one. A run on the operator's **Leave it**
+One bullet per entry of `reasons`, each with its `details` text when it has one. Quote at
+most the last 20 lines of any command's output. A run on the operator's **Leave it**
 opens `**Left the merge queue** at <7-hex head>, by the operator's decision.` instead. When step 1 found no approval
 that counts, the **Approval** line says so.
 
@@ -71,7 +72,7 @@ evaluated.
 |---|---|---|
 | `ci-red` | a CI check failed on the head that would merge, after the target was brought in | a green check. An operator who trusted a local gate over this check approved the PR, but the queue merges only on green CI: if the check itself is wrong, fix or remove it, or merge the PR by hand |
 | `local-gate-red` | the declared checks failed on that head | the failing command, named with its log's last lines |
-| `conflict` | the target's changes conflict with this PR's | resolving them on the branch; the detail lists the files |
+| `conflict` | the target's changes conflict with this PR's | resolving them on the branch. The detail lists the files when bringing the target in found the conflict; with no detail, say GitHub reports a conflict and names no files |
 | `base-moved` | the target moved past an epic-integration PR | the resolver's epic run, which brings the epic branch up to date |
 
 **After a `leave`** the next command is `/ctrl-freaq:evaluator #<N>`, once what the table names is cleared. For
@@ -99,7 +100,11 @@ evaluated.
 | `merge-refused` | GitHub refused the merge twice at one head | what `gh`'s output, quoted, asks for |
 | `same-head` beside others | not a cause: the approval was given at this very head | — |
 | `inputs-changed` | the issue or plan changed after the approval — or, when the detail says so, the approval recorded none and the target has moved | nothing first |
-| any other name | the new head is more than the approved PR plus the target's changes, or the approval ran under rules that no longer match (`rigor-raised`) | nothing first |
+| `no-inputs` | the PR closes no issue that could be read, so nothing shows that what it was approved against still stands | nothing first |
+| `history-unreadable` | git could not read the commits between the approved head and this one, twice, so nothing shows what changed | nothing first |
+| `not-on-chain` / `not-a-merge` / `parent-not-on-base` / `resolved-conflict` | the commits since the approval are not all clean merges of the target | nothing first |
+| `base-touches-pr-file` / `base-touches-grounding-doc` | the target's changes touch a file this PR changes, or a document it was judged against | nothing first |
+| `rigor-raised` | the PR now needs a stricter review than its approval had | nothing first |
 
 "Nothing first" makes the **Next** line the command alone. `issues` can also be what a `changes-requested` line needs:
 name the resolver there too.

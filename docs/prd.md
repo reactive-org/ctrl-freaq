@@ -751,10 +751,12 @@ merges anything.
   whose approval still covers it, with every live gate re-read at that head. An epic-integration PR's base is never
   brought in, and it merges only on the operator's answer to its own card.
   A PR the run cannot act on for a reason another evaluation would not fix (no usable worktree, a fork's branch,
-  another person's review still owed, nothing to check it with) is **passed over** and keeps its approval. Any other
-  PR that does not merge **leaves the queue**: its record is voided, a review comment says why and names the next
-  command, and one the resolver must fix (red checks, a conflict, an epic branch the base moved past) goes back to
-  draft. The queue goes on either way. After each merge it closes the deliverable slices GitHub's auto-close misses
+  another person's review still owed, nothing to check it with) is **passed over** and keeps its approval. A PR
+  whose approval no longer covers it, that fails a live gate or its checks, that conflicts, whose base cannot be brought
+  in, that GitHub refuses to merge, or that the operator takes out **leaves the queue**: its record is voided, a review
+  comment says why and names the next command, and one the resolver must fix (red checks, a conflict, an epic branch the
+  base moved past) goes back to draft. A PR closed or moved to another branch during the run, an epic-integration PR the
+  operator answers "not now" on, and one GitHub only added to its own merge queue keep their record. The queue goes on either way. After each merge it closes the deliverable slices GitHub's auto-close misses
   and files the findings the approval left (`skills/_shared/follow-ups-section.md`), none from a PR body a trusted
   author did not write. It ends with a plain summary.
   (Appended after §6.10, for the same reason.)

@@ -28,8 +28,8 @@ It locks the target branch, then returns one envelope (`architecture.md §3`): `
 can act on are the script's, never re-derived. `--token` re-reads the queue under the lock this run already holds;
 `--take-over` only answers a `TARGET_LOCKED` card. A re-read replaces the earlier facts whole.
 
-**Decision card rule.** If prep, or any later call, exits with `status: needs_decision`, render its `decision` as one
-`AskUserQuestion` card, its brief printed before it and its compact core in the card's question (per [`../_shared/asking-the-user.md`](../_shared/asking-the-user.md)),
+**Decision card rule.** When `prep_merger.py` or `merge_route.py` exits with `status: needs_decision`, or any call
+answers `AUTH_REQUIRED`, render its `decision` as one `AskUserQuestion` card, its brief printed before it and its compact core in the card's question (per [`../_shared/asking-the-user.md`](../_shared/asking-the-user.md)),
 act on the answer, and re-run the call. No decision removes an approval. Three codes reach here:
 
 - `TARGET_LOCKED` (`header: "Locked"`) — with a `context.holder_token`, another merger holds the target:
@@ -51,8 +51,10 @@ fails the prep. A prep that failed gives back the lock it took itself; one run w
 operator typed, the queue in hand still holds: report the error and ask the up-front card again over it. After any
 other hard failure, go to the playbook's "Ending the run".
 
-**No other command's failure ends the run.** When a `gh_persist.py`, `carry_forward.py` or `gh` call fails, do what
-the step that runs it says. Where it says nothing, report the error, count that write as not done, and go on: the PRs
+**No other command's failure ends the run.** `gh_persist.py` answering `BODY_TOO_LONG` or `EMPTY_BODY_FILE` is a
+failure too, though it exits 0: nothing was written, and it gets no card. Stage the file again, cutting command output
+it quotes to its last lines but never a PR author's text, and run the call once more. When that fails, or any other
+`gh_persist.py`, `carry_forward.py` or `gh` call does, do what the step that runs it says. Where it says nothing, report the error, count that write as not done, and go on: the PRs
 behind it still get their turn.
 
 ## 2. Route — one linear flow
@@ -72,8 +74,9 @@ that is already merged, are values this one flow reads.
   read. No card, wait, filing or other PR's work comes between them. Never `--auto`.
 - **Only `leave` and `eject` remove an approval.** A PR passed over, one that is `gone`, a cancelled card, a lost
   lock, a sign-in failure and a session that stops all leave it standing.
-- **One card before anything merges**, and none after it for a standard PR. The epic-integration PR always gets its
-  own. Every card prints its brief before it and carries its compact core in its question.
+- **One up-front card before anything merges**, and no second consent for a standard PR. The epic-integration PR always
+  gets its own card, which replaces the up-front one when it is the whole queue. The locked and sign-in cards can appear
+  at any call: they never ask whether to merge. Every card prints its brief before it and carries its compact core in its question.
 - **The lock is released on every exit** (the playbook's "Ending the run"), Cancel and a failed run included.
 - **Writes.** Every GitHub write goes through `gh_persist.py` with a staged body path, except the two `gh` commands
   with no script op: the pinned `gh pr merge`, and `gh pr ready <PR> --undo` for an ejected PR. The one push is

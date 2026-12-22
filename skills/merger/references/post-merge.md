@@ -8,17 +8,18 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/merge_route.py post-merge <owner/repo> <N> --targe
   --scratch-dir "<scratch>" --root "<facts.root>"
 ```
 
-- **`merged` null or false right after this run's own merge** → GitHub has not answered, or lags: run it once more.
-  Still not `true`:
-  - `state` `OPEN` → the PR is **not merged**. `gh pr merge` also exits 0 when it only added the PR to GitHub's own
-    merge queue. Say so, never list it as merged, leave its approval as it stands, and name
-    `/ctrl-freaq:merger #<N>` for what it owes once it has merged.
-  - `state` null → it could not be read. Say that the merge command succeeded and what is unfinished, and name the same
-    command.
+- **`merged` null** → the PR could not be read. Run it once more, whoever merged it. Still null → say that the PR has
+  merged, that what it owes is unfinished, and that `/ctrl-freaq:merger #<N>` finishes it. Then go on.
+- **`merged` false right after this run's own merge** → GitHub may lag: run it once more. Still false with `state`
+  `OPEN` → the PR is **not merged**. `gh pr merge` also exits 0 when it only added the PR to GitHub's own merge queue.
+  Say so, never list it as merged, leave its approval as it stands, and name `/ctrl-freaq:merger #<N>` for what it
+  owes once it has merged. Then go on.
+- **`merged` false otherwise** → do nothing for it, and report the `state` and `base` it reads.
+- **`merged` true** → the two steps below.
 
-  Then go on. A lost lock here leaves the same work unfinished: the summary names that command.
-- **`merged` true** → the two steps below. A notice (`SLICES_UNREAD`, `SLICES_ELSEWHERE`, `WORKTREE_UNREAD`) names
-  what this run could not do; the summary says it.
+A lost lock here leaves the same work unfinished: the summary names that command. The summary also says what each notice
+left undone: `POST_MERGE_UNREAD`, `PR_AUTHOR_ASSOCIATION_UNAVAILABLE`, `SLICES_UNREAD`, `SLICES_ELSEWHERE`,
+`WORKTREE_UNREAD`.
 
 The issue itself closes by GitHub's own auto-close.
 
@@ -41,8 +42,9 @@ Tick none of its criteria: the resolver owns those.
 `to_file` is the PR body's `To file:` lines, the findings its approval left, and `polish_groups` the `## Polish`
 entries marked `file` that no issue covers yet. Both empty → nothing to file, and nothing to say.
 
-**`trusted` false → file none.** Someone whose text the repo does not trust wrote that body. List each item in the
-summary for the operator, and stop here.
+**`trusted` false → file none**, list each item in the summary for the operator, and stop here. With the notice
+`PR_AUTHOR_ASSOCIATION_UNAVAILABLE` the author could not be read, twice: say that, not that they are untrusted, and name
+`/ctrl-freaq:merger #<N>` to try again. Without it, someone whose text the repo does not trust wrote that body.
 
 **For a PR this run did not just merge**, an earlier run may have filed some and stopped before it recorded them.
 Look first, and treat an item an issue already covers as filed by it:
@@ -72,5 +74,5 @@ absent:
 ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py edit-pr-body <owner/repo> <N> "<scratch>/pr-<N>/pr-body-filed.md"
 ```
 
-If that write fails, give the operator the issue links, since a later run cannot see from the body that they were filed,
+If that write fails, a `BODY_TOO_LONG` answer included, give the operator the issue links, since a later run cannot see from the body that they were filed,
 and go on.

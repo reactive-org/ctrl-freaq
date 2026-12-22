@@ -43,8 +43,8 @@ Print its supporting block after the brief, one line per PR, each PR a link with
 | `no-checks` | CI, or static checks declared through `/ctrl-freaq:setup`: nothing here can test the merged result |
 
 **The answers.** **Merge in this order** → §3. **Cancel** → §7: nothing was merged and every approval stands. A set or
-an order typed in Other → run prep again with those PRs and `--token <lock.token>`, then ask this card again over the
-new facts. "more" prints the evidence and asks the same card again.
+an order typed in Other → run prep again with those PRs and `--token <lock.token>`, then start again at §1
+with the new facts: they may need another card, or none. "more" prints the evidence and asks the same card again.
 
 ## 3. Each PR, in queue order
 
@@ -91,11 +91,12 @@ above. When the `check` that asked for the update read `ci` as anything but `non
 never poll it:
 
 ```bash
-gh pr checks <N> --repo <owner/repo> --watch --interval 30 > "<scratch>/pr-<N>/ci-watch.log" 2>&1
+gh pr checks <N> --repo <owner/repo> --watch --interval 30 > "<scratch>/pr-<N>/ci-watch.log" 2>&1; sleep 60
 ```
 
-Its exit code decides nothing, and it can return at once when no check has registered yet: `check` reads the result,
-and bounds how often it will wait.
+Its exit code decides nothing: `check` reads the result. The pause keeps a watch that returns at once from becoming a
+tight loop. `check` gives up only on checks that never register; a pending one has no time limit. At every third
+`wait-ci` in a row at one head, say in one line which checks are still pending, and keep waiting.
 
 Say one line as each PR starts, and one as it ends, with what happened to it.
 
@@ -163,14 +164,17 @@ holds the checks an updated head still has to show, which the next run reads.
 
 **The summary**, in this order, leaving out what is empty:
 
-- **Merged** — each PR, linked, with how it merged, and what was filed or closed after it.
+- **Merged** — each PR, linked, with how it merged, or that it had merged outside this run, and what was filed or closed after it.
 - **Went back** — each PR that left: why, that its approval was removed, and its next command.
 - **Passed over** — each with its reason and what clears it, the approval kept. A PR GitHub took but has not merged
-  goes here.
+  goes here. So does one closed, or moved to another branch, during the run: say which.
+- **Not in the queue** — each `left_out` PR but a `merged` one, with its reason in §2's words, and every `attention`
+  line. Say it whether or not a card did.
 - **Not reached** — on a run that stopped early: which PRs, that their approvals stand, and why it stopped.
-- **Not done** — findings of a PR whose text is not trusted, any item whose filing failed, and every other write that
+- **Not done** — findings of a PR whose author is not trusted or could not be read, any item whose filing failed, and every other write that
   failed, with its error: a slice still open, a PR body not updated (with the issue links), an approval that could not
   be removed and still stands.
-- **Not checked** — each script notice, in plain words, and a merge tested by static checks alone.
+- **Not checked** — each script notice, in plain words, and a merge that only the declared checks tested, naming the
+  commands that ran.
 - **Next** — what the operator does now: the commands above, and `/ctrl-freaq:workspace-close <branch>` for each merged
   PR that still has a worktree. When nothing is needed, say that.

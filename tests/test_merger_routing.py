@@ -135,6 +135,20 @@ class RouterStructureTests(unittest.TestCase):
         self.assertIn("a slice still open", end)
         self.assertIn("an approval that could not be removed and still stands", end)
 
+    def test_a_refused_body_is_a_failed_write_and_gets_no_card(self):
+        rule = _section(self.flat, "**Decision card rule.**", "Exit 2 is a usage error")
+        failure = _section(self.flat, "**No other command's failure ends the run.**", "## 2. Route")
+        for code in (decisions.BODY_TOO_LONG, decisions.EMPTY_BODY_FILE):
+            self.assertNotIn(code, rule)
+            self.assertIn("`%s`" % code, failure)
+        self.assertIn("Quote at most the last 20 lines of any command's output.", _flat(LEAVING))
+
+    def test_the_summary_reports_every_pr_whatever_card_was_shown(self):
+        end = _section(_flat(FLOW), "**The summary**")
+        self.assertIn("**Not in the queue** — each `left_out` PR but a `merged` one", end)
+        self.assertIn("every `attention` line. Say it whether or not a card did.", end)
+        self.assertIn("one closed, or moved to another branch, during the run", end)
+
 
 class CommandsTests(unittest.TestCase):
     """The prompts' commands, parsed by the scripts' own parsers."""
@@ -211,9 +225,10 @@ class StepAndOutcomeTests(unittest.TestCase):
         ejects = _section(text, "**After an `eject`**", "**After a `leave`**")
         leaves = _section(text, "**After a `leave`**")
         self.assertEqual(_table_keys(ejects), set(merge_route.EJECT_REASONS))
-        self.assertLessEqual(set(merge_route.LEAVE_REASONS), _table_keys(leaves))
-        self.assertLessEqual(_table_keys(leaves), set(merge_route.LEAVE_REASONS) | set(carry_forward.CARRY_REASONS))
-        self.assertIn("| any other name |", leaves)
+        # A standard PR leaves with every carry-forward reason but these two, which name another PR type and no approval.
+        self.assertEqual(_table_keys(leaves), set(merge_route.LEAVE_REASONS)
+                         | (set(carry_forward.CARRY_REASONS) - {"epic-integration", "not-approve"}))
+        self.assertIn("with no detail, say GitHub reports a conflict and names no files", ejects)
 
     def test_pass_over_and_gone_write_nothing(self):
         for step in ("pass-over", "gone"):
@@ -230,6 +245,16 @@ class StepAndOutcomeTests(unittest.TestCase):
         flat = " ".join(self.each.split())
         self.assertIn("give each the host's longest timeout", flat)
         self.assertIn("Run `check` next, whichever call it was", flat)
+
+
+    def test_a_ci_watch_that_returns_at_once_is_paced(self):
+        (watch,) = _calls("gh pr checks")
+        self.assertTrue(watch.endswith("; sleep 60"), watch)
+        self.assertIn("a pending one has no time limit", " ".join(self.each.split()))
+        self.assertNotIn("bounds how often it will wait", self.each)
+
+    def test_the_local_gate_never_claims_no_tests_ran(self):
+        self.assertNotIn("no tests ran", _flat(LOCAL_GATE))
 
 
 class MergeTests(unittest.TestCase):
@@ -261,7 +286,7 @@ class UpFrontCardTests(unittest.TestCase):
                       "the evaluator if <target> moves first", self.card)
 
     def test_another_order_rereads_the_queue_under_the_same_lock(self):
-        self.assertIn("run prep again with those PRs and `--token <lock.token>`", self.card)
+        self.assertIn("run prep again with those PRs and `--token <lock.token>`, then start again at §1", self.card)
 
     def test_a_sole_epic_pr_gets_its_own_card_instead(self):
         before = _section(_flat(FLOW), "## 1. Before the card", "## 2. The up-front card")
@@ -301,11 +326,20 @@ class PostMergeTests(unittest.TestCase):
         self.flat = _flat(POST_MERGE)
 
     def test_a_pr_github_only_queued_is_never_reported_as_merged(self):
-        self.assertIn("`state` `OPEN` → the PR is **not merged**.", self.flat)
+        self.assertIn("Still false with `state` `OPEN` → the PR is **not merged**.", self.flat)
         self.assertIn("never list it as merged, leave its approval as it stands", self.flat)
 
     def test_nothing_is_filed_from_an_untrusted_body(self):
-        self.assertIn("**`trusted` false → file none.**", self.flat)
+        self.assertIn("**`trusted` false → file none**", self.flat)
+
+    def test_an_unread_pr_and_an_unread_author_are_said_as_unread(self):
+        self.assertIn("**`merged` null** → the PR could not be read. Run it once more, whoever merged it.", self.flat)
+        self.assertIn("say that, not that they are untrusted", self.flat)
+        source = (REPO_ROOT / "scripts" / "merge_route.py").read_text(encoding="utf-8")
+        for notice in ("POST_MERGE_UNREAD", "SLICES_UNREAD", "SLICES_ELSEWHERE", "WORKTREE_UNREAD"):
+            self.assertIn(notice + ":", source)
+            self.assertIn("`%s`" % notice, self.flat)
+        self.assertIn("`PR_AUTHOR_ASSOCIATION_UNAVAILABLE`", self.flat)
 
     def test_each_filed_issue_replaces_its_to_file_lines(self):
         self.assertIn("the `To file:` lines an issue covers are replaced by its one `Filed:` line", self.flat)
