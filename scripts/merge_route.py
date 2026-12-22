@@ -25,7 +25,7 @@ tested again before the answer: a ``check`` can wait minutes, and a run whose lo
 be told to merge.
 
 State lives in ``<scratch>/pr-<N>/``: ``state.json`` (the two counts, which a new token resets),
-``checks.json`` (the CI checks an updated head must show again), ``check.json`` (the
+``checks.json`` (the CI checks an updated head must show again, until that head is itself approved), ``check.json`` (the
 whole facts block an answer was derived from, ``evidence_path``), the squash subject and body to merge with, and the
 stderr of a read that failed. Only the compact answer reaches stdout.
 
@@ -241,16 +241,16 @@ def _check_names(rollup):
     return {ci_failures._head_entry_key(entry) for entry in rollup or []}
 
 
-def _expected_checks(folder, worktree):
-    """The checks the head before this one had, when this head is the base update made on it, else an empty set.
+def _expected_checks(folder, worktree, head):
+    """The checks the head before ``head`` had, when ``head`` is the base update made on it, else an empty set.
 
     They belong to the head and not to the run that made it: a run that died after its push leaves the next one the
     same half-registered checks. :func:`build_update` names the updated head, which is its merge commit's first
-    parent."""
+    parent. They end once ``head`` is itself approved: :func:`build_check` then removes the list."""
     try:
         kept = json.loads((folder / "checks.json").read_text(encoding="utf-8"))
         names = {tuple(name) for name in kept["names"]}
-        return names if workspace._git_stdout(["rev-parse", "HEAD^1"], worktree) == kept["head"] else set()
+        return names if workspace._git_stdout(["rev-parse", head + "^1"], worktree) == kept["head"] else set()
     except (OSError, ValueError, KeyError, TypeError):
         return set()
 
@@ -693,9 +693,12 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
         fresh = {"isCrossRepository": pr["isCrossRepository"], "headRefName": facts["pr"]["headRefName"],
                  "headRefOid": facts["pr"]["headRefOid"], "reviewDecision": facts["pr"]["reviewDecision"]}
         record = carry_forward.approved_record(conversation, facts["current_user"])
-        # At the head it was approved at, the evaluator has already judged that head's CI whole.
-        approved_here = record is not None and record["head"] == facts["pr"]["headRefOid"]
-        expected = set() if approved_here else _expected_checks(folder, worktree)
+        expected = _expected_checks(folder, worktree, facts["pr"]["headRefOid"])
+        if expected and record is not None and record["head"] == facts["pr"]["headRefOid"]:
+            # The evaluator judged this head's CI whole, so the list it inherited is spent. Removed and not just
+            # skipped: the next update would pass it on, and a check the base dropped would be owed for good.
+            (folder / "checks.json").unlink(missing_ok=True)
+            expected = set()
         _fetch(worktree, target)
         tip = workspace._git_stdout(["rev-parse", "refs/remotes/origin/%s" % target], worktree)
         late, missing = _late_checks(repo, number, root, expected, pr, facts)
@@ -789,7 +792,7 @@ def build_update(repo, number, target, token, root, folder):
         return answer("route", "leave", [("update-refused", why)], "refused", **extra)
     state["updates"] += 1
     _write_json(folder / "state.json", state)
-    names = _check_names(pr["statusCheckRollup"]) | _expected_checks(folder, worktree)
+    names = _check_names(pr["statusCheckRollup"]) | _expected_checks(folder, worktree, pr["headRefOid"])
     checks = folder / "checks.json"
     earlier = checks.read_text(encoding="utf-8") if checks.exists() else None
     _write_json(checks, {"head": pr["headRefOid"], "names": sorted(names, key=str)})

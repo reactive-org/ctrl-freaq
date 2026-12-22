@@ -557,6 +557,47 @@ class LateCheckTests(MergerSandbox):
         self.approve(pr, "2026-12-21T10:00:00Z")
         self.assertEqual(check()["outcome"], "merge")
 
+    def updated_twice(self, approve_between):
+        """A PR updated to H1, where the base renamed `suite` to `tests`, and to H2 once the base moved again.
+        ``(pr, folder, H1)``."""
+        pr = self.open_pr(1)
+        pr.rollup = GREEN + [self.SUITE]
+        self.approve(pr)
+        self.push_to_main({"other.txt": "x\n"})
+        self.prep()
+        first = self.route("update", pr)["after"]
+        pr.rollup = GREEN + [dict(self.SUITE, name="tests")]
+        if approve_between:
+            self.approve(pr, "2026-12-21T10:00:00Z")
+        self.push_to_main({"other.txt": "y\n"})
+        self.assertEqual(self.check_now()["step"], "update")
+        folder = self.scratch / "pr-1"
+        self.assertEqual((folder / "checks.json").exists(), not approve_between)
+        self.assertEqual(self.route("update", pr)["result"], "pushed")
+        return pr, folder, first
+
+    def check_now(self):
+        with self.in_process():
+            return merge_route.build_check(REPO, 1, "main", self.token, str(self.root), self.scratch / "pr-1")[0]
+
+    def owed(self, folder):
+        return {name for _kind, _workflow, name in json.loads((folder / "checks.json").read_text("utf-8"))["names"]}
+
+    def test_a_check_the_base_dropped_is_not_owed_past_an_approval_without_it(self):
+        pr, folder, first = self.updated_twice(approve_between=True)
+        self.assertEqual(self.owed(folder), {"ci/build", "tests"})
+        self.assertEqual(self.check_now()["outcome"], "merge")
+        pr.rollup = GREEN
+        self.assertEqual(self.check_now()["step"], "wait-ci")
+        # The list is the updated head's alone, so a check of an older head can neither read nor remove it.
+        worktree = str(self.worktree(pr))
+        self.assertEqual(merge_route._expected_checks(folder, worktree, first), set())
+        self.assertEqual(len(merge_route._expected_checks(folder, worktree, self.remote(pr.branch))), 2)
+
+    def test_a_head_never_approved_passes_on_what_it_still_owes(self):
+        _pr, folder, _first = self.updated_twice(approve_between=False)
+        self.assertEqual(self.owed(folder), {"ci/build", "tests", "suite"})
+        self.assertEqual(self.check_now()["step"], "wait-ci")
 
     def test_an_update_that_moved_nothing_keeps_the_checks_the_head_owes(self):
         pr = self.open_pr(1)
