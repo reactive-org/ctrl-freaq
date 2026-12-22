@@ -2,7 +2,7 @@
 builder.
 
 Every script and judgment sub-agent in v2 signals an operator-only choice with one of exactly
-these 15 codes — contract tokens, exact strings, never paraphrased or extended ad hoc. Adding a
+these 16 codes — contract tokens, exact strings, never paraphrased or extended ad hoc. Adding a
 code is a contract change: update architecture.md §3 and this module together, in the same
 change, or ``tests/test_pipelib.py``'s drift-check test (which parses the code list back out of
 the doc and asserts it equals :data:`DECISION_CODES`) fails.
@@ -47,6 +47,8 @@ Meaning + canonical emitter per code (architecture.md §3):
   absent from the checkout); ``doc_catalogue.py check``, run by every catalogue writer before it
   commits. Readers skip a bad line silently, so the gate sits on the write side, where the session
   that broke the line can still fix it.
+- ``TARGET_LOCKED`` — another merger run holds the target branch (``merger_lock.py``); ``prep_merger.py``, before
+  the queue is read, and ``merge_route.py``, when the run's own token no longer holds the lock.
 """
 
 # Contract tokens — exact strings, order matches architecture.md §3's enumeration.
@@ -65,6 +67,7 @@ AMBIGUOUS = "AMBIGUOUS"
 BLOCKED_ON_USER = "BLOCKED_ON_USER"
 TARGET_IS_SLICE = "TARGET_IS_SLICE"
 DOC_CATALOGUE_MALFORMED = "DOC_CATALOGUE_MALFORMED"
+TARGET_LOCKED = "TARGET_LOCKED"
 
 # The closed set, as a frozenset for O(1) membership tests. This is the single object the
 # drift-check test compares against the doc-parsed set, and the object other pipelib code
@@ -86,6 +89,7 @@ DECISION_CODES = frozenset(
         BLOCKED_ON_USER,
         TARGET_IS_SLICE,
         DOC_CATALOGUE_MALFORMED,
+        TARGET_LOCKED,
     }
 )
 

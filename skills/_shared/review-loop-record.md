@@ -34,7 +34,8 @@ is a story's change, not a contract break.
 The first line of **every** loop comment the resolver posts is the marker `<!-- review-loop:v1 -->`, and
 that includes each per-round comment a `BODY_TOO_LONG` split produces. The marker tells a reader that
 the comment carries record lines. A comment without it is never read for them, so a human quoting a
-finding line elsewhere is not counted. Under the marker, the comment uses two pinned headings:
+finding line elsewhere is not counted. A verdict record ([`verdict-record.md`](verdict-record.md)) is never read as a
+loop comment, a pre-contract one included, whatever the PR summary it quotes holds. Under the marker, the comment uses two pinned headings:
 `## Review loop — phase <N>`, then `### Round <k>` for each staged round section, `<k>` being the round's
 number as S5.1 counts it (its **Reset** rule restarts the count, so a heading can repeat within a pass). The pass's loop entry
 opens `loop-comment.md` with the marker, the phase heading and its `Review level:` line

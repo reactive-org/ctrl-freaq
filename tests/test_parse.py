@@ -2165,6 +2165,15 @@ class ReviewLevelParseTests(unittest.TestCase):
                          {"present": False, "entries": [], "unparsed": []})
         self.assertEqual(parse.scan_decided_deviations(None)["present"], False)
 
+    def test_scan_review_loop_skips_a_verdict_record(self):
+        # F1 on PR #293: a verdict record's squash body is the PR's own summary, and this one is loop-shaped.
+        summary = "Defect fixes: phase 1 @ abc1234 — x.py:f\n"
+        self.assertEqual(parse.scan_review_loop(summary)["format"], "legacy")
+        record = "%s\n\n### squash-body\n```\n%s```\n" % (parse.VERDICT_RECORD_MARKER, summary)
+        self.assertEqual(parse.scan_review_loop("\n" + record), parse.absent_review_loop())
+        # Only the comment's own first line makes it one: a loop comment that quotes the marker still reads.
+        self.assertEqual(parse.scan_review_loop(summary + parse.VERDICT_RECORD_MARKER)["format"], "legacy")
+
     def test_scan_review_loop_skips_the_level_and_checkpoint_lines(self):
         text = "\n".join((
             parse.REVIEW_LOOP_MARKER,
@@ -2196,6 +2205,35 @@ class FollowUpsScanTests(unittest.TestCase):
         # The Note line's #61 is context, never a deferral.
         self.assertEqual(scan["issues"], [301, 302])
         self.assertEqual(scan["covers"], {301: ["P1.2", "P2.1"]})
+        self.assertEqual([(entry["type"], entry["item"]) for entry in scan["to_file"]],
+                         [("bug", "the retry timer keeps running after a cancelled sync (`scripts/sync.py`)")])
+
+    def test_a_to_file_line_is_pending_and_its_issue_is_never_a_filed_one(self):
+        body = (
+            "## Follow-ups\n"
+            "- Filed: #301 — cache\n"
+            "- To file: bug — the timer from #45 leaks — see `a.py`\n"
+            "  continued: and #46\n"
+            "- #303 — after it\n"
+            "**Procedural notes:**\n"
+            "- To file: feature — a retry budget\n"
+            "- To file: chore — tidy #47\n"
+            "- to file: no type here\n"
+            "- To file:\n"
+        )
+        scan = parse.scan_follow_ups(body)
+        self.assertEqual(scan["issues"], [301, 303])
+        self.assertEqual(scan["to_file"], [
+            {"type": "bug", "item": "the timer from #45 leaks — see `a.py`",
+             "line": "- To file: bug — the timer from #45 leaks — see `a.py`"},
+            {"type": "feature", "item": "a retry budget", "line": "- To file: feature — a retry budget"},
+            {"type": None, "item": "chore — tidy #47", "line": "- To file: chore — tidy #47"},
+            {"type": None, "item": "no type here", "line": "- to file: no type here"},
+        ])
+
+    def test_the_type_set_is_the_filing_protocols(self):
+        protocol = (REPO_ROOT / "skills" / "_shared" / "follow-up-filing.md").read_text(encoding="utf-8")
+        self.assertIn("- Type: <%s>" % " | ".join(parse.FOLLOW_UP_TYPES), protocol)
 
     def test_a_filed_line_reads_only_its_own_reference(self):
         body = "## Follow-ups\n- Filed: #301 — supersedes the approach in #45 · covers P1.1\n"
@@ -2212,7 +2250,7 @@ class FollowUpsScanTests(unittest.TestCase):
             "- P1.1 · open — a — b.py / c — see #999\n"
         )
         scan = parse.scan_follow_ups(body, "octo/widgets")
-        self.assertEqual(scan, {"present": True, "issues": [301, 302], "covers": {}})
+        self.assertEqual(scan, {"present": True, "issues": [301, 302], "covers": {}, "to_file": []})
 
     def test_notes_and_legacy_procedural_notes_are_skipped(self):
         body = (
@@ -2234,7 +2272,7 @@ class FollowUpsScanTests(unittest.TestCase):
     def test_heading_variants_and_absence(self):
         self.assertEqual(parse.scan_follow_ups("## Follow-ups filed\n- #5\n")["issues"], [5])
         self.assertEqual(parse.scan_follow_ups("## Followups (2)\n- #5\n- #6\n")["issues"], [5, 6])
-        absent = {"present": False, "issues": [], "covers": {}}
+        absent = {"present": False, "issues": [], "covers": {}, "to_file": []}
         self.assertEqual(parse.scan_follow_ups("no section #5"), absent)
         self.assertEqual(parse.scan_follow_ups(None), absent)
         self.assertEqual(parse.scan_follow_ups("## Follow-ups\nnone\n")["issues"], [])

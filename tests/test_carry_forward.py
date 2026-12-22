@@ -247,6 +247,38 @@ class FindRecordTests(unittest.TestCase):
         self.assertEqual(carry_forward.find_record(comments, VIEWER), (None, 0, 0))
 
 
+class ApprovedRecordTests(unittest.TestCase):
+    """#287: the one reading of "this PR is approved", shared by the merger's queue and the coordinator."""
+
+    def _body(self, verdict="APPROVE", **kwargs):
+        return carry_forward.render_record(HEAD_A, verdict, "full", False, DIGEST, **kwargs)
+
+    def _approved(self):
+        return self._body(approved_at=APPROVED_AT, merge=SQUASH)
+
+    def test_the_counted_approve_with_both_fields_is_returned_whole(self):
+        record = carry_forward.approved_record([_comment(self._approved())], VIEWER)
+        self.assertEqual((record["head"], record["approved_at"], record["merge"]), (HEAD_A, APPROVED_AT, SQUASH))
+        self.assertEqual((record["comment_id"], record["created_at"]), (101, "2026-12-01T00:00:00Z"))
+
+    def test_nothing_else_is_an_approval(self):
+        # Each is one change from the comment the test above accepts.
+        good = _comment(self._approved())
+        cases = {
+            "a COMMENT": [good, _comment(self._body("COMMENT"), created="2026-12-02T00:00:00Z")],
+            "an edited record": [dict(good, includesCreatedEdit=True)],
+            "one from before #286": [_comment(self._body())],
+            "no merge": [_comment(self._body(approved_at=APPROVED_AT))],
+            "no approval time": [_comment(self._body(merge=SQUASH))],
+            "another account's": [_comment(self._approved(), login="a-maintainer", association="OWNER")],
+            "an untrusted author's": [_comment(self._approved(), association="NONE")],
+            "no comments": [],
+        }
+        for name, comments in cases.items():
+            with self.subTest(name):
+                self.assertIsNone(carry_forward.approved_record(comments, VIEWER))
+
+
 class InputsDigestTests(unittest.TestCase):
     ISSUES = [{"number": 7, "body": "seven", "plan_body": "plan seven"},
               {"number": 3, "body": "three", "plan_body": None}]

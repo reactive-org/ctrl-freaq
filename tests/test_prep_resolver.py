@@ -39,6 +39,7 @@ SCRIPT = SCRIPTS_DIR / "prep_resolver.py"
 
 sys.path.insert(0, str(SCRIPTS_DIR))
 
+import carry_forward  # noqa: E402
 import parse  # noqa: E402  (the shared `## Phase tracker` scanner the tracker fact composes)
 import prep_resolver  # noqa: E402  (import after sys.path setup, by necessity)
 from tests.support import envelope_asserts, gitsandbox, rigor_fixtures, shimenv, stamping  # noqa: E402
@@ -2628,6 +2629,17 @@ class ResumeSeedUnitTests(unittest.TestCase):
         fact, staged = self._stage({"thread_mode": "path", "thread_path": str(spilled)})
         self.assertEqual((fact["present"], fact["trusted"], fact["skipped"]), (True, 1, 2))
         self.assertEqual(staged, [{"body": "trusted", "createdAt": "t1", "url": "u1"}])
+
+    def test_a_verdict_record_is_left_out_and_counted_nowhere(self):
+        # F1 on PR #293: its squash body quotes the PR summary, which can hold loop-shaped lines.
+        record = carry_forward.render_record(
+            "a" * 40, "APPROVE", "full", False, "c" * 64, approved_at="2026-12-20T18:49:50Z",
+            merge={"strategy": "squash", "subject": "s", "body": "Settled (not addressed):\n- refuted — x\n"})
+        thread = [{"authorAssociation": association, "body": body, "createdAt": "t", "url": "u"}
+                  for association, body in (("MEMBER", record), ("NONE", record), ("MEMBER", "a loop comment"))]
+        fact, staged = self._stage({"thread": json.dumps(thread)})
+        self.assertEqual((fact["trusted"], fact["skipped"]), (1, 0))
+        self.assertEqual([c["body"] for c in staged], ["a loop comment"])
 
     def test_an_unreadable_thread_is_an_absent_seed(self):
         # Unreadable is not empty: it reports `present: false` and writes nothing, so a session never

@@ -68,13 +68,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import doc_catalogue  # noqa: E402
 import sensitive_paths  # noqa: E402
-from parse import RIGOR_LEVELS  # noqa: E402
+from parse import RIGOR_LEVELS, VERDICT_RECORD_MARKER  # noqa: E402
 from pipelib import atomic, process, trust  # noqa: E402
 from pipelib.envelope import EXIT_OK, EXIT_USAGE_ERROR, emit_ok  # noqa: E402
 from pipelib.hashing import sha256_hex  # noqa: E402
 from pipelib.spill import spill_bytes  # noqa: E402
 
-VERDICT_MARKER = "<!-- evaluator-verdict:v1 -->"
+VERDICT_MARKER = VERDICT_RECORD_MARKER
 
 VERDICTS = ("APPROVE", "COMMENT")
 
@@ -397,7 +397,8 @@ def find_record(comments, viewer):
     ``other_account_count``; neither is ever parsed. Of the rest (this account's, trusted), the newest
     by ``createdAt`` is the record — a second survives when this account's own delete failed, or when a later APPROVE
     posted without deleting one it could not read or address (unparseable, or no ``#issuecomment-`` id), and the
-    newer is the later verdict either way. ``record`` is the parsed record plus ``comment_id`` and ``url``, or
+    newer is the later verdict either way. ``record`` is the parsed record plus ``comment_id``, ``url`` and
+    ``created_at`` (the comment's ``createdAt``), or
     ``None`` when there is no such comment, the newest one does not parse, or the newest one has been edited
     (``includesCreatedEdit``). An edit keeps the comment's author and ``createdAt``, and anyone with write access can
     edit another account's comment, so an edited body is no proof this account wrote it (SEC-1 on PR #256); the
@@ -425,8 +426,19 @@ def find_record(comments, viewer):
     parsed = parse_record(newest.get("body"))
     if parsed is None:
         return None, untrusted, other
-    record = dict(parsed, comment_id=comment_id_from_url(newest.get("url")), url=newest.get("url"))
+    record = dict(parsed, comment_id=comment_id_from_url(newest.get("url")), url=newest.get("url"),
+                  created_at=newest.get("createdAt"))
     return record, untrusted, other
+
+
+def approved_record(comments, viewer):
+    """The record that says a PR is approved and how to merge it, or ``None``: :func:`find_record`'s counted record,
+    only when its verdict is ``APPROVE`` and it holds both an approval time and a merge (one written before #286 holds
+    neither). The one reading of "approved": the merger's queue and the coordinator both call it (#287)."""
+    record = find_record(comments, viewer)[0]
+    if record is None or record["verdict"] != "APPROVE" or record["approved_at"] is None or record["merge"] is None:
+        return None
+    return record
 
 
 def inputs_digest(issues):

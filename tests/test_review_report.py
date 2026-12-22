@@ -16,6 +16,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
+import carry_forward  # noqa: E402
 import parse  # noqa: E402
 import review_report  # noqa: E402
 from tests.support import shimenv  # noqa: E402
@@ -209,6 +210,14 @@ class BasisTests(unittest.TestCase):
         summary = _full_summary(records, rounds)
         self.assertEqual(sum(summary["record"]["outcomes"].values()), 0)
         self.assertEqual(summary["legacy"]["outcomes"], {"fixed": 2, "wrong": 1, "intentional": 1, "did-not-matter": 1})
+
+    def test_a_verdict_record_adds_no_tally(self):
+        # F1 on PR #293: the squash body quotes a PR summary that reads as a legacy loop comment on its own.
+        record = carry_forward.render_record(
+            "a" * 40, "APPROVE", "full", False, "c" * 64, approved_at="2026-12-20T18:49:50Z",
+            merge={"strategy": "squash", "subject": "s", "body": LEGACY})
+        self.assertNotEqual(review_report.records_for_pr(pr(3), [LEGACY]), ([], [], []))
+        self.assertEqual(review_report.records_for_pr(pr(3), [record]), ([], [], []))
 
     def test_a_mixed_pr_splits_by_phase(self):
         polish = ["- P1.1 · drop — a — x.py / f — no shown cost: taste", "- P2.1 · open — b — y.py / g"]

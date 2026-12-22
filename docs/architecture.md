@@ -103,6 +103,7 @@ scripts/
   concurrency.py      # import-only: an epic plan's concurrency declaration → per-story gates (#112)
   board_history.py    # import-only: the board's `history` fact — one gh api graphql read + its point builders (#156)
   board_feed.py       # import-only: what a prep writes for the board mod — feed name, phase detail, body fact (#272)
+  merger_lock.py      # import-only: one merger per target branch, a lock file outside the clone (#287)
 hooks/                # the optional read-only board mod (#116), run by Claude Code, not a script
   hooks.json  pipeline-board.ts  board-model.ts  metro-wave.ts  pipeline-board.test.ts  metro-wave.test.ts  fixtures/
 skills/
@@ -208,6 +209,11 @@ Every script emits exactly one JSON envelope on stdout.
     ([`skills/_shared/doc-catalogue.md`](../skills/_shared/doc-catalogue.md) "Keeping it current").
     Readers skip a bad line silently, so a landed one is a document that stops grounding anything;
     the card's options are fixes made outside, then a re-run.
+  - `TARGET_LOCKED` — another merger run holds the target branch (#287, `scripts/merger_lock.py`);
+    `prep_merger.py`, before the queue is read, and `merge_route.py`, when the run's own token no longer
+    holds the lock. `context` carries the target, when the holder started, the PR it has in hand and its
+    token. The options are to wait for the other run, or, once the operator confirms that session is gone,
+    to take its lock over, which is refused when the holder has changed since the card.
 
   Adding a code is a contract change: update this section and the router rule together.
 - **Notices** (non-blocking degradations) ride in `notices: []` — e.g. `MARKER_UNTRUSTED` when a

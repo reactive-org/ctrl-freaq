@@ -1582,10 +1582,14 @@ def _carry_forward_issues(issues, plans_by_issue, issue_envelopes):
     return out
 
 
-def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=None, gated_head=None,
-                after_push=None, expect_ci=False):
-    """Assemble the evaluator's complete facts block and return the envelope dict WITHOUT
-    printing it (the testable core, mirroring gh_gather.run's split — main() does the printing).
+def assemble_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=None, gated_head=None,
+                   after_push=None, expect_ci=False):
+    """Assemble the evaluator's complete facts block: ``(facts | None, notices, decision | None)``, the pure,
+    non-emitting core (architecture.md §2). Nothing reaches stdout: a composed core's ``decision`` comes back
+    as it is, with the notices its envelope carries and ``facts`` ``None``, and a hard failure still writes its stderr
+    and exits. ``facts`` never holds ``notices``. :func:`build_facts` is its emitting wrapper; ``merge_route.py``
+    (#287) composes this core in-process, so the merger and the evaluator read each live gate the same way.
+
     ``refresh`` re-derives PR state + CI classification + health-cache hit/miss + ``merge_guard``
     (against ``gated_head``) + ``review_threads`` (#145: the hunk check of each thread `derive_state` checks — a
     trusted resolution, a standing `accept` / `dismiss` decision, an unreviewed pipeline thread, #169 — is the
@@ -1620,8 +1624,8 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
         )
 
     pr_envelope, pr_notices, pr_decision = read_pr()
-    if _forward_decision(pr_decision, notices=trust.untrusted_notices(pr_notices)):
-        return None  # already emitted — main() reads EXIT_OK regardless (needs_decision is exit 0)
+    if pr_decision is not None:
+        return None, trust.untrusted_notices(pr_notices), pr_decision
     # 1b) After a base update (#255): wait, bounded, for GitHub to report the pushed head, then for any
     #     check to register on it. Neither wait gives up loudly: a head still behind reaches the
     #     workspace assertion below, whose WORKSPACE_MISMATCH says so; an empty rollup reads `pending`
@@ -1633,16 +1637,16 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
             read_pr, pr_envelope, pr_notices, lambda env: env.get("headRefOid") == after_push,
             AFTER_PUSH_TRIES, AFTER_PUSH_DELAY,
         )
-        if _forward_decision(pr_decision, notices=trust.untrusted_notices(pr_notices)):
-            return None
+        if pr_decision is not None:
+            return None, trust.untrusted_notices(pr_notices), pr_decision
     # A head GitHub never reported is refused by the workspace assertion next, so its checks are not waited for.
     if expect_ci and head_reported:
         pr_envelope, pr_notices, pr_decision, ci_registered = _reread_until(
             read_pr, pr_envelope, pr_notices, lambda env: bool(env.get("statusCheckRollup")),
             EXPECT_CI_TRIES, EXPECT_CI_DELAY,
         )
-        if _forward_decision(pr_decision, notices=trust.untrusted_notices(pr_notices)):
-            return None
+        if pr_decision is not None:
+            return None, trust.untrusted_notices(pr_notices), pr_decision
 
     # 2) Workspace ASSERTION on the PR head branch (v3) — the operator opened the worktree
     #    (workspace-open) and started this session inside it; prep verifies the ambient checkout
@@ -1663,8 +1667,8 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
             expected_remote_sha=pr_envelope["headRefOid"],
             require_exact_remote_sha=True,
         )
-        if _forward_decision(ws_decision):
-            return None
+        if ws_decision is not None:
+            return None, [], ws_decision
         # A setup-hook failure is a partial-but-honest payload (setup.succeeded == False) that the
         # evaluator playbook reads off `workspace.setup` + an `attention` line — never a hard exit.
         # A hard git failure already sys.exit(1)'d inside the core with faithful stderr and no
@@ -1731,8 +1735,7 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
             str(issue_number), repo, scratch_dir=scratch_dir, stream=_DiscardStream()
         )
         if issue_envelope is not None and issue_envelope.get("status") == "needs_decision":
-            if _forward_decision(issue_envelope["decision"], notices=issue_envelope.get("notices")):
-                return None
+            return None, issue_envelope.get("notices") or [], issue_envelope["decision"]
         if issue_exit != 0:
             sys.stderr.write(
                 "prep_evaluator: gh_gather on closing issue #%s failed (exit %d)\n"
@@ -1743,8 +1746,7 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
         issue_envelopes[issue_number] = issue_envelope
         dod_list, dod_decision = _parse_closing_issue_dod(_issue_body(issue_envelope), issue_number)
         if dod_decision is not None:
-            emit_needs_decision(dod_decision)
-            return None
+            return None, [], dod_decision
         dod_by_issue[str(issue_number)] = dod_list
         # Native issue dependencies (docs/specs/evaluator.md "Artifacts read": "Any open blocker
         # holds the merge — soft-reject") — gh_gather's base payload already carries these; the
@@ -1769,12 +1771,10 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
     # 5) Repo merge config + self-review (new prep-owned gh calls).
     merge_config, root_branch, merge_decision = _fetch_repo_merge_config(repo, cwd)
     if merge_decision is not None:
-        emit_needs_decision(merge_decision)
-        return None
+        return None, [], merge_decision
     current_user, user_decision = _fetch_current_user(cwd)
     if user_decision is not None:
-        emit_needs_decision(user_decision)
-        return None
+        return None, [], user_decision
     pr_author_login = (pr_envelope.get("author") or {}).get("login")
     self_review = pr_author_login is not None and pr_author_login == current_user
 
@@ -1791,8 +1791,7 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
             repo, pr_envelope.get("baseRefName"), head_sha, cwd
         )
         if compare_decision is not None:
-            emit_needs_decision(compare_decision)
-            return None
+            return None, [], compare_decision
         # Only an ABSENT pin means "this run's head": an empty or other present value is compared.
         merge_guard = _merge_guard(head_sha if gated_head is None else gated_head, head_sha, base)
 
@@ -2088,8 +2087,7 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
             pr_envelope.get("baseRefName") != root_branch, repo, scratch_dir, pr_envelope["number"], facts["notices"],
         )
         if design_decision is not None:
-            if _forward_decision(design_decision["decision"], notices=design_decision.get("notices")):
-                return None
+            return None, design_decision.get("notices") or [], design_decision["decision"]
         design_issues, design_plans, design_envelopes = source
         highlights_plan = _highlights_plan(design_issues, design_plans)
         design_fact = _build_design_facts(
@@ -2128,7 +2126,21 @@ def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=
     # on --refresh too. A dismissal citing no thread keeps `dismissals_trusted` (#139).
     facts["security"] = review_threads.confirm_dismissals(security, review_threads_fact)
 
-    return facts
+    notices = facts.pop("notices")
+    return facts, notices, None
+
+
+def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=None, gated_head=None,
+                after_push=None, expect_ci=False):
+    """:func:`assemble_facts`'s thin emitting wrapper: the facts block, its ``notices`` under that key, WITHOUT
+    printing it (``main`` does), or ``None`` once a decision has been emitted as prep's one envelope."""
+    facts, notices, decision = assemble_facts(
+        pr_number, repo, root=root, scratch_dir=scratch_dir, refresh=refresh, cwd=cwd, gated_head=gated_head,
+        after_push=after_push, expect_ci=expect_ci,
+    )
+    if _forward_decision(decision, notices=notices):
+        return None
+    return dict(facts, notices=notices)
 
 
 def main(argv):

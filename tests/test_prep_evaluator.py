@@ -1586,6 +1586,55 @@ class MergeGuardTests(PrepEvaluatorSandboxTestCase):
         self.assertEqual(envelope["decision"]["code"], "AUTH_REQUIRED")
 
 
+class AssembleFactsTests(PrepEvaluatorSandboxTestCase):
+    """#287: `assemble_facts` is `build_facts` without the emit, for a caller that composes the prep in-process."""
+
+    DECISION = {"code": "AUTH_REQUIRED", "summary": "s", "context": {"k": 1}, "options": ["o"]}
+
+    def _call(self, function, wt, fixtures):
+        env = shimenv.intercepted_env(base_env=os.environ, extra={"GH_SHIM_FIXTURES": str(fixtures)})
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(out):
+            result = function("88", "octo/widgets", root=str(self.root), scratch_dir=self.scratch, cwd=str(wt))
+        return result, out.getvalue()
+
+    def _checkout(self):
+        wt = self._mk_ambient("88-fix-widget")
+        return wt, self._stamped_fixture("prep_evaluator_happy_standard", _git(["rev-parse", "HEAD"], wt))
+
+    def test_the_facts_are_build_facts_less_the_notices(self):
+        wt, fixtures = self._checkout()
+        (facts, notices, decision), stdout = self._call(prep_evaluator.assemble_facts, wt, fixtures)
+        built, built_stdout = self._call(prep_evaluator.build_facts, wt, fixtures)
+        self.assertEqual((stdout, built_stdout, decision), ("", "", None))
+        self.assertNotIn("notices", facts)
+        self.assertEqual(dict(facts, notices=notices), built)
+        self.assertEqual(list(facts), [key for key in built if key != "notices"])
+
+    def test_every_decision_comes_back_and_only_the_wrapper_emits_it(self):
+        wt, fixtures = self._checkout()
+        d = self.DECISION
+        envelope = {"status": "needs_decision", "decision": d, "notices": ["n"]}
+        untrusted = "MARKER_UNTRUSTED: x"
+        # (what is patched, what it returns, the notices the envelope carries)
+        cases = (
+            (prep_evaluator.gh_pr_gather, "build_pr_facts", (None, [untrusted, "other"], d), [untrusted]),
+            (prep_evaluator.workspace, "_build_attach", (None, ["dropped"], d), []),
+            (prep_evaluator.gh_gather, "run", (0, envelope), ["n"]),
+            (prep_evaluator, "_parse_closing_issue_dod", (None, d), []),
+            (prep_evaluator, "_fetch_repo_merge_config", (None, None, d), []),
+            (prep_evaluator, "_fetch_current_user", (None, d), []),
+            (prep_evaluator, "_fetch_base_compare", (None, d), []),
+            (prep_evaluator, "_design_source", (None, envelope), ["n"]),
+        )
+        for owner, name, returned, notices in cases:
+            with self.subTest(name), mock.patch.object(owner, name, return_value=returned):
+                self.assertEqual(self._call(prep_evaluator.assemble_facts, wt, fixtures), ((None, notices, d), ""))
+                built, stdout = self._call(prep_evaluator.build_facts, wt, fixtures)
+                self.assertIsNone(built)
+                self.assertEqual(_parse_one_envelope(stdout), dict(envelope, notices=notices))
+
+
 class SensitivePathsTests(PrepEvaluatorSandboxTestCase):
     """#96: `config.sensitive_paths` — the PR's changed paths against its merge base, matched against
     the head's `<!-- pr-evaluator-sensitive-paths -->` declaration. A match, a change to the

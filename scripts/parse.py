@@ -2590,7 +2590,8 @@ def run_security_coverage(args):
 # ============================================================================================
 #
 # skills/_shared/follow-ups-section.md: `- Filed: <ref> — <title>[ · covers <ledger ids>]` per filed
-# issue, `- Note: <text>` per procedural note. Read by `prep_evaluator`'s epic residue (the deferrals
+# issue, `- To file: <type> — <item>` per finding an approval leaves for the merger to file (#287), `- Note: <text>`
+# per procedural note. Read by `prep_evaluator`'s epic residue (the deferrals
 # an epic's merged story PRs left). Lenient, never raises: a body written before the contract (4.37.0)
 # has free-form bullets, so any other bullet's issue references are read too — except a `Note:` line
 # (and its indented continuation) and lines under a legacy *Procedural notes* label, whose issue
@@ -2603,6 +2604,10 @@ _FOLLOW_UP_HASH_RE = re.compile(r"(?<![\w/])#(\d+)\b")
 _FOLLOW_UPS_HEADING = r"Follow-?ups?(?:\s+filed)?"
 _FOLLOW_UP_FILED_RE = re.compile(r"^-\s*Filed:\s*(.*)$", re.IGNORECASE)
 _FOLLOW_UP_NOTE_RE = re.compile(r"^-\s*Note:", re.IGNORECASE)
+_FOLLOW_UP_TO_FILE_RE = re.compile(r"^-\s*To file:\s*(.*)$", re.IGNORECASE)
+_FOLLOW_UP_TO_FILE_ITEM_RE = re.compile(r"^(\S+)\s+—\s+(\S.*)$")
+# skills/_shared/follow-up-filing.md's `Type:` set.
+FOLLOW_UP_TYPES = ("bug", "incomplete-feature", "feature", "deferred-test", "revise-existing")
 _FOLLOW_UP_COVERS_RE = re.compile(r"·\s*covers\s+(P\d+\.\d+(?:\s*,\s*P\d+\.\d+)*)", re.IGNORECASE)
 _LEDGER_ID_RE = re.compile(r"P\d+\.\d+")
 
@@ -2623,28 +2628,31 @@ def _issue_refs(text, url_re):
 
 
 def scan_follow_ups(pr_body_text, repo=None):
-    """A PR body's `## Follow-ups` section. Returns `{"present", "issues", "covers"}`:
+    """A PR body's `## Follow-ups` section. Returns `{"present", "issues", "covers", "to_file"}`:
 
       - `present` — the section exists.
       - `issues` — the filed issue numbers, in source order, de-duplicated: a `Filed:` line's own
         reference (a mention in its title is not a second filing), and every reference on a legacy
         free-form bullet.
       - `covers` — `{issue: [ledger ids]}` from each `Filed:` line's ` · covers` segment.
+      - `to_file` — `{"type", "item", "line"}` per `To file:` line, wherever in the section it stands, `line` being
+        the bullet verbatim (what its `Filed:` line replaces). An issue it mentions is never in `issues`. A line whose
+        type is not in `FOLLOW_UP_TYPES` keeps its whole text as `item` with `type` `None`, so no finding is lost.
 
     Never raises."""
     lines = (pr_body_text or "").splitlines()
     found = _find_section(lines, _FOLLOW_UPS_HEADING)
     if found is None:
-        return {"present": False, "issues": [], "covers": {}}
+        return {"present": False, "issues": [], "covers": {}, "to_file": []}
     start, end = found
     url_re = None
     if repo:
         url_re = re.compile(
             r"https?://github\.com/" + re.escape(repo) + r"/issues/(\d+)\b", re.IGNORECASE
         )
-    issues, covers = [], {}
+    issues, covers, to_file = [], {}, []
     in_notes = False  # under a legacy *Procedural notes* label
-    in_note = False  # inside a `- Note:` bullet (its indented continuation lines too)
+    in_note = False  # inside a `- Note:` or `- To file:` bullet (its indented continuation lines too)
     for raw in lines[start:end]:
         if not raw.strip():
             continue
@@ -2655,6 +2663,16 @@ def scan_follow_ups(pr_body_text, repo=None):
             in_note = False
             continue
         if raw[:1].isspace() and in_note:
+            continue
+        pending = _FOLLOW_UP_TO_FILE_RE.match(stripped)
+        if pending:
+            in_note = True
+            text = pending.group(1).strip()
+            typed = _FOLLOW_UP_TO_FILE_ITEM_RE.match(text)
+            known = typed is not None and typed.group(1) in FOLLOW_UP_TYPES
+            if text:
+                to_file.append({"type": typed.group(1) if known else None, "item": typed.group(2) if known else text,
+                                "line": stripped})
             continue
         in_note = bool(_FOLLOW_UP_NOTE_RE.match(stripped))
         if in_note or in_notes:
@@ -2672,7 +2690,7 @@ def scan_follow_ups(pr_body_text, repo=None):
         for number in refs:
             if number not in issues:
                 issues.append(number)
-    return {"present": True, "issues": issues, "covers": covers}
+    return {"present": True, "issues": issues, "covers": covers, "to_file": to_file}
 
 
 # ---------------------------------------------------------------------------
@@ -2910,6 +2928,17 @@ def scan_ci_diagnosis(text):
 # `Interrupted:` line fails its grammar.
 REVIEW_LOOP_MARKER = "<!-- review-loop:v1 -->"
 
+# The evaluator's verdict record (skills/_shared/verdict-record.md; `carry_forward.VERDICT_MARKER` is this constant).
+# It quotes the PR body's `## Summary` verbatim as its squash body, so a summary with loop-shaped lines would scan as
+# a `legacy` loop comment: the review-loop readers skip the whole comment (#287, F1 on PR #293).
+VERDICT_RECORD_MARKER = "<!-- evaluator-verdict:v1 -->"
+
+
+def is_verdict_record(comment_text):
+    """Whether a comment is a verdict record: its first non-blank line is `VERDICT_RECORD_MARKER`. Never raises."""
+    lines = (comment_text or "").strip().splitlines()
+    return bool(lines) and lines[0].strip() == VERDICT_RECORD_MARKER
+
 # The closed sets, in review-loop-record.md's table order (the contract test pins both).
 REVIEW_BUCKETS = (
     "addressable",
@@ -3051,7 +3080,8 @@ def scan_review_loop(comment_text):
 
       - `format` — `"record"` when the first non-blank line is `REVIEW_LOOP_MARKER`; `"legacy"` when
         the comment carries a phase heading or a `Settled (not addressed):` / `Defect fixes: phase` /
-        `Cold read: phase` line; else `None`, and every list is empty.
+        `Cold read: phase` line; else `None`, and every list is empty. A verdict record
+        (`is_verdict_record`) is always `None`, whatever its squash body holds.
       - `phase_headings` — `{"phase", "rounds"}` per phase heading in order, `rounds` counting the
         `### Round` headings under it (and, on a legacy comment, `**Round <k>**` lines); rounds before
         the first heading open a `phase: None` entry.
@@ -3067,6 +3097,8 @@ def scan_review_loop(comment_text):
 
     Never raises.
     """
+    if is_verdict_record(comment_text):
+        return absent_review_loop()
     lines = [line.strip() for line in (comment_text or "").splitlines()]
     first = next((line for line in lines if line), None)
     if first == REVIEW_LOOP_MARKER:

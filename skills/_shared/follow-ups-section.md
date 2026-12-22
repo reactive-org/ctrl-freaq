@@ -1,9 +1,10 @@
 # `## Follow-ups` section — shared contract
 
-The `## Follow-ups` section of a PR body records what the PR deferred: one line per **filed** issue,
-plus any **procedural notes** the pipeline captured instead of filing. This file is the single source
-of truth for its line format. Two skills write it — the `resolver` (its URL weave,
-`resolver/references/follow-up-tracking.md`) and the `evaluator` (its residual filing after a merge) —
+The `## Follow-ups` section of a PR body records what the PR deferred: one line per **filed** issue, one per
+finding still **to file**, plus any **procedural notes** the pipeline captured instead of filing. This file is the single source
+of truth for its line format. Three skills write it — the `resolver` (its URL weave,
+`resolver/references/follow-up-tracking.md`), the `evaluator` (its residual filing after a merge, or its
+`To file:` lines on an approval the merger will merge) and the `merger` (which files those lines) —
 and one script reads it: `scripts/parse.py` `scan_follow_ups`, which `prep_evaluator` composes into an
 epic-integration PR's `facts.epic.residue` (the deferrals the epic's merged story PRs left).
 
@@ -21,6 +22,7 @@ epic after its issue had shipped.
 ## Follow-ups
 - Filed: #301 — cache invalidation on cold start · covers P1.2, P2.1
 - Filed: https://github.com/octo/widgets/issues/302 — retry budget for the sync client
+- To file: bug — the retry timer keeps running after a cancelled sync (`scripts/sync.py`)
 - Note: the importer's batch size was tuned against the staging data set; revisit once #61 is answered
 ```
 
@@ -32,15 +34,22 @@ epic after its issue had shipped.
   what ties a `file` entry to its issue, so the residue reads the deferral once, through the issue, and
   sees it resolved when the issue closes or is adopted as a story. Omit it for a group with no ledger
   entries (a review-deferred defect, a retry-ladder deferral).
+- **`- To file: <type> — <item>`** — one line per finding an approval leaves for after the merge (#287).
+  `<type>` is one of [`follow-up-filing.md`](follow-up-filing.md)'s `Type:` values, and `<item>` is the finding on
+  one line, in that file's item terms. The `evaluator` writes it when it approves a PR the `merger` merges, because
+  its own session ends before the merge. The `merger` files each one after the merge and replaces the line
+  with the `Filed:` line. An issue the item mentions is **not** a filed deferral.
 - **`- Note: <text>`** — a procedural note (`follow-up-tracking.md` "capture in PR body"): something
   the next session should know that is not worth an issue. An issue it mentions is **not** a deferral.
 
 ## Rules
 
-- **Writers add, never rewrite.** Each filing appends its `Filed:` lines; a line is never removed when
+- **Writers add, never rewrite.** Each filing appends its `Filed:` lines, except that the `merger`'s replaces the
+  `To file:` lines the issue covers; a `Filed:` line is never removed when
   its issue closes — the issue's state is the live fact, read at evaluation time.
 - **Writes go through the single write path** — the staged body through `gh_persist.py edit-pr-body`,
   or the resolver's staged `pr.md` on a fresh PR.
-- **Reading is lenient.** `scan_follow_ups` takes `Filed:` lines and, for PR bodies written before this
+- **Reading is lenient.** `scan_follow_ups` takes `Filed:` lines, `To file:` lines (as `to_file`; one whose type is
+  not in the set keeps its text and reads with no type) and, for PR bodies written before this
   contract (4.37.0), any other bullet's issue references — but never a `Note:` line, nor a line under a
   legacy *Procedural notes* label. It never raises.

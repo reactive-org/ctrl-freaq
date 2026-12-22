@@ -715,7 +715,8 @@ def stage_resume_comments(comments, path):
     filter is `pipelib.trust.is_trusted` on each comment's `authorAssociation` (the #99 rule; a missing
     key is untrusted). Writes a JSON list of `{body, createdAt, url}` in thread order, always to a path
     (the distiller bundle's staged-paths rule), and returns the `facts.resume` shape. `present` means a
-    thread was read and staged, even an empty one; an unreadable thread (not a list) stages nothing and
+    thread was read and staged, even an empty one; a verdict record (`parse.is_verdict_record`) is never a loop
+    comment, so it is left out and counted in neither total (#287); an unreadable thread (not a list) stages nothing and
     reports `present: false`, so the seed is absent rather than silently empty."""
     return _stage_resume(comments, path)[0]
 
@@ -728,6 +729,8 @@ def _stage_resume(comments, path):
         return _absent_resume(), []
     kept, skipped = [], 0
     for comment in comments:
+        if isinstance(comment, dict) and parse.is_verdict_record(comment.get("body")):
+            continue
         if isinstance(comment, dict) and trust.is_trusted(comment.get("authorAssociation")):
             kept.append(
                 {"body": comment.get("body") or "", "createdAt": comment.get("createdAt"), "url": comment.get("url")}
