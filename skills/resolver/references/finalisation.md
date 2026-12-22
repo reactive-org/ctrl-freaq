@@ -241,7 +241,7 @@ an `applied (commit <sha>)` one included — and an entry the operator answered 
 note leads `operator: <answer>` when the answer differs from the proposal, and by a chat redirect it always does
 ("A redirect before the push"), since that answer replaced a choice no one saw. `auto:` never precedes
 `no shown cost:` or `reclassified: defect`. `file`
-entries are filed after the merge by the evaluator's residual step, never here — a PR that never merges
+entries are filed after the merge by the skill that merged the PR, never here — a PR that never merges
 files nothing.
 
 Write the `## Security review` section at the same S5.2 write, per §1.5's outcome and

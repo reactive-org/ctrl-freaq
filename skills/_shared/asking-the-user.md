@@ -252,7 +252,7 @@ force it into options.
 
 ## Relayed cards — when a coordinator started the session
 
-A stage session started by the `coordinator` (its opening brief says so), or a review session it started, is not the only place the
+A stage session started by the `coordinator` (its opening brief says so), or a review or merger session it started, is not the only place the
 operator reads its cards. The host mirrors the card, and the text printed with it, into the
 coordinator's chat. The operator may answer in either session, and the card blocks as usual until
 they do. The brief, its supporting blocks and the evidence for "more" print in the same message as the card ("The brief", "More context"), so the mirror carries them with it, and the card's compact core carries what answering it needs. Two things differ here:

@@ -1457,7 +1457,7 @@ class ContractPinTests(unittest.TestCase):
         section_3 = text.split("## §3 ", 1)[1].split("## §4 ", 1)[0]
         self.assertIn("`designer`", section_2)
         self.assertNotIn("No new pipeline stages, no reordering or merging of stages.", section_3)
-        self.assertIn("designer pipeline stage, making seventeen", section_3)
+        self.assertIn("designer pipeline stage, making seventeen, and the merger, making eighteen", section_3)
 
     def test_module_is_pure_functions_plus_named_io_edges(self):
         # #204 ended the import-only status: one thin `main`. #206 added the `stage` subcommand and named I/O edges

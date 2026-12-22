@@ -754,6 +754,17 @@ class ReadThreadsTests(unittest.TestCase):
         stored = json.loads(Path(payload["threads_path"]).read_text(encoding="utf-8"))
         self.assertEqual(len(stored), 4)
 
+    def test_a_verdict_record_never_reaches_the_conversation(self):
+        # #287: the record is this account's trusted comment, and its squash body quotes the PR's own summary.
+        record = parse.VERDICT_RECORD_MARKER + "\n\n### squash-body\n```\nmust still handle retries\n```\n"
+        self._answer(rt.query_argv("o/r", 5), _page(
+            [], comments=[_comment(record), _comment(record, association="NONE", login="rando"),
+                          _comment("quoting %s here" % parse.VERDICT_RECORD_MARKER)]))
+        payload, _ = self._read()
+        conversation = json.loads(Path(payload["conversation_path"]).read_text(encoding="utf-8"))
+        self.assertEqual([c["body"] for c in conversation], ["quoting %s here" % parse.VERDICT_RECORD_MARKER])
+        self.assertEqual(payload["untrusted"]["comments"], 0)
+
     def test_permission_lookup_decides_a_teammate_resolution(self):
         page = _page([
             _thread("W", [self._root(1, url="https://x/w")], resolved=True, resolved_by="writer"),

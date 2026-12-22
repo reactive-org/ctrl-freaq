@@ -55,6 +55,10 @@ class ReviewLoopRecordContractTests(unittest.TestCase):
         self.assertIn("Review runs: phase <N> · <count> · <exit>", self.text)
         self.assertIn("that includes each per-round comment a `BODY_TOO_LONG` split produces", self.flat)
 
+    def test_a_verdict_record_is_never_a_loop_comment(self):
+        self.assertIn("A verdict record ([`verdict-record.md`](verdict-record.md)) is never read as a loop comment",
+                      self.flat)
+
     def test_every_pass_posts_and_a_split_repeats_the_heading(self):
         self.assertIn("so **every pass posts a comment**", self.flat)
         self.assertIn("Each comment a split produces repeats the marker and the phase heading", self.flat)

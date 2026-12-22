@@ -2,7 +2,8 @@
 
 Route for `vector.type == epic-integration` (head matches `epic/<N>-<slug>`, base `main`). One PR that
 lands the accumulated diff of every child story onto `main` in a single merge — a qualitatively larger
-risk surface than a single-issue PR.
+risk surface than a single-issue PR. This session never merges it (`facts.merged_by` is always `merger` here, #287): it
+ends at the posted verdict, and the merger asks the operator how to merge it before it does.
 
 **Run the spine first.** Read [`evaluate-spine.md`](evaluate-spine.md) and execute it end to end.
 Three facts shape how the spine behaves on this route — all already in the facts block, so they need
@@ -21,12 +22,13 @@ no branch in any body:
   projections. Read the epic's story set (its sub-issues, or a legacy epic's `## Stories` checklist —
   [`../../_shared/epic-story-hierarchy.md`](../../_shared/epic-story-hierarchy.md)), `## Definition of done`, and `## Goal` for grounding;
   verify `Fixes #<epic>` is present and every story PR is listed in the body.
-- **Always-gated merge.** `facts.config.merge_policy` reports `epic-integration → ask` unconditionally
+- **Always-asked approval.** `facts.config.merge_policy` reports `epic-integration → ask` unconditionally
   (prep forces it; a stray `epic-integration:` line in the config block is ignored). So the spine's
-  S7-gate **always** runs for this route even on a clean APPROVE — an epic-integration merge is never
-  hands-free. The gate's **Approve** splits into **Approve (merge commit)** / **Approve (squash)** to
-  capture the strategy (merge commit when `commit_count > 1`, preserving per-story squash commits in
-  `main`'s history; squash on the rare single-commit epic).
+  S7-gate **always** runs for this route even on a clean APPROVE — an epic-integration approval is never
+  hands-free. The gate offers one plain **Approve**. S6 still decides the strategy (merge commit when
+  `commit_count > 1`, preserving per-story squash commits in `main`'s history; squash on the rare single-commit epic),
+  and the verdict record carries it: the merger offers it first on its own card. S7-gate step 1 stops a moved base or a
+  conflict before that card, since the merger never brings this PR's base in and could only send it back.
 
 **Load-bearing re-adjudication of the stories' deferrals.** Integration is the final accumulation
 point, and what the stories deferred never reaches this PR's body: each story's `## Polish` ledger and
@@ -58,37 +60,25 @@ entries were decided at their story's merge: context, never a block. The story l
 note, don't block. When `residue` is null (`EPIC_RESIDUE_UNAVAILABLE`), say in the review that the
 stories' deferrals were not evaluated.
 
-Everything below runs **only after S7-merge actually merged**; on any no-merge exit, skip to the
-handoff. Epic integration files no story bookkeeping (no story to close, no epic checkbox to tick,
-no delivery-log line — those are the child-story route's actions); the epic closes via `Fixes #<epic>`
-on the merge into `main`.
-
-## After the merge — residual follow-ups + cleanup
-
-File residual non-blocking follow-ups (shared with the other routes): de-dup against the PR body's
-`## Follow-ups` `Filed:` lines, fold in the `## Polish` ledger's `file` entries (one issue per
-recorded `group:`, each briefed from its item and note — `polish-ledger.md` "Rules"), and file each
-related group via [`../../_shared/follow-up-filing.md`](../../_shared/follow-up-filing.md) (parent
-reference = this PR + the epic issue), and weave each into the PR body's `## Follow-ups` as a
-`Filed:` line with `edit-pr-body`, as `standard.md` "After the merge" does. Then purge the scratch dir only
-(`rm -rf "<facts.scratch>"`) — the worktree is **deliberately retained** (this session runs inside
-it); the terminal handoff's fence hands the operator
-`/ctrl-freaq:workspace-close <facts.workspace.branch>` for the teardown + gated removal.
+This route has no post-merge action. The merger files what the approval left
+([`../../merger/references/post-merge.md`](../../merger/references/post-merge.md)): the residual findings S5.5 wrote as
+`To file:` lines, and the `## Polish` ledger's `file` entries. Epic integration files no story bookkeeping (no story to
+close, no epic checkbox to tick, no delivery-log line — those are the child-story route's actions); the epic closes via
+`Fixes #<epic>` on the merge into `main`. The worktree is **deliberately retained**: the merger reads the PR in it.
 
 ## Handoff
 
-Read [`../references/handoff-renderings.md`](../references/handoff-renderings.md) and emit the **Epic
-integration PR clean merged — terminal** shape: Epic line, PR line (`merge: merge → main@<sha>` for a
-merge commit, or `squash → main@<sha>`), Cleanup line, `Next: (terminal — no follow-up skill)`, and a
-`Why:`. `review:` is `APPROVE (operator)` (epic is always gated). The epic closes via `Fixes #<epic>`;
-the pipeline ends here.
+Read [`../references/handoff-renderings.md`](../references/handoff-renderings.md) and, on S7-queued, emit
+**Approved — queued for the merger** on its Epic line: PR line `open`, `merge: queued`, no Cleanup line, the fence
+carrying `/ctrl-freaq:merger #<PR>`, and a `Why:` saying the merger asks how to merge it — or **Approved with no verdict
+record** (`merge: skipped (no-record)`). `review:` is `APPROVE (operator)` (epic is always asked). When it stopped before approving, emit the rubric row for that stop: a skip's, the last-check row, or the merged-or-closed row.
 
-On a **no-merge** exit, emit the matching rubric shape — **soft-reject → re-route** to
+On any other **no-merge** exit, emit the matching rubric shape — **soft-reject → re-route** to
 `/ctrl-freaq:resolver #<epic>` (or `/ctrl-freaq:planner revise #<epic>` when it carries
 an S4-untick, a plan-changing polish `apply`, or a thread reply that would reverse a locked plan decision
 (S4.6); or `/ctrl-freaq:slicer #<epic>` when it carries a
 story deferral that maps to the epic's DoD — the slicer adopts the deferred-to issue as a story, the one
 writer of that edge) — or the **re-gate** route to `/ctrl-freaq:evaluator #<PR>` for `head-moved`, or
-the resolver re-route `/ctrl-freaq:resolver #<epic>` for `base-moved` and `DIRTY` (this route runs no `sync-base` base update — [`../references/base-update.md`](../references/base-update.md) §1 — and an APPROVE still writes the verdict record, its §5, which nothing reads; its epic route
-owns drift rectification; the PR stays ready), or **APPROVE-but-skipped** with the manual, pinned
-`gh pr merge` command for BLOCKED / deferred.
+the resolver re-route `/ctrl-freaq:resolver #<epic>` for `base-moved` and `DIRTY` (this route runs no `sync-base` base update — [`../references/base-update.md`](../references/base-update.md) §1; the resolver's epic route
+owns drift rectification; the PR stays ready, with no review posted and no verdict record written). An APPROVE's record
+(its §5) is what the merger reads.

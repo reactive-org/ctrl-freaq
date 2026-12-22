@@ -1,0 +1,183 @@
+# Merge flow
+
+The one flow a merger run takes: the up-front card → each queued PR in turn → release the lock → summary. Every fact
+is the prep's or a `merge_route.py` answer's. `<scratch>` is `facts.scratch`, `<N>` a PR's number, and
+`<scratch>/pr-<N>/` its own folder.
+
+## 1. Before the card
+
+- **Nothing to merge** (no `queue` entry is `runnable`) → no up-front card. Run §6 for each `left_out` PR whose
+  `reason` is `merged`, then §7.
+- **The queue is one runnable `epic-integration` PR** → no up-front card either: §5's card shows it and asks. Go to
+  §3. A `left_out` PR whose `reason` is `merged` gets its §6 after that PR ends.
+- Otherwise → §2.
+
+## 2. The up-front card
+
+A consent card, `header: "Merge queue"`: **Merge in this order** / **Cancel**. It says how many PRs will merge into
+which branch, and that nothing more is asked for a standard PR. In a session a coordinator started, its question opens
+with the identity line the brief gives.
+
+Print its supporting block after the brief, one line per PR, each PR a link with its title:
+
+- **Merging, in this order** — a numbered line per runnable entry: when it was approved and how it merges
+  (`merge.strategy`). An `epic-integration` PR's line says it asks again before it merges.
+- **`inputs_recorded` false** on an entry whose `pr_type` is not `epic-integration` adds to its line: `its approval
+  recorded no issue or plan, so an edit since cannot be detected, and it goes back to the evaluator if <target> moves
+  first`. Every PR merged ahead of it moves the target, so say when one is.
+- **Passed over, approval kept** — an entry with `runnable` false, with what clears it (the table below).
+- **Not in the queue** — each `left_out` entry and its reason: `no-approval-fields` was approved by an older release
+  that recorded no approval time or merge, so it needs a fresh evaluation; `draft`, `no-record` (no approval that
+  counts), `wrong-base` and `not-open` in plain words; `merged` is already in, and only what it still owes runs, after
+  the queue.
+- Every `attention` line.
+
+| `pass_reason` | What clears it |
+|---|---|
+| `no-worktree` | `/ctrl-freaq:workspace-open #<issue>`: the merger never opens one. With a detail from `check`, the worktree is open but its setup commands failed: fix what the detail names, then the same command runs them again |
+| `dirty-worktree` | commit or discard the changes in the PR's worktree |
+| `unpushed-worktree` | push or drop the worktree's extra commits; pushing them needs a fresh evaluation |
+| `stale-worktree` | pull the PR's branch in its worktree |
+| `fork` | a person merges it on GitHub: this run cannot push to a fork's branch |
+| `review-required` | the review another person still owes on GitHub |
+| `no-checks` | CI, or static checks declared through `/ctrl-freaq:setup`: nothing here can test the merged result |
+
+**The answers.** **Merge in this order** → §3. **Cancel** → §7: nothing was merged and every approval stands. A set or
+an order typed in Other → run prep again with those PRs and `--token <lock.token>`, then start again at §1
+with the new facts: they may need another card, or none. "more" prints the evidence and asks the same card again.
+
+## 3. Each PR, in queue order
+
+Take every runnable entry in turn, and finish one before starting the next. An entry prep could not run is passed over
+as the card said. For each, start at `check`:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/scripts/merge_route.py check <owner/repo> <N> --target <target> --token <lock.token> \
+  --scratch-dir "<scratch>" --root "<facts.root>" [--after-push <after>] [--expect-ci] [--local-gate <pass|fail>@<head>]
+```
+
+A `check` can wait minutes for CI to register on a new head and runs the repo's `<!-- worktree-setup -->` commands in the
+PR's worktree, and an `update` runs the repo's own git hooks: give each
+the host's longest timeout, or run it in the background and wait for its exit. A call the host stopped for time is no
+answer. Run `check` next, whichever call it was: it reads what a stopped `update` left, and passes the PR over with
+its approval kept when the merge was made and not pushed.
+
+Act on its `step`, and on nothing else:
+
+| `step` | Do |
+|---|---|
+| `update` | Bring the base in (below), then `check` again. |
+| `wait-ci` | Wait for CI (below), then `check` again. |
+| `local-gate` | [`../references/local-gate.md`](../references/local-gate.md), then `check` again with its result. |
+| `pass-over` | Write nothing: the approval stands. Say the `reasons`, their `details` and what clears each (§2's table), then the next PR. |
+| `gone` | Write nothing. `state` `MERGED` with `base` the target → §6, since the merge it owes work for has landed. Closed, or now into another branch → say so, then the next PR. |
+| `route` | By its `outcome`: |
+| `route` · `merge` | §4, at once. |
+| `route` · `ask` | §5. |
+| `route` · `leave` or `eject` | [`../references/leaving-the-queue.md`](../references/leaving-the-queue.md), then the next PR. |
+
+**`update`:**
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/scripts/merge_route.py update <owner/repo> <N> --target <target> --token <lock.token> \
+  --scratch-dir "<scratch>" --root "<facts.root>"
+```
+
+Its answer has `check`'s shape plus `result` and `after`. `step` null: with `result` `pushed`, the next `check` takes
+`--after-push <after>`; with `already-current`, `check` again as before. Any other `step` is acted on by the table
+above. When the `check` that asked for the update read `ci` as anything but `none`, pass `--expect-ci` on every later
+`check` of this PR: a repo with CI must show it on the new head too.
+
+**`wait-ci`** — start the watch as a background command from this main loop, and wait for the host to say it exited;
+never poll it:
+
+```bash
+gh pr checks <N> --repo <owner/repo> --watch --interval 30 > "<scratch>/pr-<N>/ci-watch.log" 2>&1; sleep 60
+```
+
+Its exit code decides nothing: `check` reads the result. The pause keeps a watch that returns at once from becoming a
+tight loop. `check` gives up only on checks that never register; a pending one has no time limit. At every third
+`wait-ci` in a row at one head, say in one line which checks are still pending, and keep waiting.
+
+Say one line as each PR starts, and one as it ends, with what happened to it.
+
+## 4. The merge
+
+Only straight after a `check` that answered `merge`, or §5's second `check`. `<head>` is that answer's `head`. Print
+the command, then run the form `merge.strategy` names (§5: the operator's choice):
+
+```bash
+# squash
+gh pr merge <N> --repo <owner/repo> --squash --match-head-commit <head> \
+  --subject "$(cat "<scratch>/pr-<N>/squash-subject.txt")" --body-file "<scratch>/pr-<N>/squash-body.md" [--delete-branch]
+# merge
+gh pr merge <N> --repo <owner/repo> --merge --match-head-commit <head> [--delete-branch]
+# rebase
+gh pr merge <N> --repo <owner/repo> --rebase --match-head-commit <head> [--delete-branch]
+```
+
+`--delete-branch` only when `merge.delete_branch` is true. Never `--auto`.
+
+- **Exit 0** → §6, which reads whether it merged.
+- **Any other exit** → keep `gh`'s output and run `check` once more, with the same flags. The same outcome at the
+  same head → run the merge once more; refused again, the PR leaves with the reason `merge-refused`, `gh`'s output as
+  its detail ([`../references/leaving-the-queue.md`](../references/leaving-the-queue.md)). For an `ask`, that second
+  run uses the answer the operator already gave. Any other answer → act on it (§3): `gone` with `state` `MERGED`
+  means the merge landed after all.
+
+## 5. The epic-integration PR
+
+Its base is never brought in, and it merges only on the operator's answer. On `route` · `ask`, a consent card,
+`header: "Merge epic"`: **Merge commit** / **Squash** / **Leave it**. The recorded strategy (`merge.strategy`) goes
+first, as the recommendation, with the evaluator's reason: a merge commit keeps each story's commit, and a squash suits
+a single commit. Drop a strategy the repo does not allow (`facts.merge_config`); offer a recorded `rebase` as
+**Rebase**. The brief says what lands: the PR, its title, and that every check it rests on passed at `<head>`. When this
+card stands in for the up-front one, print §2's block with it.
+
+- **A merge answer** → first, for **Squash** over another recorded strategy, write
+  `<scratch>/pr-<N>/squash-subject.txt` and `<scratch>/pr-<N>/squash-body.md` with the file-write tool, composed as the evaluator's
+  S6 "Squash subject" says ([`../../evaluator/playbooks/evaluate-spine.md`](../../evaluator/playbooks/evaluate-spine.md)), from the
+  entry's `title` and the PR body at `merge.pr_body_path`. Then run `check` again: the card may have waited hours.
+  `ask` again at the same head → §4 with the operator's strategy, asking nothing more. Any other answer → act on it.
+- **Leave it** → it leaves the queue with the reason `operator`, the operator's words as its detail when they gave
+  any. Its option says that this removes the approval.
+- **Not now**, or anything like it, in Other → write nothing: the approval stands, and the summary lists it as passed
+  over.
+
+## 6. After a merge
+
+Run [`../references/post-merge.md`](../references/post-merge.md) for the PR, then take the next one. It runs before
+the next PR so a session that stops later owes nothing for this one.
+
+After the last queued PR, run it for each `left_out` PR whose `reason` is `merged`: a run that stopped after its merge
+is finished this way.
+
+## 7. Ending the run
+
+On every exit after prep returned a queue — done, Cancel, or a hard failure — release the lock:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/scripts/merge_route.py release <owner/repo> --target <target> --token <lock.token>
+```
+
+A `TARGET_LOCKED` answer here means this run no longer held it: say so, with no card. Leave `<scratch>` in place: it
+holds the checks an updated head still has to show, which the next run reads.
+
+**The summary**, in this order, leaving out what is empty:
+
+- **Merged** — each PR a read showed as merged, linked, with how it merged, or that it had merged outside this run, and what was filed or closed after it.
+- **Merge not confirmed** — each PR whose merge command succeeded but whose result could not be read: that it may be
+  merged or only queued on GitHub, its approval kept, and `/ctrl-freaq:merger #<N>` once it has merged.
+- **Went back** — each PR that left: why, that its approval was removed, and its next command.
+- **Passed over** — each with its reason and what clears it, the approval kept. A PR GitHub took but has not merged
+  goes here. So does one closed, or moved to another branch, during the run: say which.
+- **Not in the queue** — each `left_out` PR but a `merged` one, with its reason in §2's words, and every `attention`
+  line. Say it whether or not a card did.
+- **Not reached** — on a run that stopped early: which PRs, that their approvals stand, and why it stopped.
+- **Not done** — findings and open slices of a PR whose author is not trusted or could not be read, any item whose filing failed, and every other write that
+  failed, with its error: a slice still open, what a merged PR owes that could not be read, a PR body not updated (with the issue links), an approval that could not
+  be removed and still stands.
+- **Not checked** — each script notice, in plain words, and a merge that only the declared checks tested, naming the
+  commands that ran.
+- **Next** — what the operator does now: the commands above, and `/ctrl-freaq:workspace-close <branch>` for each merged
+  PR that still has a worktree. When nothing is needed, say that.

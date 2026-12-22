@@ -113,6 +113,46 @@ class StageTableTests(unittest.TestCase):
         self._derive(_standalone(unit), pc.STAGE_PR_READY, pc.NEXT_SESSION,
                      command="/ctrl-freaq:evaluator #7", folder=wt["path"], base_moved=True)
 
+    def test_an_approved_ready_pr_is_the_mergers_from_the_root(self):
+        """#287: the approval stands and only the merge is left. A moved base is the merger's to bring in, so it
+        changes neither the skill nor the folder; without the approval, the same PR is the evaluator's."""
+        wt = _wt("100-fix")
+        for moved in (True, False, None):
+            pr = {"number": 7, "draft": False, "merged": False, "approved": True, "base_moved": moved}
+            with self.subTest(base_moved=moved):
+                self._derive(_standalone(_unit(worktree=wt, pr=pr)), pc.STAGE_PR_READY, pc.NEXT_SESSION,
+                             skill="merger", command="/ctrl-freaq:merger #7", folder=ROOT)
+                self._derive(_standalone(_unit(worktree=wt, pr=dict(pr, approved=False))), pc.STAGE_PR_READY,
+                             skill="evaluator", command="/ctrl-freaq:evaluator #7", folder=wt["path"])
+
+    def test_an_approved_pr_needs_no_plan(self):
+        """An issue can be built with no plan; once its PR is approved there is nothing left to plan."""
+        wt = _wt("100-fix")
+        pr = {"number": 7, "draft": False, "merged": False, "approved": True}
+        self._derive(_standalone(_unit(plan_present=False, worktree=wt, pr=pr)), pc.STAGE_PR_READY, skill="merger",
+                     folder=ROOT)
+        self._derive(_standalone(_unit(plan_present=False, pr=pr)), pc.STAGE_NEEDS_WORKSPACE, pc.NEXT_OPEN, issue=100)
+        self._derive(_standalone(_unit(plan_present=False, worktree=wt, pr=dict(pr, approved=False))),
+                     pc.STAGE_NEEDS_PLAN, skill="planner")
+        # The same, for one whose parent epic has a branch and no worktree: that worktree is only for planning.
+        parent = {"number": 150, "branch": "epic/150-inbox", "worktree": None, "behind": False}
+        self._derive(_standalone(_unit(plan_present=False, worktree=wt, pr=pr), type_="story", parent=parent),
+                     pc.STAGE_PR_READY, skill="merger", folder=ROOT)
+        # And for an epic's integration PR.
+        self._derive(_epic(plan_present=False, stories=[{"number": 151, "closed": True, "worktree": None}],
+                           integration={"number": 170, "draft": False, "gate": None, "approved": True}),
+                     pc.STAGE_PR_READY, skill="merger", folder=ROOT)
+
+    def test_an_approval_changes_no_other_stage(self):
+        pr = {"number": 7, "draft": False, "merged": False, "approved": True}
+        wt = _wt("100-fix")
+        # The merger works in the PR's worktree and never opens one.
+        self._derive(_standalone(_unit(pr=pr)), pc.STAGE_NEEDS_WORKSPACE, pc.NEXT_OPEN, issue=100)
+        # A PR the merger sent back as a draft is the resolver's, whatever its record says.
+        self._derive(_standalone(_unit(worktree=wt, pr=dict(pr, draft=True))), pc.STAGE_RESOLVING,
+                     command="/ctrl-freaq:resolver #100", folder=wt["path"])
+        self._derive(_standalone(_unit(worktree=wt, pr=dict(pr, merged=True))), pc.STAGE_MERGED_NEEDS_CLOSE)
+
     def test_a_ready_pr_on_an_unmoved_or_unknown_base_is_the_evaluators(self):
         for moved in (False, None):
             unit = _unit(worktree=_wt("100-fix"), pr={"number": 7, "draft": False, "merged": False,
@@ -194,6 +234,7 @@ class StageTableTests(unittest.TestCase):
                 self.assertEqual(routes["review"], routes["resolver"])
                 self.assertEqual(routes["review"], routes["evaluator"])
                 self.assertEqual(routes["review"], folder)
+                self.assertEqual(routes["merger"], ROOT)  # it works in worktrees and runs inside none (#287)
 
     def test_the_designer_runs_in_the_units_worktree_else_the_root(self):
         """#205: `routes.designer` is a folder `prep_designer.py` accepts — the unit's own worktree when
@@ -246,6 +287,15 @@ class StageTableTests(unittest.TestCase):
         stories = [{"number": 151, "closed": True, "worktree": None}]
         state = _epic(stories=stories, integration={"number": 170, "draft": False, "gate": None})
         self._derive(state, pc.STAGE_PR_READY, command="/ctrl-freaq:evaluator #170", folder=EPIC_WT["path"])
+
+    def test_an_approved_integration_pr_is_the_mergers_and_a_draft_one_is_the_epic_route(self):
+        stories = [{"number": 151, "closed": True, "worktree": None}]
+        integration = {"number": 170, "draft": False, "gate": None, "approved": True}
+        self._derive(_epic(stories=stories, integration=integration), pc.STAGE_PR_READY, pc.NEXT_SESSION,
+                     skill="merger", command="/ctrl-freaq:merger #170", folder=ROOT)
+        # What an `eject` leaves: back in draft, so the resolver's epic run brings the branch up to date.
+        self._derive(_epic(stories=stories, integration=dict(integration, draft=True)), pc.STAGE_EPIC_INTEGRATION,
+                     command="/ctrl-freaq:resolver #150", folder=EPIC_WT["path"])
 
     def test_a_foreign_integration_pr_gates(self):
         stories = [{"number": 151, "closed": True, "worktree": None}]
@@ -442,6 +492,9 @@ class BuildUnitBaseMovedTests(unittest.TestCase):
 
             def current_user(self):
                 return "alice", None
+
+            def pr_facts(self, _number):
+                return {"thread": [], "baseRefName": "epic/150-inbox"}, None
         patches = [
             mock.patch.object(pc.branching, "partition_prs_for_issue", return_value=([fact], [])),
             mock.patch.object(pc.branching, "classify_prior_pr_row", return_value=("open-pr-yours", fact)),
@@ -467,6 +520,73 @@ class BuildUnitBaseMovedTests(unittest.TestCase):
     def test_a_draft_or_a_pr_without_a_worktree_has_no_base_moved(self):
         self.assertNotIn("base_moved", self._unit("abc", contains=False, worktree=False))
         self.assertNotIn("base_moved", self._unit("abc", contains=False, draft=True))
+
+
+def _verdict(verdict="APPROVE", login="alice", **kw):
+    """A PR comment holding a verdict record, as `gh pr view` returns it."""
+    if verdict == "APPROVE" and not kw:
+        kw = {"approved_at": "2026-12-20T01:02:03Z", "merge": {"strategy": "merge", "subject": None, "body": None}}
+    return {"id": "IC_1", "url": "https://github.com/octo/widgets/pull/160#issuecomment-501",
+            "author": {"login": login}, "authorAssociation": "OWNER", "createdAt": "2026-12-20T01:02:04Z",
+            "includesCreatedEdit": False,
+            "body": pc.carry_forward.render_record("a" * 40, verdict, "full", False, "none", **kw)}
+
+
+class BuildUnitApprovedTests(unittest.TestCase):
+    """#287: `pr.approved` — the counted APPROVE the merger's queue reads, on a ready PR into the default branch."""
+
+    def _unit(self, comments, base="main", draft=False, worktree=True, pr_decision=None, default=("main", None)):
+        fact = {"number": 160, "isDraft": draft, "headRefName": "152-date", "url": "u"}
+        calls = self.calls = []
+
+        class G:
+            root = ROOT
+            notices = []
+
+            def current_user(self):
+                return "alice", None
+
+            def pr_facts(self, number):
+                calls.append(number)
+                return (None, pr_decision) if pr_decision else ({"thread": comments, "baseRefName": base}, None)
+
+            def default_branch(self):
+                calls.append("default")
+                return default
+        with mock.patch.object(pc.branching, "partition_prs_for_issue", return_value=([fact], [])), \
+                mock.patch.object(pc.branching, "classify_prior_pr_row", return_value=("open-pr-yours", fact)), \
+                mock.patch.object(pc, "_worktree_for", return_value=_wt("152-date") if worktree else None):
+            return pc.build_unit(G(), {"number": 152, "state": "OPEN"}, [])
+
+    def _approved(self, *args, **kw):
+        unit, decision = self._unit(*args, **kw)
+        self.assertIsNone(decision)
+        return unit["pr"]["approved"]
+
+    def test_a_counted_approval_into_the_default_branch_is_approved(self):
+        self.assertIs(self._approved([_verdict()]), True)
+        self.assertIs(self._approved([_verdict()], worktree=False), True)  # the folded open names its start
+
+    def test_a_story_pr_carrying_an_approval_is_not(self):
+        self.assertIs(self._approved([_verdict()], base="epic/150-inbox"), False)
+
+    def test_nothing_the_merger_would_not_queue_is_approved(self):
+        cases = {"no record": [], "a voided one": [_verdict("COMMENT")], "another account's": [_verdict(login="bob")],
+                 "one from before #286": [_verdict(approved_at=None)]}
+        for name, comments in cases.items():
+            with self.subTest(name):
+                self.assertIs(self._approved(comments), False)
+                self.assertEqual(self.calls, [160], "the default branch is read only for an approval")
+
+    def test_a_draft_reads_no_approval(self):
+        unit, _decision = self._unit([_verdict()], draft=True)
+        self.assertNotIn("approved", unit["pr"])
+        self.assertEqual(self.calls, [])
+
+    def test_a_reads_decision_is_passed_through(self):
+        auth = {"code": "AUTH_REQUIRED"}
+        self.assertEqual(self._unit([], pr_decision=auth), (None, auth))
+        self.assertEqual(self._unit([_verdict()], default=(None, auth)), (None, auth))
 
 
 class BuildUnitResearchTrustTests(unittest.TestCase):
@@ -1276,6 +1396,11 @@ class RigorCardStageTests(unittest.TestCase):
             self.assertFalse(pc._rigor_offer(self.fact(), stage, "epic")["first_run"], stage)
         self.assertTrue(pc._rigor_offer(self.fact(), pc.STAGE_STORIES, "epic")["first_run"])
         self.assertIsNone(pc._rigor_offer(None, pc.STAGE_NEEDS_PLAN, "feature"))
+        # The merger chooses no level, and a stricter label written now would only cost the approval (#287).
+        self.assertTrue(pc._rigor_offer(self.fact(), pc.STAGE_PR_READY, "feature", approved=False)["first_run"])
+        # `needs-workspace`: an open folded into the merger's start names no skill, and costs the approval the same way.
+        for stage in (pc.STAGE_PR_READY, pc.STAGE_NEEDS_WORKSPACE):
+            self.assertFalse(pc._rigor_offer(self.fact(), stage, "feature", approved=True)["first_run"], stage)
 
 
 class ScriptTests(unittest.TestCase):
@@ -1291,6 +1416,92 @@ class ScriptTests(unittest.TestCase):
         result = subprocess.run([sys.executable, str(SCRIPT), "150", "octo/widgets", "--story", "152"],
                                 capture_output=True, encoding="utf-8", check=False)
         self.assertEqual(result.returncode, 2)
+
+
+class ApprovedPrTests(CoordinatorSandboxTestCase):
+    """#287, the whole prep: a ready PR's own conversation and GitHub's default branch decide who is offered."""
+
+    def _case(self, name, issue_pr, comments, default="main"):
+        """A copy of fixture case ``name`` whose PR ``issue_pr`` is ready and carries ``comments``."""
+        dest = Path(self.scratch) / "fixtures"
+        shutil.copytree(shimenv.fixture_case_dir(name), dest)
+        prs = json.loads((dest / "open_prs.json").read_text(encoding="utf-8"))
+        for pr in prs:
+            pr["isDraft"] = False
+        (dest / "open_prs.json").write_text(json.dumps(prs), encoding="utf-8")
+        view = json.loads((dest / "pr_view.json").read_text(encoding="utf-8"))
+        self.assertEqual(view["number"], issue_pr)
+        view.update(isDraft=False, comments=comments, baseRefName="main")
+        (dest / "pr_view.json").write_text(json.dumps(view), encoding="utf-8")
+        (dest / "repo.json").write_text(json.dumps({"default_branch": default}), encoding="utf-8")
+        manifest = json.loads((dest / "manifest.json").read_text(encoding="utf-8"))
+        manifest.append({"argv": ["api", "repos/octo/widgets"], "stdout_file": "repo.json"})
+        (dest / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return str(dest)
+
+    def _viewer(self):
+        return json.loads((shimenv.fixture_case_dir("prep_coordinator_draft_phases") / "current_user.json")
+                          .read_text(encoding="utf-8"))["login"]
+
+    def test_an_approved_standalone_pr_offers_the_merger_from_the_root(self):
+        self._add_worktree("100-fix-the-widget")
+        fixtures = self._case("prep_coordinator_draft_phases", 58, [_verdict(login=self._viewer())])
+        envelope = self._envelope(100, fixtures)
+        self.assertEqual(envelope["stage"], pc.STAGE_PR_READY)
+        self.assertEqual(envelope["next"], {"kind": pc.NEXT_SESSION, "skill": "merger",
+                                            "command": "/ctrl-freaq:merger #58", "folder": str(self.root.resolve())})
+        self.assertEqual(envelope["routes"]["merger"], envelope["next"]["folder"])
+        self.assertIs(envelope["unit"]["pr"]["approved"], True)
+
+    def test_an_unapproved_one_offers_the_evaluator_in_its_worktree(self):
+        worktree = self._add_worktree("100-fix-the-widget")
+        envelope = self._envelope(100, self._case("prep_coordinator_draft_phases", 58, []))
+        self.assertEqual((envelope["stage"], envelope["next"]["command"], envelope["next"]["folder"]),
+                         (pc.STAGE_PR_READY, "/ctrl-freaq:evaluator #58", str(worktree)))
+
+    def test_an_approved_pr_raises_no_rigor_card_before_its_worktree_opens(self):
+        (self.root / "CLAUDE.md").write_text(
+            "<!-- ctrl-freaq-rigor -->\n- default: medium\n- floor: medium\n<!-- /ctrl-freaq-rigor -->\n",
+            encoding="utf-8")
+        for approved in (True, False):
+            with self.subTest(approved=approved):
+                shutil.rmtree(Path(self.scratch) / "fixtures", ignore_errors=True)
+                case = Path(self._case("prep_coordinator_draft_phases", 58,
+                                       [_verdict(login=self._viewer())] if approved else []))
+                rigor_fixtures.add_to_dir(case, "octo/widgets", 100)
+                envelope = self._envelope(100, str(case))
+                self.assertEqual(envelope["stage"], pc.STAGE_NEEDS_WORKSPACE)
+                self.assertIs(envelope["rigor_offer"]["first_run"], not approved)
+
+    def test_an_approved_integration_pr_raises_no_rigor_card_either(self):
+        (self.root / "CLAUDE.md").write_text(
+            "<!-- ctrl-freaq-rigor -->\n- default: medium\n- floor: medium\n<!-- /ctrl-freaq-rigor -->\n",
+            encoding="utf-8")
+        _git(["fetch", "origin"], self.root)
+        _git(["branch", "epic/150-inbox", "origin/main"], self.root)
+        _git(["push", "origin", "epic/150-inbox"], self.root)
+        case = Path(self._case("prep_coordinator_epic_foreign_integration_closed", 170,
+                               [_verdict(login=self._viewer())]))
+        rigor_fixtures.add_to_dir(case, "octo/widgets", 150)
+        envelope = self._envelope(150, str(case))
+        self.assertEqual(envelope["stage"], pc.STAGE_NEEDS_WORKSPACE)
+        self.assertIs(envelope["epic"]["integration"]["approved"], True)
+        self.assertIs(envelope["rigor_offer"]["first_run"], False)
+
+    def test_the_default_branch_is_githubs_not_the_clones(self):
+        # The clone's origin/HEAD still says `main`; the evaluator, which asks GitHub, would merge this PR itself.
+        self._add_worktree("100-fix-the-widget")
+        fixtures = self._case("prep_coordinator_draft_phases", 58, [_verdict(login=self._viewer())], default="trunk")
+        self.assertEqual(self._envelope(100, fixtures)["next"]["skill"], "evaluator")
+
+    def test_an_approved_integration_pr_offers_the_merger_from_the_root(self):
+        self._add_worktree("epic/150-inbox", push=True)
+        fixtures = self._case("prep_coordinator_epic_foreign_integration_closed", 170,
+                              [_verdict(login=self._viewer())])
+        envelope = self._envelope(150, fixtures)
+        self.assertIs(envelope["epic"]["integration"]["approved"], True)
+        self.assertEqual((envelope["stage"], envelope["next"]["command"], envelope["next"]["folder"]),
+                         (pc.STAGE_PR_READY, "/ctrl-freaq:merger #170", str(self.root.resolve())))
 
 
 class ReadOnlyDerivationTests(CoordinatorSandboxTestCase):

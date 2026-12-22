@@ -1,0 +1,1122 @@
+#!/usr/bin/env python3
+"""merge_route.py — what a merger run does next with one approved PR (#287).
+
+``prep_merger.py`` locks a target branch and builds the queue; this script is called once per step for each PR in
+it. Every answer is read from GitHub and the PR's own work worktree at that moment, so a gate is never judged from an
+older read. The prompt runs the step it is told and never chooses one.
+
+Subcommands, all ``merge_route.py <subcommand> <owner/repo> [<PR>] --target <branch> --token <lock token>``:
+
+- ``check`` answers with one ``step`` (:data:`STEPS`) and, at ``route``, one ``outcome`` (:data:`OUTCOMES`) with its
+  ``reasons``. It composes the evaluator prep's own assembly (``prep_evaluator.assemble_facts``) at the PR's current
+  head, so the merger and the evaluator read each live gate the same way. :func:`derive_route` holds the table.
+- ``update`` brings a moved base into the PR's branch (``workspace.py sync-base``'s core) in the PR's worktree.
+- ``post-merge`` reports what a merged PR still owes: slices to close, findings and polish groups to file.
+- ``release`` gives the target's lock back.
+
+**Nothing merges on an unread fact.** ``merge`` is reached only by falling through every rule. (A merge state GitHub has not
+computed yet, ``UNKNOWN``, is not one: it falls through, and GitHub itself refuses a pinned merge it blocks.) A fact missing from the
+assembled block, and a read that failed twice, is ``leave``: as ``gate-unread``, or under the reason of the gate or step it
+feeds (``threads-unread``, ``rigor-raised``, ``forced-ask``, ``update-refused``). The evaluator's assembly turns some failed
+reads into a strict value and a notice: those facts are assembled once more before they can cost an approval.
+
+**Only ``leave`` and ``eject`` remove an approval**, and this script removes none itself: it writes nothing to GitHub
+but ``update``'s push. ``pass-over`` and ``gone`` leave the record standing.
+
+**The lock.** Every call takes ``--token`` and is refused (``TARGET_LOCKED``) once the lock file no longer holds it,
+tested again before the answer: a ``check`` can wait minutes, and a run whose lock was taken over meanwhile must not
+be told to merge.
+
+State lives in ``<scratch>/pr-<N>/``: ``state.json`` (the two counts, which a new token resets),
+``checks.json`` (the CI checks an updated head must show again, until that head is itself approved), ``check.json`` (the
+whole facts block an answer was derived from, ``evidence_path``), the squash subject and body to merge with, and the
+stderr of a read that failed. Only the compact answer reaches stdout.
+
+Always ``ok`` but for ``TARGET_LOCKED`` and ``AUTH_REQUIRED``. Exit 2 on a usage error; exit 1, stderr and no envelope
+on an untrusted lock path or scratch dir.
+"""
+
+import argparse
+import contextlib
+import io
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import blast_radius  # noqa: E402
+import branching  # noqa: E402
+import carry_forward  # noqa: E402
+import ci_failures  # noqa: E402
+import ci_rollup  # noqa: E402
+import gh_gather  # noqa: E402
+import merger_lock  # noqa: E402
+import parse  # noqa: E402
+import prep_evaluator  # noqa: E402
+import review_threads  # noqa: E402
+import rigor  # noqa: E402
+import workspace  # noqa: E402
+from pipelib import atomic, process, trust  # noqa: E402
+from pipelib.decisions import AUTH_REQUIRED, TARGET_LOCKED, WORKSPACE_MISMATCH, needs_decision  # noqa: E402
+from pipelib.envelope import EXIT_OK, emit_needs_decision, emit_ok  # noqa: E402
+from pipelib.spill import read_section  # noqa: E402
+from pipelib.thread import load_thread  # noqa: E402
+
+# What the run does next. `route` is the only one that carries an outcome.
+STEPS = ("update", "wait-ci", "local-gate", "pass-over", "route", "gone")
+
+# Where a PR ends up. A later rule story adds conditions under which a PR reaches one, never another outcome.
+OUTCOMES = ("merge", "ask", "leave", "eject")
+
+# Why the run cannot act on a PR though its approval stands: conditions another evaluation would not fix. `no-worktree` is no
+# usable one: none open, or one whose setup commands failed, which only `check`'s own assembly runs and can see.
+PASS_REASONS = ("no-worktree", "dirty-worktree", "unpushed-worktree", "stale-worktree", "fork", "review-required",
+                "no-checks")
+
+# Why an approval no longer holds, beside the `carry_forward.CARRY_REASONS` names. `operator` and `merge-refused` are
+# the prompt's: the operator's Leave it answer, and a merge GitHub refused twice at one head.
+LEAVE_REASONS = (
+    "draft", "no-record", "head-moved", "operator", "threads-unread", "threads", "security-open", "blocked-by",
+    "changes-requested", "code-review-open", "design-hold", "design-check-owed", "highlight-owed", "new-flags",
+    "forced-ask", "gate-unread", "blocked", "update-bound", "update-refused", "ci-not-registered", "merge-refused",
+)
+
+# Why a PR goes back to the resolver.
+EJECT_REASONS = ("ci-red", "local-gate-red", "conflict", "base-moved")
+
+# Base updates of one PR in one run, and consecutive reads of one head with a check still missing.
+BASE_UPDATE_BOUND = 3
+UNREGISTERED_BOUND = 3
+
+EPIC_INTEGRATION = "epic-integration"
+
+_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_LOCAL_GATE_RE = re.compile(r"^(pass|fail)@([0-9a-f]{40})$")
+# The marketplace `code-review` command's comment, with or without its heading; "No issues found" never matches.
+_CODE_REVIEW_RE = re.compile(r"\A\s*(?:#+[ \t]*Code review[ \t]*\r?\n)?\s*Found [1-9][0-9]* issues?:", re.IGNORECASE)
+_ALL_GREEN = "all green ✅"
+# Beside `inputs-changed` when nothing changed: such an approval always reads so.
+_NO_INPUTS_DETAIL = ("the approval recorded no issue or plan, so it holds only at the head it was given at, with the "
+                     "target's tip in it")
+# A polish note's `group: <filing group>`, wherever the note's writer put it: after `auto: `, a `;`, a ` · ` or a ` — `.
+_GROUP_RE = re.compile(r"(?:^|[\s;])group:\s*(.+?)\s*(?:;| · | — |$)")
+
+_PR_FIELDS = ("number,title,url,state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,reviewDecision,"
+              "author,body,closingIssuesReferences,mergeCommit,statusCheckRollup")
+
+# What a composed core raises when a read fails. A programming error is none of these and stays a crash.
+_READ_FAILURES = (SystemExit, OSError, RuntimeError, ValueError)
+
+
+class _Decision(Exception):
+    """A decision this script passes on: ``AUTH_REQUIRED``."""
+
+    def __init__(self, decision):
+        super().__init__(decision["code"])
+        self.decision = decision
+
+
+class _Unread(Exception):
+    """A fact the route needs is missing."""
+
+
+# ---------------------------------------------------------------------------
+# Shared with prep_merger.py
+# ---------------------------------------------------------------------------
+
+
+def locked_decision(target, holder):
+    """The ``TARGET_LOCKED`` decision (architecture.md §3): who holds ``target``, or, with no ``holder``, that nobody
+    does any more."""
+    holder = holder or {"token": None, "started_at": None, "pr": None}
+    if holder["token"] is None:
+        summary = "this merger run does not hold %s, and no other run does any more" % target
+        options = ["start the merger again without a token; it takes the lock and reads the queue afresh"]
+    else:
+        summary = "another merger run holds %s (started %s)" % (target, holder["started_at"])
+        options = [
+            "wait for the other merger to finish, then start this one again",
+            "take the lock over, only once you have confirmed that merger's session is gone",
+        ]
+    return needs_decision(
+        TARGET_LOCKED, summary=summary,
+        context={"target": target, "started_at": holder["started_at"], "pr": holder["pr"],
+                 "holder_token": holder["token"]},
+        options=options,
+    )
+
+
+def lock_unreadable(repo, target, lock_dir):
+    """Exit 1 on a lock path that cannot be trusted: it is never read as "no merger is running"."""
+    sys.stderr.write("MERGER_LOCK_UNREADABLE: %s cannot be trusted, read or written\n"
+                     % merger_lock.lock_path(repo, target, lock_dir))
+    sys.exit(1)
+
+
+def trusted_dir(path):
+    """``path`` as a directory only this account could have written, created when missing; else exit 1."""
+    path = Path(path)
+    path.mkdir(parents=True, exist_ok=True)
+    if not ci_failures.scratch_trusted(path):
+        sys.stderr.write("MERGER_SCRATCH_UNTRUSTED: %s is not owned by this user, is a symlink, or is writable by "
+                         "another account\n" % path)
+        sys.exit(1)
+    return path
+
+
+def read_pr(repo, number, cwd=None):
+    """One PR's own fields (:data:`_PR_FIELDS`). Raises :class:`_Decision` on ``AUTH_REQUIRED`` and exits 1 on any
+    other failed read."""
+    result = process.run(["gh", "pr", "view", str(number), "--repo", repo, "--json", _PR_FIELDS], cwd=cwd)
+    if result.auth_required:
+        raise _Decision(prep_evaluator._auth_decision(result))
+    if result.returncode != 0:
+        sys.stderr.write(result.stderr)
+        sys.exit(1)
+    return json.loads(result.stdout)
+
+
+def read_pass_reason(root, pr, expected_head=None):
+    """``(worktree path | None, reason | None)``: every :data:`PASS_REASONS` condition but ``no-checks``, for ``pr``
+    (its ``isCrossRepository``, ``headRefName``, ``headRefOid`` and ``reviewDecision``).
+
+    ``expected_head`` is the head this run just pushed, which GitHub may not report yet. The fork test comes first,
+    since a fork's branch name can match a local worktree of another branch's work."""
+    if pr["isCrossRepository"]:
+        return None, "fork"
+    branch = pr["headRefName"]
+    path = workspace._work_path(root, branch)
+    entry = workspace._find_worktree_at_path(workspace._list_worktrees(root), path)
+    if entry is None or entry["branch"] != branch or not path.is_dir():
+        return None, "no-worktree"
+    path = str(path)
+    if workspace._is_dirty(path):
+        return path, "dirty-worktree"
+    head = expected_head or pr["headRefOid"]
+    if workspace._current_sha(path) != head:
+        # A head this clone does not have reads as not contained: the worktree is behind it.
+        return path, "unpushed-worktree" if workspace.contains_commit(path, head) is True else "stale-worktree"
+    if pr["reviewDecision"] == "REVIEW_REQUIRED":
+        return path, "review-required"
+    return path, None
+
+
+# ---------------------------------------------------------------------------
+# The counts
+# ---------------------------------------------------------------------------
+
+
+def _read_state(folder, token):
+    """``state.json``, or fresh counts when it is absent, unreadable or another run's."""
+    fresh = {"token": token, "updates": 0, "unregistered_head": None, "unregistered": 0}
+    try:
+        state = json.loads((folder / "state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return fresh
+    if not isinstance(state, dict) or set(state) != set(fresh) or state["token"] != token:
+        return fresh
+    if type(state["updates"]) is not int or type(state["unregistered"]) is not int:
+        return fresh
+    return state
+
+
+def _write_json(path, value):
+    atomic.write_text(path, json.dumps(value, ensure_ascii=False, indent=1) + "\n", ".%s-" % path.stem)
+
+
+def _count_unregistered(folder, token, head, missing):
+    """How many consecutive reads of ``head``, this one included, ended with a check still ``missing``: none at all
+    registered (the assembly's ``CI_NOT_REGISTERED``), or not every one the head before the update had."""
+    state = _read_state(folder, token)
+    if missing:
+        state["unregistered"] = state["unregistered"] + 1 if state["unregistered_head"] == head else 1
+        state["unregistered_head"] = head
+    else:
+        state["unregistered"], state["unregistered_head"] = 0, None
+    _write_json(folder / "state.json", state)
+    return state
+
+
+def _check_names(rollup):
+    """``{(kind, workflow, name)}`` of every check registered in ``rollup``."""
+    return {ci_failures._head_entry_key(entry) for entry in rollup or []}
+
+
+def _expected_checks(folder, worktree, head):
+    """The checks the head before ``head`` had, when ``head`` is the base update made on it, else an empty set.
+
+    They belong to the head and not to the run that made it: a run that died after its push leaves the next one the
+    same half-registered checks. :func:`build_update` names the updated head, which is its merge commit's first
+    parent. They end once ``head`` is itself approved: :func:`build_check` then removes the list."""
+    try:
+        kept = json.loads((folder / "checks.json").read_text(encoding="utf-8"))
+        names = {tuple(name) for name in kept["names"]}
+        return names if workspace._git_stdout(["rev-parse", head + "^1"], worktree) == kept["head"] else set()
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
+
+
+def _fetch(worktree, *branches):
+    """Fetch ``branches`` from ``origin``; a failure is a failed read."""
+    fetched = workspace._git(["fetch", "origin", *branches], worktree)
+    if fetched.returncode != 0:
+        sys.stderr.write(fetched.stderr)
+        raise _Unread("%s could not be fetched" % " and ".join(branches))
+
+
+def _late_checks(repo, number, root, expected, pr, facts):
+    """``(late, missing)``: the ``expected`` checks not registered when the facts were read, and those still not
+    registered after a bounded wait.
+
+    Checks register on a pushed head one by one, so a rollup holding only the fast ones can read ``green`` before the
+    slow ones exist. ``pr`` was read before the facts, so a check it lists at this head was in their rollup too. A late
+    check that appears during the wait still needs a fresh read, since the facts' ``ci.class`` never saw it."""
+    head = facts["pr"]["headRefOid"]
+
+    def absent(view):
+        return expected - _check_names(view["statusCheckRollup"]) if view["headRefOid"] == head else expected
+
+    late = missing = absent(pr)
+    if not late or facts["ci"]["class"] in ("pending", "red"):
+        return late, set()  # a running rollup still grows, and a red one is already decided
+    for _ in range(ci_rollup.EXPECT_CI_TRIES):
+        time.sleep(ci_rollup.EXPECT_CI_DELAY)
+        missing = absent(read_pr(repo, number, cwd=root))
+        if not missing:
+            break
+    return late, missing
+
+
+# ---------------------------------------------------------------------------
+# The route table
+# ---------------------------------------------------------------------------
+
+
+def _need(value, *keys):
+    """``value[key][key]…``, or :class:`_Unread` naming the path when a key is absent or anything on it is ``None``."""
+    for index, key in enumerate(keys):
+        value = value.get(key) if isinstance(value, dict) else None
+        if value is None:
+            raise _Unread(".".join(str(k) for k in keys[:index + 1]))
+    return value
+
+
+def _setup_detail(setup):
+    """What a failed ``<!-- worktree-setup -->`` run says of itself. Its output stays in the evidence file."""
+    failure = setup.get("first_failure") or {}
+    return "the worktree is open but its setup failed%s" % (
+        " at step %s: %s" % (failure.get("step"), failure["command"]) if failure.get("command") else "")
+
+
+def gating_threads(threads):
+    """The threads that hold an approval, by the evaluator's gating rule
+    (``skills/evaluator/references/review-threads.md`` §5)."""
+    return [
+        t for t in threads
+        if t["state"] != "accepted" and not t["replaced"] and not t["retired"]
+        and not (t["advisory"] and t["state"] in ("unreviewed", "superseded"))
+    ]
+
+
+def _thread_ref(thread):
+    return "F%d" % thread["f"] if thread.get("f") is not None else thread.get("url")
+
+
+def _security_open(security):
+    """The ``SEC-<n>`` ids that still hold the merge, and any line of the record no reader could parse."""
+    held = list(security["unparsed"])
+    for entry in security["entries"]:
+        if entry["disposition"] == "open":
+            held.append(entry["id"])
+        elif entry["disposition"] == "dismissed":
+            cited = entry["thread"]
+            if not (cited["confirmed"] is True if cited else security["dismissals_trusted"]):
+                held.append(entry["id"])
+    return held
+
+
+def _code_review_open(conversation, since):
+    """The ``code-review`` comments that found issues and postdate the approval, whoever posted them: the command posts
+    under whichever account ran it, a bot's included. One with no time counts as newer."""
+    return [c.get("url") for c in conversation
+            if (not c.get("createdAt") or c["createdAt"] >= since) and _CODE_REVIEW_RE.match(c.get("body") or "")]
+
+
+def uncovered_reasons(reasons, inputs, tip_missing):
+    """Why the approval does not cover a standard PR as it stands: ``[]`` when it does, else ``reasons`` unchanged.
+
+    ``reasons`` is ``facts.carry_forward.reasons`` and ``inputs`` the record's. An approval that recorded no issue or
+    plan (``Inputs: none``) always reads ``inputs-changed``, so without this exception it could never merge, and
+    neither could the next one. It covers the head it was given at, while the target's tip is in that head
+    (``tip_missing`` false, from the tip as ``git`` just fetched it), and no other head: it can never be carried. What
+    that gives up is noticing an issue edited or linked since. An approval that did record them keeps the plain rule.
+    Pure."""
+    if reasons in ([], ["same-head"]):
+        return []
+    if (inputs == carry_forward.NO_INPUTS and "same-head" in reasons and not tip_missing
+            and set(reasons) <= {"same-head", "no-inputs", "inputs-changed"}):
+        return []
+    return reasons
+
+
+def _live_gates(facts, record, conversation, flags, author_trusted):
+    """``[(reason, detail)]`` for every live gate that fails at this head: the evaluator's
+    ``skills/evaluator/references/base-update.md`` §4 "Still run at the new head" list. A missing fact raises
+    :class:`_Unread`."""
+    failed = []
+    moved = _need(facts, "carry_forward", "holds") if facts["pr_type"] != EPIC_INTEGRATION else False
+
+    threads = _need(facts, "review_threads")
+    if not _need(threads, "available") or _need(threads, "truncated"):
+        failed.append(("threads-unread", None))
+    else:
+        refs = [_thread_ref(t) for t in gating_threads(_need(threads, "threads"))]
+        if refs:
+            failed.append(("threads", ", ".join(refs)))
+        owed = [str(p["phase"]) for p in _need(facts, "highlights", "phases")
+                if p["thread"] is None and (not p["reviewed"] or p["retired"])]
+        if owed:
+            failed.append(("highlight-owed", "phase %s" % ", ".join(owed)))
+
+    _need(facts, "security", "entries")
+    held = _security_open(facts["security"])
+    if held:
+        failed.append(("security-open", ", ".join(held)))
+
+    blockers = ["#%s" % b.get("number") for listed in _need(facts, "blocked_by").values() for b in listed
+                if (b.get("state") or "OPEN").upper() == "OPEN"]
+    if blockers:
+        failed.append(("blocked-by", ", ".join(blockers)))
+
+    if "reviewDecision" not in _need(facts, "pr"):
+        raise _Unread("pr.reviewDecision")
+    if facts["pr"]["reviewDecision"] == "CHANGES_REQUESTED":
+        failed.append(("changes-requested", None))
+
+    open_reviews = _code_review_open(conversation, _need(record, "created_at"))
+    if open_reviews:
+        failed.append(("code-review-open", ", ".join(str(url) for url in open_reviews)))
+
+    if "design" not in facts:
+        raise _Unread("design")
+    if facts["design"] is not None:
+        check = _need(facts, "design", "check")
+        if check == "hold":
+            failed.append(("design-hold", None))
+        elif check == "run" and moved:
+            failed.append(("design-check-owed", None))
+
+    if moved:
+        if flags is None:
+            # They are read over the threads, so unread threads already say why.
+            if not any(reason == "threads-unread" for reason, _detail in failed):
+                raise _Unread("flags")
+        elif flags.get("unread"):
+            failed.append(("gate-unread", flags["unread"]))
+        elif flags["new"] or flags["untriaged"]:
+            failed.append(("new-flags", ", ".join(flags["new"] + flags["untriaged"])))
+        # A sensitive match puts the record on `full` rules, so a forced ask first seen here has already failed
+        # carry-forward (`rigor-raised`), and one seen before was asked on the evaluator's Approve card. Below `full`,
+        # one other thing puts a record on `full` rules and so hides which it was: an author who was not trusted, or not
+        # read, at the approval. The author is read now, so one trusted since then merges unasked: an accepted gap (#287).
+        policy = _need(facts, "config", "merge_policy").get(facts["pr_type"], "ask")
+        if (_need(facts, "config", "sensitive_paths", "forced_ask") and policy == "auto"
+                and _need(record, "rigor") != "full" and not author_trusted):
+            failed.append(("forced-ask", None))
+    return failed
+
+
+def derive_route(facts, *, pass_reason, record, conversation, flags, updates, unregistered, cache_green, tip_missing,
+                 author_trusted, late_checks=False, local_gate=None):
+    """``(step, outcome | None, [(reason, detail)])``: the route table, the first rule that matches deciding.
+
+    ``facts`` is ``prep_evaluator.assemble_facts``' block. The rest is what it does not carry: ``pass_reason`` from
+    :func:`read_pass_reason`; ``record`` from ``carry_forward.approved_record`` over ``conversation``, this read's PR
+    comments; ``flags`` from :func:`rerun_flags`, or ``{"unread": why}``, ``None`` unless the approval carried to a
+    moved head; the two counts; ``cache_green``, whether the evaluator's health cache reads all green at this head;
+    ``tip_missing``, whether the head lacks the target's tip as ``git`` just fetched it, since GitHub's compare can lag
+    the merge before this one; ``author_trusted``, from :func:`_author_trusted`; ``late_checks``, whether a check of the
+    head before the update was not registered yet (:func:`_late_checks`); ``local_gate``, the ``(result, head)`` the run
+    passed back.
+
+    Rules 3 and 4 come before the base update and CI, so a PR that cannot merge is never told to update or to wait for
+    CI. Reading its facts can still take one bounded wait for late checks (:func:`_late_checks`), before this table runs.
+    Every later check reads them again, so they hold at the head that merges. Pure."""
+    try:
+        return _derive(facts, pass_reason, record, conversation, flags, updates, unregistered, cache_green,
+                       tip_missing, author_trusted, late_checks, local_gate)
+    except _Unread as exc:
+        return "route", "leave", [("gate-unread", str(exc))]
+
+
+def _derive(facts, pass_reason, record, conversation, flags, updates, unregistered, cache_green, tip_missing,
+            author_trusted, late_checks, local_gate):
+    # 1. No longer open.
+    if _need(facts, "target", "state") != "OPEN":
+        return "gone", None, []
+    integration = _need(facts, "pr_type") == EPIC_INTEGRATION
+    head = _need(facts, "pr", "headRefOid")
+    ci = _need(facts, "ci", "class")
+    base_moved = _need(facts, "merge_guard", "base_moved") or tip_missing
+    runnable_checks = bool(_need(facts, "config", "static_checks"))  # the legacy block's list when only it is declared
+
+    # 2. The run cannot act on it. A setup that failed comes first: it can leave files behind, and `dirty-worktree` would
+    #    name the wrong remedy. With the base moved, an update would push a head nothing can check, whatever the
+    #    cache says of this one. A late check proves there is CI to wait for. An integration PR is never updated, so
+    #    rule 5 decides it.
+    setup = _need(facts, "workspace", "setup")
+    if not _need(facts, "workspace", "setup", "succeeded"):
+        return "pass-over", None, [("no-worktree", _setup_detail(setup))]
+    if pass_reason is not None:
+        return "pass-over", None, [(pass_reason, None)]
+    if base_moved and not integration and ci == "none" and not runnable_checks and not late_checks:
+        return "pass-over", None, [("no-checks", None)]
+
+    # 3. The approval does not cover this PR as it stands.
+    if _need(facts, "pr", "isDraft"):
+        return "route", "leave", [("draft", None)]
+    if record is None:
+        return "route", "leave", [("no-record", None)]
+    if integration:
+        if record["head"] != head:
+            return "route", "leave", [("head-moved", None)]
+    else:
+        inputs = _need(record, "inputs")
+        reasons = uncovered_reasons(_need(facts, "carry_forward", "reasons"), inputs, tip_missing)
+        if reasons:
+            unrecorded = {"inputs-changed": _NO_INPUTS_DETAIL} if inputs == carry_forward.NO_INPUTS else {}
+            return "route", "leave", [(reason, unrecorded.get(reason)) for reason in reasons]
+
+    # 4. The live gates.
+    failed = _live_gates(facts, record, conversation, flags, author_trusted)
+    if failed:
+        return "route", "leave", failed
+
+    # 5. The base.
+    if base_moved:
+        if integration:
+            return "route", "eject", [("base-moved", None)]
+        if updates >= BASE_UPDATE_BOUND:
+            return "route", "leave", [("update-bound", None)]
+        return "update", None, []
+
+    # 6. CI on this head, or the local gate where there is none.
+    if ci == "red":
+        return "route", "eject", [("ci-red", ", ".join(facts["ci"].get("fail_checks") or []) or None)]
+    if ci == "pending" or late_checks:
+        if unregistered >= UNREGISTERED_BOUND:
+            return "route", "leave", [("ci-not-registered", None)]
+        return "wait-ci", None, []
+    if ci == "none":
+        result = local_gate[0] if local_gate is not None and local_gate[1] == head else None
+        if result == "fail":
+            return "route", "eject", [("local-gate-red", None)]
+        if result != "pass" and not cache_green:
+            return ("local-gate", None, []) if runnable_checks else ("pass-over", None, [("no-checks", None)])
+    elif ci != "green":
+        raise _Unread("ci.class")
+
+    # 7. What GitHub says of the merge itself.
+    state = _need(facts, "pr", "mergeStateStatus")
+    if state == "DIRTY":
+        return "route", "eject", [("conflict", None)]
+    if state == "BLOCKED":
+        return "route", "leave", [("blocked", None)]
+
+    # 8. Every rule passed.
+    return "route", "ask" if integration else "merge", []
+
+
+# ---------------------------------------------------------------------------
+# check
+# ---------------------------------------------------------------------------
+
+
+def _plan_texts(facts):
+    """``(plan text | None, [record texts])`` as the evaluator's assess call takes them (its
+    ``references/review-threads.md`` §1): the first closing issue's plan, then its legacy records and every other
+    closing issue's plan."""
+    plans = [facts["plans"].get(str(issue.get("number"))) or {} for issue in facts["pr"]["closingIssuesReferences"]]
+    plans = [plan for plan in plans if plan.get("present") and not plan.get("ambiguous") and plan.get("body_path")]
+    if not plans:
+        return None, []
+    paths = [(plans[0].get("shipped") or {}).get("body_path")] + [plan["body_path"] for plan in plans[1:]]
+    return (Path(plans[0]["body_path"]).read_text(encoding="utf-8"),
+            [Path(path).read_text(encoding="utf-8") for path in paths if path])
+
+
+def rerun_flags(facts, folder):
+    """``{"new", "untriaged"}`` at a head the approval carried to: the keys of every review thread the evaluator would
+    now post, and the out-of-plan files no carried triage covers. It runs the evaluator's own steps over the judgment,
+    triage and plan-threads files the record carried, and posts nothing. An unread diff raises :class:`_Unread`."""
+    root, head = facts["workspace"]["path"], facts["merge_guard"]["gated_head"]
+    level = "full" if facts["rigor"]["full_rules"] else facts["rigor"]["level"]
+    carried = facts["carry_forward"]["carried"]
+    plan_text, records = _plan_texts(facts)
+    judgment = None
+    if plan_text is not None and carried["blast-radius-judgment"]:
+        judgment = Path(carried["blast-radius-judgment"]).read_text(encoding="utf-8")
+    try:
+        phases = parse.parse_phases(plan_text) if plan_text is not None else []
+    except parse._PhasesMalformed:
+        phases = []  # `build_assess` counts every phase of such a plan as undeclared
+    assess, _notices, _decision = blast_radius.build_assess(
+        root, plan_text, phases[-1]["number"] if phases else 1, True, base_ref=facts["pr"]["baseRefName"],
+        records=records, judgment=judgment, rigor_level=level,
+    )
+    folder.mkdir(parents=True, exist_ok=True)
+    assess_path = folder / "assess.json"
+    _write_json(assess_path, assess)
+    body_path = facts["design_departures"]["body_path"]
+    trusted = facts["out_of_plan"]["reasons_trusted"]
+    triage = carried["out-of-plan-triage"]
+    untriaged = []
+    if assess["steps"]["out_of_plan_triage"] and not triage:
+        narrowed, _notices = review_threads.run_narrow(root, str(assess_path), head, body_path, trusted, str(folder))
+        untriaged = narrowed["remaining"]
+    result, _notices = review_threads.run_flags(
+        root, body_path, str(assess_path), facts["review_threads"]["threads_path"], facts["pr"]["baseRefName"], head,
+        str(folder), plan_threads=carried["plan-threads"], triage=triage, reasons_trusted=trusted, rigor_level=level,
+    )
+    if not result.get("diff_available"):
+        raise _Unread("the gated diff")
+    return {"new": [key for thread in result["new"] for key in thread["flags"]], "untriaged": untriaged}
+
+
+def _cache_green(facts):
+    """Whether the health cache says every check passed at this head. "local-green over red CI" does not count."""
+    if not facts["health_cache"]["hit"]:
+        return False
+    lines = (read_section(facts["sections"], "marker_comment") or "").splitlines()
+    return len(lines) > 1 and _ALL_GREEN in lines[1]
+
+
+def _association(repo, number, root):
+    """The PR author's association, read twice before it counts as unread (``None``)."""
+    return (prep_evaluator._fetch_pr_author_association(repo, number, root)
+            or prep_evaluator._fetch_pr_author_association(repo, number, root))
+
+
+def _author_trusted(facts, repo, number, root):
+    """Whether the PR's author is this account or a trusted one, for the forced-ask gate alone.
+
+    The evaluator's assembly skips the association once a sensitive match has set ``full_rules``, which is when that
+    gate needs it. So a missing one is read here, only on a forced ask and once more on a failure; still unread is not
+    trusted."""
+    if facts["self_review"]:
+        return True
+    association = facts["pr"]["author_association"]
+    # No declaration is read on a PR that merged or closed since this check began.
+    if association is None and (facts["config"]["sensitive_paths"] or {}).get("forced_ask"):
+        association = _association(repo, number, root)
+    return trust.is_trusted(association)
+
+
+def _read_twice(read, errors_path):
+    """``(read(), None)``, or ``(None, why)`` when it failed twice, with both failures' stderr at ``errors_path``. A
+    :class:`_Decision` passes through."""
+    log = io.StringIO()
+    why = None
+    for _ in range(2):
+        try:
+            with contextlib.redirect_stderr(log):
+                return read(), None
+        except _Unread as exc:
+            why = str(exc)
+        except _READ_FAILURES as exc:
+            why = "a read failed (%s)" % type(exc).__name__
+            log.write("%s: %s\n" % (type(exc).__name__, exc))
+    atomic.write_text(errors_path, log.getvalue(), ".errors-")
+    return None, "%s; see %s" % (why, errors_path)
+
+
+# The notices by which the evaluator's assembly says a GitHub read failed and a strict value stands in for it.
+_DROPPED_READS = (review_threads.REVIEW_THREADS_UNAVAILABLE, review_threads.THREAD_PERMISSION_UNAVAILABLE,
+                  rigor.RIGOR_LABELS_UNREAD, prep_evaluator.PR_AUTHOR_ASSOCIATION_UNAVAILABLE)
+# How `sensitive_paths.changed_paths` words a failed fetch, in its own error and in the rigor block's notice. Its other
+# errors (a declaration no pattern can be read from, no merge base) read the same every time.
+_FETCH_FAILED = "git fetch origin "
+
+
+def _dropped_read(facts, notices):
+    """Whether ``facts`` hold a strict value only because a read failed that another try can clear. Pure."""
+    sensitive = facts["config"]["sensitive_paths"] or {}
+    return (any(notice.startswith(_DROPPED_READS) for notice in notices)
+            or any(notice.startswith(rigor.RIGOR_BLOCK_CHANGED) and _FETCH_FAILED in notice for notice in notices)
+            or (sensitive.get("error") or "").startswith(_FETCH_FAILED)
+            or "history-unreadable" in (facts["carry_forward"] or {}).get("reasons", ()))
+
+
+def _assemble(repo, number, root, worktree, folder, after_push, expect_ci):
+    """``(facts, notices, decision)`` from the evaluator's assembly, run once more, whole, for each of two failures that
+    come back as values: a ``WORKSPACE_MISMATCH`` naming the head this run just pushed (GitHub lagged past the bounded
+    wait), and facts holding a dropped read (:func:`_dropped_read`). A second drop is returned as it is, so its own gate
+    names it. Each has its own try, since a mismatch comes back before the other reads are made."""
+    retried = set()
+    while True:
+        facts, notices, decision = prep_evaluator.assemble_facts(
+            str(number), repo, root=root, scratch_dir=str(folder), cwd=worktree, after_push=after_push,
+            expect_ci=expect_ci,
+        )
+        again = None
+        if decision is None:
+            if _dropped_read(facts, notices):
+                again = "dropped"
+        elif decision["code"] == AUTH_REQUIRED:
+            raise _Decision(decision)
+        elif (after_push is not None and decision["code"] == WORKSPACE_MISMATCH
+              and decision["context"].get("head_sha") == after_push):
+            again = "lagged"
+        if again is None or again in retried:
+            return facts, notices, decision
+        retried.add(again)
+
+
+def _record_fact(record):
+    """What rewriting the record as a COMMENT needs, or ``None`` with no counted APPROVE to void."""
+    if record is None or record["verdict"] != "APPROVE":
+        return None
+    return {key: record[key] for key in ("comment_id", "url", "head", "rigor", "full_rules")}
+
+
+def _merge_fact(record, merge_config, folder, pr_body=None):
+    """How to merge: the recorded strategy, with the squash subject and body as files, so neither reaches a shell
+    line. ``pr_body``, given on an ``ask``, is staged at ``pr_body_path``: the operator may squash a PR whose record says
+    otherwise, and that squash body is written from it."""
+    fact = {"strategy": record["merge"]["strategy"], "subject_path": None, "body_path": None, "pr_body_path": None,
+            "delete_branch": merge_config.get("delete_branch_on_merge") is False}
+    if fact["strategy"] == "squash":
+        for key, name, text in (("subject_path", "squash-subject.txt", record["merge"]["subject"] + "\n"),
+                                ("body_path", "squash-body.md", record["merge"]["body"])):
+            atomic.write_text(folder / name, text, ".squash-")
+            fact[key] = str(folder / name)
+    if pr_body is not None:
+        atomic.write_text(folder / "pr-body.md", pr_body, ".pr-body-")
+        fact["pr_body_path"] = str(folder / "pr-body.md")
+    return fact
+
+
+def _gate_fact(facts):
+    """What the ``local-gate`` step runs: the declared static checks in order, and what test selection takes.
+    ``test_target`` is ``None`` with no such block, and beside the legacy block, whose flat list is the whole gate."""
+    config = facts["config"]
+    labels = facts["target"]["labels"]
+    return {
+        "static_checks": config["static_checks"],
+        # Checks with no static-checks block are the legacy block's.
+        "test_target": config["test_target_raw"] if config["static_checks_present"] else None,
+        "escalation_label": next((label for label in labels if label in config["escalation_labels"]), None),
+        "pr_type": facts["pr_type"],
+    }
+
+
+def _answer(number, step, outcome=None, reasons=(), **extra):
+    """The one answer shape. ``reasons`` are the closed-set names; ``details`` says what each one found. ``record`` is
+    the approval a ``leave`` or ``eject`` rewrites; with ``record_read`` false this call did not read it, and the PR's
+    own queue entry holds the one to rewrite, so only ``record_read`` true makes a null ``record`` mean there is none.
+    ``issues`` are the closing issues in this repo; ``gate`` is :func:`_gate_fact`'s, at ``local-gate`` alone."""
+    answer = {
+        "pr": number, "step": step, "outcome": outcome, "reasons": [reason for reason, _detail in reasons],
+        "details": {reason: detail for reason, detail in reasons if detail}, "state": None, "head": None, "base": None,
+        "issues": [], "ci": None, "gate": None, "worktree": None, "record": None, "record_read": False, "merge": None,
+        "evidence_path": None,
+    }
+    answer.update(extra)
+    return answer
+
+
+def _gone(pr, target):
+    """Whether ``pr`` has left this queue: merged, closed, or pointed at a branch whose lock this run does not hold."""
+    return pr["state"] != "OPEN" or pr["baseRefName"] != target
+
+
+def _pr_extra(pr, **extra):
+    issues = _in_this_repo(pr["closingIssuesReferences"] or [], pr["url"].rsplit("/pull/", 1)[0], [])
+    return dict({"state": pr["state"], "head": pr["headRefOid"], "base": pr["baseRefName"],
+                 "issues": [issue["number"] for issue in issues]}, **extra)
+
+
+def build_check(repo, number, target, token, root, folder, after_push=None, expect_ci=False, local_gate=None):
+    """The ``check`` payload and notices for one PR. Raises :class:`_Decision` on ``AUTH_REQUIRED``."""
+    errors = folder / "unread.txt"
+    pr, why = _read_twice(lambda: read_pr(repo, number, cwd=root), errors)
+    if pr is None:
+        return _answer(number, "route", "leave", [("gate-unread", why)]), []
+    if _gone(pr, target):
+        return _answer(number, "gone", **_pr_extra(pr)), []
+    # The worktree first: without a usable one there is nowhere to assemble the facts.
+    local, why = _read_twice(lambda: read_pass_reason(root, pr, after_push), errors)
+    if local is None:
+        return _answer(number, "route", "leave", [("gate-unread", why)], **_pr_extra(pr)), []
+    worktree, reason = local
+    if reason is not None:
+        return _answer(number, "pass-over", None, [(reason, None)], **_pr_extra(pr, worktree=worktree)), []
+
+    def gather():
+        facts, notices, decision = _assemble(repo, number, root, worktree, folder, after_push, expect_ci)
+        if decision is not None:
+            return {"decision": decision, "notices": notices}
+        conversation = load_thread(facts["sections"])
+        fresh = {"isCrossRepository": pr["isCrossRepository"], "headRefName": facts["pr"]["headRefName"],
+                 "headRefOid": facts["pr"]["headRefOid"], "reviewDecision": facts["pr"]["reviewDecision"]}
+        record = carry_forward.approved_record(conversation, facts["current_user"])
+        expected = _expected_checks(folder, worktree, facts["pr"]["headRefOid"])
+        if expected and record is not None and record["head"] == facts["pr"]["headRefOid"]:
+            # The evaluator judged this head's CI whole, so the list it inherited is spent. Removed and not just
+            # skipped: the next update would pass it on, and a check the base dropped would be owed for good.
+            (folder / "checks.json").unlink(missing_ok=True)
+            expected = set()
+        _fetch(worktree, target)
+        tip = workspace._git_stdout(["rev-parse", "refs/remotes/origin/%s" % target], worktree)
+        late, missing = _late_checks(repo, number, root, expected, pr, facts)
+        return {
+            "decision": None, "facts": facts, "notices": notices, "conversation": conversation,
+            "counted": carry_forward.find_record(conversation, facts["current_user"])[0],
+            "record": record,
+            "pass_reason": read_pass_reason(root, fresh)[1],
+            "tip_missing": workspace.contains_commit(worktree, tip) is not True,
+            "late": bool(late), "missing": bool(missing) or any(
+                notice.startswith(ci_rollup.CI_NOT_REGISTERED) for notice in notices),
+            "cache_green": _cache_green(facts),
+        }
+
+    read, why = _read_twice(gather, errors)
+    extra = _pr_extra(pr, worktree=worktree)
+    if read is None:
+        return _answer(number, "route", "leave", [("gate-unread", why)], **extra), []
+    if read["decision"] is not None:
+        code = read["decision"]["code"]
+        if code == WORKSPACE_MISMATCH:
+            return _answer(number, "pass-over", None, [("stale-worktree", None)], **extra), read["notices"]
+        detail = "%s: %s" % (code, read["decision"]["summary"])
+        return _answer(number, "route", "leave", [("gate-unread", detail)], **extra), read["notices"]
+
+    facts, record = read["facts"], read["record"]
+    head = facts["pr"]["headRefOid"]
+    # Read apart from the facts: a failure here is one failed gate, and an earlier rule may still decide.
+    flags = None
+    if (facts["carry_forward"] or {}).get("holds") and facts["review_threads"].get("threads_path"):
+        flags, why = _read_twice(lambda: rerun_flags(facts, folder / "flags"), errors)
+        flags = flags or {"unread": why}
+    evidence = folder / "check.json"
+    _write_json(evidence, {"facts": facts, "notices": read["notices"], "flags": flags})
+    extra.update(state=facts["target"]["state"], head=head, base=facts["pr"]["baseRefName"],
+                 ci=facts["ci"]["class"], record=_record_fact(read["counted"]), record_read=True,
+                 evidence_path=str(evidence))
+    if facts["target"]["state"] == "OPEN" and facts["pr"]["baseRefName"] != target:
+        return _answer(number, "gone", **extra), read["notices"]
+    state = _count_unregistered(folder, token, head, read["missing"])
+    step, outcome, reasons = derive_route(
+        facts, pass_reason=read["pass_reason"], record=record, conversation=read["conversation"], flags=flags,
+        updates=state["updates"], unregistered=state["unregistered"], cache_green=read["cache_green"],
+        tip_missing=read["tip_missing"], author_trusted=_author_trusted(facts, repo, number, root),
+        late_checks=read["late"], local_gate=local_gate,
+    )
+    if outcome in ("merge", "ask"):
+        extra["merge"] = _merge_fact(record, facts["merge_config"], folder,
+                                     (pr["body"] or "") if outcome == "ask" else None)
+    if step == "local-gate":
+        extra["gate"] = _gate_fact(facts)
+    return _answer(number, step, outcome, reasons, **extra), read["notices"]
+
+
+# ---------------------------------------------------------------------------
+# update
+# ---------------------------------------------------------------------------
+
+
+def build_update(repo, number, target, token, root, folder):
+    """The ``update`` payload: :func:`_answer`'s shape plus ``result`` and ``after``.
+
+    ``result`` is ``pushed`` (``after`` is the new head, which the next ``check`` takes as ``--after-push``) or
+    ``already-current``, each with a ``None`` ``step``: run ``check`` again. ``conflict`` ejects the PR, its files in
+    ``details``; anything ``sync-base`` refused, or failed at twice, is ``refused`` and leaves the queue. Every run that reaches
+    ``sync-base`` counts towards :data:`BASE_UPDATE_BOUND`, whatever came of it."""
+    errors = folder / "unread.txt"
+
+    def answer(step, outcome=None, reasons=(), result=None, after=None, **extra):
+        return dict(_answer(number, step, outcome, reasons, **extra), result=result, after=after)
+
+    pr, why = _read_twice(lambda: read_pr(repo, number, cwd=root), errors)
+    if pr is None:
+        return answer("route", "leave", [("gate-unread", why)])
+    if _gone(pr, target):
+        return answer("gone", **_pr_extra(pr))
+    if prep_evaluator._EPIC_BRANCH_RE.match(pr["headRefName"]):
+        sys.stderr.write("merge_route.py: error: #%d is an epic-integration PR; its base is never brought in\n"
+                         % number)
+        sys.exit(2)
+    local, why = _read_twice(lambda: read_pass_reason(root, pr), errors)
+    if local is None:
+        return answer("route", "leave", [("gate-unread", why)], **_pr_extra(pr))
+    worktree, reason = local
+    extra = _pr_extra(pr, worktree=worktree)
+    if reason is not None:
+        return answer("pass-over", None, [(reason, None)], **extra)
+    state = _read_state(folder, token)
+    if state["updates"] >= BASE_UPDATE_BOUND:
+        return answer("route", "leave", [("update-bound", None)], **extra)
+    checks = folder / "checks.json"
+
+    def before():
+        # Fetched here first: a target that cannot be reached costs no count.
+        _fetch(worktree, pr["headRefName"], target)
+        return (_expected_checks(folder, worktree, pr["headRefOid"]),
+                checks.read_text(encoding="utf-8") if checks.exists() else None)
+
+    read, why = _read_twice(before, errors)
+    if read is None:
+        return answer("route", "leave", [("update-refused", why)], "refused", **extra)
+    expected, earlier = read
+    state["updates"] += 1
+    _write_json(folder / "state.json", state)
+    names = _check_names(pr["statusCheckRollup"]) | expected
+    moved = False
+    try:
+        # Before the push, so that a run that dies after it leaves the list behind.
+        _write_json(checks, {"head": pr["headRefOid"], "names": sorted(names, key=str)})
+        failed = None
+        for _ in range(2):
+            log = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(log):
+                    payload, _notices, decision = workspace._build_sync_base(root, pr["headRefName"], target)
+                break
+            except _READ_FAILURES as exc:
+                failed = log.getvalue().strip() or str(exc)
+        else:
+            return answer("route", "leave", [("update-refused", failed)], "refused", **extra)
+        if decision is not None:
+            said = "; ".join(filter(None, [decision["summary"], failed]))
+            return answer("route", "leave", [("update-refused", said)], "refused", **extra)
+        sync = payload["sync_base"]
+        if sync["conflict"]:
+            return answer("route", "eject", [("conflict", ", ".join(sync["conflict"]["files"]))], "conflict", **extra)
+        # The head and not `pushed`: every hard exit is safe to repeat, since `sync-base` tests the worktree against the
+        # PR's fetched head before it merges, but a push that landed under a failed first try then reads as current.
+        moved = sync["after"] != pr["headRefOid"]
+        if moved:
+            return answer(None, result="pushed", after=sync["after"], **extra)
+        if sync["already_current"]:
+            return answer(None, result="already-current", **extra)
+        return answer("route", "leave", [("update-refused", sync["push_error"])], "refused", **extra)
+    finally:
+        # The head did not move, so what it owes is still what the update that made it recorded.
+        if not moved:
+            if earlier is None:
+                checks.unlink(missing_ok=True)
+            else:
+                atomic.write_text(checks, earlier, ".checks-")
+
+
+# ---------------------------------------------------------------------------
+# post-merge
+# ---------------------------------------------------------------------------
+
+
+def _in_this_repo(nodes, home, notices):
+    """The ``nodes`` (closing references or sub-issues) that are issues of the repository at ``home``, its web URL.
+    Either can name an issue elsewhere, whose number is a different issue here: each of those is a notice."""
+    local = []
+    for node in nodes:
+        if node.get("url") == "%s/issues/%s" % (home, node["number"]):
+            local.append(node)
+        else:
+            notices.append("SLICES_ELSEWHERE: %s is in another repository, where this run closes nothing"
+                           % (node.get("url") or "#%s" % node["number"]))
+    return local
+
+
+def _open_slices(repo, home, issues, folder, notices):
+    """The open sub-issues of each non-epic closing issue: its deliverable slices, which GitHub's auto-close misses."""
+    slices = []
+    for issue in issues:
+        number = issue["number"]
+        code, envelope = gh_gather.run(str(number), repo, scratch_dir=str(folder),
+                                       stream=prep_evaluator._DiscardStream())
+        if envelope is not None and envelope.get("status") == "needs_decision":
+            if envelope["decision"]["code"] == AUTH_REQUIRED:
+                raise _Decision(envelope["decision"])
+            notices.append("SLICES_UNREAD: #%s: %s" % (number, envelope["decision"]["summary"]))
+            continue
+        if code != 0:
+            notices.append("SLICES_UNREAD: #%s could not be read; close its open sub-issues by hand" % number)
+            continue
+        if not envelope["subissues_available"]:
+            notices.append("SLICES_UNREAD: this host serves no sub-issues, so none of #%s's was closed" % number)
+        if branching.detect_type([label["name"] for label in envelope["labels"]], envelope["title"]) == "epic":
+            continue
+        still_open = [s for s in envelope["sub_issues"] if (s.get("state") or "").upper() == "OPEN"]
+        slices += [{"number": s["number"], "title": s.get("title"), "parent": number}
+                   for s in _in_this_repo(still_open, home, notices)]
+    return slices
+
+
+def _unfiled_polish(body, covers):
+    """The ledger's ``file`` entries no ``Filed:`` line covers, one group per recorded ``group:``. An entry with none
+    is a group of its own, since nothing says which others it belongs with."""
+    filed = {ledger_id for ids in covers.values() for ledger_id in ids}
+    groups = {}
+    for entry in parse.scan_polish(body)["entries"]:
+        if entry["disposition"] != "file" or entry["id"] in filed:
+            continue
+        named = _GROUP_RE.search(entry["note"] or "")
+        name = named.group(1) if named else None
+        group = groups.setdefault(name or entry["id"], {"group": name, "entries": []})
+        group["entries"].append({key: entry[key] for key in ("id", "item", "anchor", "note")})
+    return list(groups.values())
+
+
+def build_post_merge(repo, number, target, root, folder):
+    """What PR ``number`` still owes once merged into ``target``: ``(payload, notices)``, every payload with the same keys.
+    ``merged`` false, with nothing owed, on a PR that is not, and ``None``, with a ``POST_MERGE_UNREAD`` notice, when it
+    could not be read: the merge may already have happened, so the caller asks again rather than stopping. ``trusted`` is
+    whether its slices may be closed and its findings filed, both being the author's own text: this account's PR, or a trusted author's. ``worktree`` is ``None`` when
+    there is none, or with a ``WORKTREE_UNREAD`` notice. Raises :class:`_Decision` on ``AUTH_REQUIRED``."""
+    payload = {"pr": number, "url": None, "state": None, "base": None, "merged": None, "merge_commit": None, "issues": [],
+               "slices": [], "to_file": [], "polish_groups": [], "trusted": False, "branch": None, "worktree": None,
+               "body_path": None}
+    errors = folder / "unread.txt"
+
+    def read():
+        return read_pr(repo, number, cwd=root), prep_evaluator._fetch_current_user(root)
+
+    owed, why = _read_twice(read, errors)
+    if owed is None:
+        return payload, ["POST_MERGE_UNREAD: #%d: %s" % (number, why)]
+    pr, (viewer, decision) = owed
+    if decision is not None:
+        raise _Decision(decision)
+    merged = pr["state"] == "MERGED" and pr["baseRefName"] == target
+    payload.update(url=pr["url"], state=pr["state"], base=pr["baseRefName"], merged=merged,
+                   merge_commit=(pr["mergeCommit"] or {}).get("oid"), branch=pr["headRefName"])
+    notices = []
+    if not merged:
+        return payload, notices
+    trusted = (pr["author"] or {}).get("login") == viewer
+    if not trusted:
+        association = _association(repo, number, root)
+        trusted = trust.is_trusted(association)
+        if association is None:
+            notices.append(prep_evaluator.PR_AUTHOR_ASSOCIATION_UNAVAILABLE)
+    body = pr["body"] or ""
+    body_path = folder / "pr-body.md"
+    atomic.write_text(body_path, body, ".pr-body-")
+    follow_ups = parse.scan_follow_ups(body, repo)
+    if not pr["isCrossRepository"]:
+        branches, why = _read_twice(lambda: workspace.list_work_branches(root), errors)
+        if branches is None:
+            notices.append("WORKTREE_UNREAD: #%d: %s" % (number, why))
+        elif pr["headRefName"] in branches:
+            payload["worktree"] = str(workspace._work_path(root, pr["headRefName"]))
+    # The PR's own URL, not the `repo` argument, whose spelling can differ from GitHub's.
+    home = pr["url"].rsplit("/pull/", 1)[0]
+    issues = _in_this_repo(pr["closingIssuesReferences"] or [], home, notices)
+    payload.update(
+        issues=[issue["number"] for issue in issues], slices=_open_slices(repo, home, issues, folder, notices),
+        to_file=follow_ups["to_file"], polish_groups=_unfiled_polish(body, follow_ups["covers"]), trusted=trusted,
+        body_path=str(body_path),
+    )
+    return payload, notices
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def repo_arg(text):
+    if not _REPO_RE.match(text):
+        raise argparse.ArgumentTypeError("expected <owner>/<name>, got %r" % text)
+    return text
+
+
+def pr_arg(text):
+    if not re.fullmatch(r"[1-9][0-9]*", text):
+        raise argparse.ArgumentTypeError("expected a PR number, got %r" % text)
+    return int(text)
+
+
+def _sha_arg(text):
+    if not _SHA_RE.match(text):
+        raise argparse.ArgumentTypeError("expected a full 40-character lowercase hex SHA, got %r" % text)
+    return text
+
+
+def _local_gate_arg(text):
+    match = _LOCAL_GATE_RE.match(text)
+    if not match:
+        raise argparse.ArgumentTypeError("expected pass@<40-hex head> or fail@<40-hex head>, got %r" % text)
+    return match.group(1), match.group(2)
+
+
+def _parser():
+    parser = argparse.ArgumentParser(prog="merge_route.py", description=__doc__.split("\n\n")[0])
+    sub = parser.add_subparsers(dest="subcommand", required=True)
+    for name in ("check", "update", "post-merge", "release"):
+        command = sub.add_parser(name)
+        command.add_argument("repo", type=repo_arg, help="owner/repo")
+        if name != "release":
+            command.add_argument("pr", type=pr_arg, help="PR number")
+            command.add_argument("--scratch-dir", required=True, help="the prep's scratch dir")
+            command.add_argument("--root", default=".", help="any checkout of the repo (default: this one)")
+        command.add_argument("--target", required=True, help="the target branch the run holds")
+        command.add_argument("--token", required=True, help="the prep's lock.token")
+        command.add_argument("--lock-dir", default=None, help="the lock directory (default: a per-user /tmp one)")
+        if name == "check":
+            command.add_argument("--after-push", type=_sha_arg, default=None, help="the head `update` just pushed")
+            command.add_argument("--expect-ci", action="store_true",
+                                 help="checks should register on this head: its CI was not `none` before the update")
+            command.add_argument("--local-gate", type=_local_gate_arg, default=None, metavar="pass|fail@HEAD",
+                                 help="the local gate's result, and the head it ran at")
+    return parser
+
+
+def _refused(args, held):
+    """Whether ``held`` says this run does not hold the target, once the ``TARGET_LOCKED`` decision is emitted."""
+    if held["reason"] == "unreadable":
+        lock_unreadable(args.repo, args.target, args.lock_dir)
+    if not held["ok"]:
+        emit_needs_decision(locked_decision(args.target, held["holder"]))
+    return not held["ok"]
+
+
+def main(argv):
+    args = _parser().parse_args(argv)
+    if args.subcommand == "release":
+        held = merger_lock.release(args.repo, args.target, args.token, args.lock_dir)
+    else:
+        held = merger_lock.note_pr(args.repo, args.target, args.token, args.pr, args.lock_dir)
+    if _refused(args, held):
+        return EXIT_OK
+    if args.subcommand == "release":
+        emit_ok(payload={"target": args.target, "released": True})
+        return EXIT_OK
+    root = str(workspace._resolve_main_root(args.root))
+    trusted_dir(args.scratch_dir)
+    folder = trusted_dir(Path(args.scratch_dir) / ("pr-%d" % args.pr))
+    notices = []
+    try:
+        if args.subcommand == "check":
+            payload, notices = build_check(args.repo, args.pr, args.target, args.token, root, folder,
+                                           after_push=args.after_push, expect_ci=args.expect_ci,
+                                           local_gate=args.local_gate)
+        elif args.subcommand == "update":
+            payload = build_update(args.repo, args.pr, args.target, args.token, root, folder)
+        else:
+            payload, notices = build_post_merge(args.repo, args.pr, args.target, root, folder)
+    except _Decision as exc:
+        emit_needs_decision(exc.decision)
+        return EXIT_OK
+    if _refused(args, merger_lock.holds(args.repo, args.target, args.token, args.lock_dir)):
+        return EXIT_OK
+    emit_ok(payload=payload, notices=notices)
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

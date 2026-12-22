@@ -8,7 +8,7 @@ Read with [`coordinate-spine.md`](coordinate-spine.md); this file is only an epi
 needs-slicing ─▶ needs-plan (the epic plan, in the root) ─▶ needs-workspace (the epic worktree)
    ─▶ stories (each its own entry, at once as the gates allow): needs-plan (in the epic worktree)
         ─▶ needs-workspace (its own) ─▶ resolving ─▶ pr-ready ─▶ merged-needs-close
-   ─▶ every story closed: epic-integration ─▶ pr-ready (the integration PR)
+   ─▶ every story closed: epic-integration ─▶ pr-ready (the integration PR: the evaluator, then the merger)
    ─▶ merged-needs-close (the epic worktree) ─▶ terminal
 ```
 
@@ -33,7 +33,7 @@ Prep derives every arrow; this is for telling the operator where the run is, nev
   delivery-log entry and closes the story. Verify the merge (spine §2); once its session has ended,
   the routine close releases the story's worktree (spine §4), then whatever the gates now allow.
 - **Integration** (`epic-integration`): every story closed, the resolver's epic route updates the
-  integration PR and marks it ready, in the epic worktree (a draft until then, not a stage of its own).
+  integration PR and marks it ready, in the epic worktree (a draft until then, not a stage of its own). Once its evaluator approves it, `next` is the merger from the project root (#287, spine §6), which asks how to merge it on its own card. A base that moved first sends it back to draft, so the stage is `epic-integration` again.
 
 ## 3. Terminal
 

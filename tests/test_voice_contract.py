@@ -33,6 +33,7 @@ OUTPUT_CONTRACTS = (
     "coordinator/SKILL.md",
     "review-report/SKILL.md",
     "review/SKILL.md",
+    "merger/SKILL.md",
     "evaluator/playbooks/evaluate-spine.md",
 )
 
@@ -231,7 +232,7 @@ class TheVoiceReachesEveryMessageTests(unittest.TestCase):
     def test_every_router_carries_the_clause(self):
         routers = sorted(SKILLS.glob("*/SKILL.md"))
         # A new skill without the clause fails here rather than slipping past a fixed list.
-        self.assertEqual(len(routers), 17, [p.parent.name for p in routers])
+        self.assertEqual(len(routers), 18, [p.parent.name for p in routers])
         for path in routers:
             with self.subTest(skill=path.parent.name):
                 self.assertRegex(_flat(path.read_text(encoding="utf-8")), self.CLAUSE_LINK)

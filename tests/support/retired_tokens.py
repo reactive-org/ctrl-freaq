@@ -97,6 +97,7 @@ LIVE_SKILL_NAMES = (
     "doc-reviewer",
     "drafter",
     "evaluator",
+    "merger",
     "planner",
     "question-resolver",
     "question-sweep",

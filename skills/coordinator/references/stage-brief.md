@@ -89,3 +89,36 @@ How to report — a coordinator session is driving this run, and the operator is
 Scope
 - Start no session, and never answer a stage's card: every one is the operator's.
 ```
+
+## The merger brief
+
+An approved PR into the default branch is the merger's (`coordinate-spine.md` §6, #287): a standalone tool, no
+stage, so it gets this brief instead. `<<command>>` is `next.command` (`/ctrl-freaq:merger #<PR>`, a PR number),
+`<<folder>>` is `next.folder`, the project root, `<<number>>` the issue this run drives, and `<<approval>>` one line on
+where the approval came from: the evaluator session, or "approved before this run".
+
+```
+You are the merger, started from a coordinated pipeline run. Run `<<command>>` — exactly that skill and
+argument — in this folder: <<folder>>
+
+Background
+- This is the standalone merger tool, not a pipeline stage. The PR belongs to #<<number>>: <<approval>>.
+- Merge only the PR the command names, unless the operator names others on your own card.
+- Operator decisions that bind this run: <<each one verbatim, or "none">>.
+
+How to report — a coordinator session is driving this run, and the operator is watching it there
+- Send the coordinator one line when your prep finishes, when the PR's base is brought in, before you wait for CI,
+  and when the PR merges, leaves the queue or is passed over. Write each per <<voice_path>>. The coordinator's
+  address is the sender of the first message you receive — hold any update until that message arrives, then reply
+  to it.
+- Your cards are mirrored into the coordinator, where the operator may answer them. Follow "Relayed cards" in
+  <<contract_path>>: every card prints its brief before it and carries its compact core in its question, which opens
+  with "merger · #<<number>> · <step>" — and the brief, any block the card relies on, and the evidence for "more",
+  print in the same message as the card.
+- When you finish, send your plain summary to the coordinator verbatim, as one message: this tool writes no
+  `## Handoff`. If you stop early (a card left unanswered, an error), say so in one line, and whether the target
+  branch's lock was released.
+
+Scope
+- Start no session, open or close no worktree, and evaluate nothing: the coordinator offers what comes next.
+```

@@ -6,7 +6,8 @@ still undecided when the PR reaches it. Format, dispositions and ownership live 
 the resolver — re-check each claim at head, propose, group, the `Polish` card, record the answers — live
 in [`../../_shared/polish-triage.md`](../../_shared/polish-triage.md); this file is the evaluator's part.
 It runs **after the S5 verdict and before S7's post timing**, because under an `auto` merge policy an
-APPROVE posts and merges immediately — a ledger decided after that point could not stop the merge.
+APPROVE posts immediately, and its merge, here or in the merger, asks nothing about the ledger — one decided after that
+point could not stop it.
 
 This step is the **backstop**. The resolver's finalisation (`resolver/references/finalisation.md`)
 already decided every entry its final pass left, before the push — taking its own proposals unasked, each
@@ -62,7 +63,7 @@ but left unfixed (an **Accept current** on its stall card, an abort). Still pres
 forcing it with no card would leave no way to release it once priorities change — the operator may
 re-apply, file it instead, or drop it. Gone at head → `drop` with the note
 `resolved otherwise at <short-sha>`. Next, every `file` entry — decided on an earlier run whose verdict
-sent the PR back, or at the resolver's finalisation, so still unfiled (filing runs only after the merge),
+sent the PR back, or at the resolver's finalisation, so still unfiled (filing runs only after the merge, by the merger when it merges the PR),
 and a later commit may have fixed it: still true at head → keep it, not asked again; gone → `drop` with
 `resolved otherwise at <short-sha>`, named in the review. Next, every `drop` whose note leads
 `premise false at head` (read past a leading `auto: `, `polish-ledger.md` "Format") — a claim about the code,
@@ -129,7 +130,9 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py edit-pr-body <owner/repo> <PR> \
   "<facts.scratch>/pr-body-polish.md"
 ```
 
-Entries are never deleted (`polish-ledger.md` "Rules").
+Entries are never deleted (`polish-ledger.md` "Rules"). When the merger merges this PR and the verdict is still APPROVE,
+the same write carries the `To file:` lines (spine S5.5). A `file` entry gets no such line: the merger files it from the
+ledger, so a line would file it twice.
 
 ## 4. A confirmed `apply` — the soft-reject and its route
 

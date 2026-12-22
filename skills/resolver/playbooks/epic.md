@@ -171,7 +171,7 @@ names what's left.
 
 ## S5 — Epic body-tick close-out (after the integration PR merges)
 
-This runs only when the integration PR has merged (the evaluator merges it; on a resolver-driven close
+This runs only when the integration PR has merged (the merger merges it, once the evaluator approved it; on a resolver-driven close
 after merge, do the housekeeping GitHub doesn't auto-fire). Re-fetch the epic body and flip every
 `- [ ]` → `- [x]` in `## Definition of done` — plus, on a legacy epic that still carries a
 `## Stories` checklist, in that section too (a native story set needs no tick: GitHub recomputes the

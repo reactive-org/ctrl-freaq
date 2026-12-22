@@ -1134,6 +1134,12 @@ class PrTypeDetectionTests(PrepEvaluatorSandboxTestCase):
         envelope = self._envelope(fixture_case="prep_evaluator_happy_standard")
         self.assertEqual(envelope["pr_type"], "standard")
         self.assertEqual(envelope["suggested_playbook"], "standard.md")
+        self.assertEqual(envelope["merged_by"], "merger")
+
+    def test_merged_by_is_reported_on_a_refresh_too(self):
+        # The CI join and S7-gate both read it from a refresh.
+        envelope = self._envelope(extra_args=["--refresh"], ambient=False)
+        self.assertEqual(envelope["merged_by"], "merger")
 
     def test_story_when_base_matches_epic_branch_pattern(self):
         _git(["fetch", "origin"], self.root)
@@ -1142,12 +1148,14 @@ class PrTypeDetectionTests(PrepEvaluatorSandboxTestCase):
         envelope = self._envelope(fixture_case="prep_evaluator_story_type")
         self.assertEqual(envelope["pr_type"], "story")
         self.assertEqual(envelope["suggested_playbook"], "story.md")
+        self.assertEqual(envelope["merged_by"], "evaluator")
         self.assertEqual(envelope["workspace"]["base_ref"], "epic/42-journal")
 
     def test_epic_integration_when_head_matches_epic_pattern_and_base_is_main(self):
         envelope = self._envelope(fixture_case="prep_evaluator_epic_integration_type")
         self.assertEqual(envelope["pr_type"], "epic-integration")
         self.assertEqual(envelope["suggested_playbook"], "epic-integration.md")
+        self.assertEqual(envelope["merged_by"], "merger")
         # the WORKSPACE ensured is still on the PR's own head branch (epic/42-journal), never on
         # main — an epic-integration PR's diff is reviewed on its own branch like any other.
         self.assertEqual(envelope["workspace"]["branch"], "epic/42-journal")
@@ -1565,10 +1573,13 @@ class MergeGuardTests(PrepEvaluatorSandboxTestCase):
         self.assertFalse(guard["head_moved"])
         self.assertEqual(guard["skip_reason"], "base-moved")
         self.assertEqual(guard["base"]["behind_by"], 2)
-        line = [a for a in envelope["attention"] if "base-moved" in a]
+        # #287: a standard PR into the default branch is the merger's to bring up to date.
+        line = [a for a in envelope["attention"] if "2 commit" in a]
         self.assertEqual(len(line), 1, envelope["attention"])
         self.assertIn("main", line[0])
-        self.assertIn("2 commit", line[0])
+        self.assertIn("the evaluation brings it in at its opening, and after that the merger does", line[0])
+        story = prep_evaluator._build_attention(None, {}, None, guard)
+        self.assertIn("will skip as base-moved until the branch is updated and re-gated", story[0])
 
     def test_a_failed_compare_fails_closed_with_no_envelope(self):
         result = self._failed_run("prep_evaluator_compare_failed")
@@ -1584,6 +1595,76 @@ class MergeGuardTests(PrepEvaluatorSandboxTestCase):
         envelope_asserts.assert_full_envelope_conformance(envelope)
         self.assertEqual(envelope["status"], "needs_decision")
         self.assertEqual(envelope["decision"]["code"], "AUTH_REQUIRED")
+
+
+class AssembleFactsTests(PrepEvaluatorSandboxTestCase):
+    """#287: `assemble_facts` is `build_facts` without the emit, for a caller that composes the prep in-process."""
+
+    DECISION = {"code": "AUTH_REQUIRED", "summary": "s", "context": {"k": 1}, "options": ["o"]}
+
+    def _call(self, function, wt, fixtures, **kwargs):
+        env = shimenv.intercepted_env(base_env=os.environ, extra={"GH_SHIM_FIXTURES": str(fixtures)})
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(out):
+            result = function("88", "octo/widgets", root=str(self.root), scratch_dir=self.scratch, cwd=str(wt),
+                              **kwargs)
+        return result, out.getvalue()
+
+    def _checkout(self):
+        wt = self._mk_ambient("88-fix-widget")
+        return wt, self._stamped_fixture("prep_evaluator_happy_standard", _git(["rev-parse", "HEAD"], wt))
+
+    def test_the_facts_are_build_facts_less_the_notices(self):
+        wt, fixtures = self._checkout()
+        (facts, notices, decision), stdout = self._call(prep_evaluator.assemble_facts, wt, fixtures)
+        built, built_stdout = self._call(prep_evaluator.build_facts, wt, fixtures)
+        self.assertEqual((stdout, built_stdout, decision), ("", "", None))
+        self.assertNotIn("notices", facts)
+        self.assertEqual(dict(facts, notices=notices), built)
+        self.assertEqual(list(facts), [key for key in built if key != "notices"])
+
+    def test_every_decision_comes_back_and_only_the_wrapper_emits_it(self):
+        wt, fixtures = self._checkout()
+        d = self.DECISION
+        envelope = {"status": "needs_decision", "decision": d, "notices": ["n"]}
+        untrusted = "MARKER_UNTRUSTED: x"
+        # (what is patched, what it returns, the notices the envelope carries)
+        cases = (
+            (prep_evaluator.gh_pr_gather, "build_pr_facts", (None, [untrusted, "other"], d), [untrusted]),
+            (prep_evaluator.workspace, "_build_attach", (None, ["dropped"], d), []),
+            (prep_evaluator.gh_gather, "run", (0, envelope), ["n"]),
+            (prep_evaluator, "_parse_closing_issue_dod", (None, d), []),
+            (prep_evaluator, "_fetch_repo_merge_config", (None, None, d), []),
+            (prep_evaluator, "_fetch_current_user", (None, d), []),
+            (prep_evaluator, "_fetch_base_compare", (None, d), []),
+            (prep_evaluator, "_design_source", (None, envelope), ["n"]),
+        )
+        for owner, name, returned, notices in cases:
+            with self.subTest(name), mock.patch.object(owner, name, return_value=returned):
+                self.assertEqual(self._call(prep_evaluator.assemble_facts, wt, fixtures), ((None, notices, d), ""))
+                built, stdout = self._call(prep_evaluator.build_facts, wt, fixtures)
+                self.assertIsNone(built)
+                self.assertEqual(_parse_one_envelope(stdout), dict(envelope, notices=notices))
+
+    def test_a_rereads_decision_comes_back_the_same_way(self):
+        wt, fixtures = self._checkout()
+        d, untrusted = self.DECISION, "MARKER_UNTRUSTED: x"
+        cases = (({"after_push": "b" * 40}, {"headRefOid": "a" * 40}), ({"expect_ci": True}, {"statusCheckRollup": []}))
+        for kwargs, first in cases:
+            for function in (prep_evaluator.assemble_facts, prep_evaluator.build_facts):
+                reads = mock.Mock(side_effect=[(first, [], None), (None, [untrusted, "other"], d)])
+                with self.subTest(kwargs, function=function.__name__), \
+                        mock.patch.object(prep_evaluator.gh_pr_gather, "build_pr_facts", reads), \
+                        mock.patch.object(prep_evaluator, "AFTER_PUSH_DELAY", 0), \
+                        mock.patch.object(prep_evaluator, "EXPECT_CI_DELAY", 0):
+                    result, stdout = self._call(function, wt, fixtures, **kwargs)
+                    self.assertEqual(reads.call_count, 2)
+                    if function is prep_evaluator.assemble_facts:
+                        self.assertEqual((result, stdout), ((None, [untrusted], d), ""))
+                    else:
+                        self.assertIsNone(result)
+                        self.assertEqual(_parse_one_envelope(stdout),
+                                         {"status": "needs_decision", "decision": d, "notices": [untrusted]})
 
 
 class SensitivePathsTests(PrepEvaluatorSandboxTestCase):
@@ -1830,6 +1911,10 @@ class RefreshModeTests(unittest.TestCase):
         self.assertEqual([item for item in envelope["attention"] if "catalogue" in item], [])
         # #255: the base-only-update fact reads the checkout's history, so a refresh never computes it.
         self.assertIsNone(envelope["carry_forward"])
+        # #287: the router names each of these as a full prep's alone; `root.path` is wherever the refresh ran.
+        self.assertIsNone(envelope["rigor"])
+        self.assertIsNone(envelope["catalogue_check"])
+        self.assertEqual(envelope["root"]["path"], str(Path(outside_any_repo).resolve()))
 
     def test_refresh_still_re_derives_ci_and_health_cache(self):
         result = self._run(
@@ -2040,6 +2125,13 @@ class PureHelperUnitTests(unittest.TestCase):
 
     def test_detect_pr_type_standard(self):
         self.assertEqual(prep_evaluator._detect_pr_type("main", "88-fix-widget", "main"), "standard")
+
+    def test_merged_by_follows_the_base_never_the_pr_type(self):
+        # #287: the merger merges into the default branch only, whatever it is called.
+        self.assertEqual(prep_evaluator._merged_by("main", "main"), "merger")
+        self.assertEqual(prep_evaluator._merged_by("trunk", "trunk"), "merger")
+        self.assertEqual(prep_evaluator._merged_by("epic/42-journal", "main"), "evaluator")
+        self.assertEqual(prep_evaluator._merged_by("release/2", "main"), "evaluator")
 
     def test_detect_pr_type_epic_head_but_non_main_base_is_story_not_epic_integration(self):
         # headRefName matching epic/<N>-<slug> alone is not sufficient -- baseRefName must be

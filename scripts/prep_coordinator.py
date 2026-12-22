@@ -25,7 +25,8 @@ plan marker, native relations), ``branching`` (type, the 7-row prior-PR table, p
 classification, epic-branch discovery, branch ownership), ``workspace`` (work-worktree list, root
 status), ``delivery_log``, ``parse`` (stories checklist, phases, phase tracker), the resolver's
 open-question gate (``oq_tracker.build_open_question_facts``, the resolver's own — blocked iff
-``in-scope (blocked)`` and the tracker unresolved), and ``gh_pr_gather``. It
+``in-scope (blocked)`` and the tracker unresolved), ``gh_pr_gather``, and
+``carry_forward.approved_record`` (is this PR approved, the merger queue's own reading, #287). It
 never composes a stage prep's ``build_facts``: those assert the ambient worktree, and the
 coordinator runs from the project root.
 
@@ -76,6 +77,7 @@ from board_feed import (  # noqa: E402  (the board's feed file, phase detail and
     write_phase_view,
 )
 import branching  # noqa: E402
+import carry_forward  # noqa: E402  (`approved_record`, the one reading of "approved", #287)
 import concurrency  # noqa: E402
 import delivery_log  # noqa: E402
 import gh_gather  # noqa: E402
@@ -83,6 +85,7 @@ import gh_pr_gather  # noqa: E402
 import parse  # noqa: E402
 import plan_parts  # noqa: E402
 import oq_tracker  # noqa: E402  (the open-question gate the resolver also composes)
+import prep_evaluator  # noqa: E402  (who merges a PR, and the repo's default branch, #287)
 import prep_workspace_close  # noqa: E402
 import prep_workspace_open  # noqa: E402
 import rigor  # noqa: E402  (the rigor level, #198)
@@ -185,9 +188,21 @@ def _close(branch):
             "folder": None}
 
 
-def derive_unit(unit, plan_folder, sync_first=False):
+def _merger(pr_number, root):
+    """An approved PR into the default branch waits only on its merge: the merger, from the project root (#287).
+    The command names the PR, so one issue's run merges nobody else's."""
+    return _session("merger", "#%s" % pr_number, root)
+
+
+def _needs_plan(unit):
+    """Whether planning comes next. An approved PR (#287) is built, reviewed and waiting on its merge, so an issue that was
+    built with no plan needs none now."""
+    return not unit.get("plan_present") and not (unit.get("pr") or {}).get("approved")
+
+
+def derive_unit(unit, plan_folder, root, sync_first=False):
     """One issue's stage on its own branch — a standalone issue, a story, or (with
-    ``plan_folder`` its epic worktree) an epic story. Returns ``(stage, next)``, or
+    ``plan_folder`` its epic worktree) an epic story. ``root`` is the project root, where the merger runs. Returns ``(stage, next)``, or
     ``(None, None)`` when the unit is finished (closed, worktree released)."""
     worktree = unit.get("worktree")
     pr = unit.get("pr") or {}
@@ -204,12 +219,15 @@ def derive_unit(unit, plan_folder, sync_first=False):
         if worktree:
             return STAGE_MERGED_NEEDS_CLOSE, _close(worktree["branch"])
         return None, None
-    if not unit.get("plan_present"):
+    if _needs_plan(unit):
         return STAGE_NEEDS_PLAN, _session("planner", "#%s" % unit["number"], plan_folder,
                                           sync_first=bool(sync_first))
     if not worktree:
         return STAGE_NEEDS_WORKSPACE, _open(unit["number"])
     if pr.get("number") and not pr.get("draft"):
+        if pr.get("approved"):
+            # A moved base changes nothing here: the merger brings it in.
+            return STAGE_PR_READY, _merger(pr["number"], root)
         if pr.get("base_moved") is True:
             # A parallel story merged first: the gate the PR passed ran on a base it no longer has.
             # The evaluator brings the base in itself and re-gates the new head (#255), so this is
@@ -228,11 +246,11 @@ def derive_under_parent(unit, parent, root):
     if parent.get("branch"):
         # A story under an epic plans against the epic branch: in its worktree, or — when none
         # is open yet — open the epic's first (the planner refuses a checkout behind its base).
-        if not parent.get("worktree") and not unit.get("plan_present") and not unit.get("closed"):
+        if not parent.get("worktree") and _needs_plan(unit) and not unit.get("closed"):
             return STAGE_NEEDS_WORKSPACE, _open(parent["number"])
         if parent.get("worktree"):
             plan_folder = parent["worktree"]["path"]
-    stage, nxt = derive_unit(unit, plan_folder, sync_first=parent.get("behind"))
+    stage, nxt = derive_unit(unit, plan_folder, root, sync_first=parent.get("behind"))
     if stage is None:
         return STAGE_TERMINAL, {"kind": NEXT_NONE}
     return stage, nxt
@@ -318,7 +336,7 @@ def derive_stage(state):
     if not stories:
         return {"stage": STAGE_NEEDS_SLICING, "next": _session("slicer", "#%s" % number, root),
                 "focus": number}
-    if not epic.get("plan_present"):
+    if _needs_plan({"plan_present": epic.get("plan_present"), "pr": epic.get("integration")}):
         return {"stage": STAGE_NEEDS_PLAN, "next": _session("planner", "#%s" % number, root),
                 "focus": number}
     if not worktree:
@@ -332,11 +350,13 @@ def derive_stage(state):
 
     # Every story closed: the integration PR. It has been a draft all along (the resolver opens it
     # early, while stories are still landing), so draft here means "the epic route has not run",
-    # and only a ready PR is the evaluator's.
+    # and only a ready PR is the evaluator's — or, once approved, the merger's (#287).
     integration = epic.get("integration") or {}
     if integration.get("gate"):
         return {"stage": STAGE_GATED, "next": {"kind": NEXT_NONE}, "focus": number}
     if integration.get("number") and not integration.get("draft"):
+        if integration.get("approved"):
+            return {"stage": STAGE_PR_READY, "next": _merger(integration["number"], root), "focus": number}
         return {"stage": STAGE_PR_READY,
                 "next": _session("evaluator", "#%s" % integration["number"], worktree["path"]),
                 "focus": number}
@@ -421,6 +441,7 @@ def routes_for(state, focus):
     (``focus`` ``None``) the planner is the epic worktree's and the resolver / evaluator have no
     single folder: a story's is its own entry's ``worktree.path``. ``review`` (#172) is the same work
     folder: the review session a resolver's or evaluator's card requests runs beside it, in its worktree.
+    ``merger`` (#287) is always the root: it works in each PR's worktree and runs inside none.
     ``designer`` (#205) is a folder ``prep_designer.py`` accepts: for a non-epic target (a standalone issue
     or a story) the unit's own worktree when one is open, else the project root; for an epic target the
     root, at ``stories`` too, where a story's designer runs in its own entry's ``worktree.path`` when one is
@@ -453,6 +474,7 @@ def routes_for(state, focus):
         "resolver": work_folder,
         "evaluator": work_folder,
         "review": work_folder,
+        "merger": root,
     }
 
 
@@ -526,6 +548,14 @@ class _Gatherer:
             self.notices.extend(n for n in notices or [] if n not in self.notices)
             return payload, decision
         return self._memo(("pr", pr_number), fetch)
+
+    def default_branch(self):
+        """GitHub's own default branch, the one the evaluator's ``merged_by`` compares with — a clone's
+        ``origin/HEAD`` can be stale, and the two disagreeing would send a PR round between them."""
+        def fetch():
+            _config, branch, decision = prep_evaluator._fetch_repo_merge_config(self.repo, self.cwd)
+            return branch, decision
+        return self._memo(("default-branch",), fetch)
 
     def parent_facts(self, number, issue_type, native_parent):
         def fetch():
@@ -636,6 +666,21 @@ def _add_notice(g, notice):
         g.notices.append(notice)
 
 
+def _approved(g, pr_number, viewer):
+    """Is this ready PR approved, and the merger's to merge (#287)? ``(bool, decision)``. "Approved" is
+    ``carry_forward.approved_record`` over the PR's whole conversation, exactly as the merger's queue reads it. A PR into
+    any other branch — a story PR — is ``False`` whatever its record says: its evaluator merges it."""
+    facts, decision = g.pr_facts(pr_number)
+    if decision is not None:
+        return None, decision
+    if carry_forward.approved_record(facts["thread"], viewer) is None:
+        return False, None
+    default, decision = g.default_branch()
+    if decision is not None:
+        return None, decision
+    return prep_evaluator._merged_by(facts["baseRefName"], default) == "merger", None
+
+
 def build_unit(g, envelope, branches, base_tip=None):
     """One issue's own-branch facts: plan, worktree, prior-PR row, PR state. Returns
     ``(unit, decision)``.
@@ -646,7 +691,10 @@ def build_unit(g, envelope, branches, base_tip=None):
     first, so the gate the PR passed ran on a stale base, and the evaluator brings that tip in itself
     (``derive_unit``'s ``pr-ready`` row, #255) — ``None`` when the tip is unknown. An
     unanswerable probe counts as moved: worktrees share one object store, so a tip that isn't local
-    is a tip nobody here has merged."""
+    is a tip nobody here has merged.
+
+    Every open, ready PR gets ``pr.approved`` (:func:`_approved`), with or without a worktree: an open folded into
+    the next start has to know which start that is."""
     number = int(envelope["number"])
     user, decision = g.current_user()
     if decision is not None:
@@ -692,9 +740,13 @@ def build_unit(g, envelope, branches, base_tip=None):
                 return None, decision
             draft_body = (pr_facts or {}).get("body")
             unit["pr"]["phases"] = _phase_facts(plan_text, draft_body)
-        elif not unit["pr"]["draft"] and unit["worktree"]:
-            unit["pr"]["base_moved"] = (None if base_tip is None else
-                                        workspace.contains_commit(unit["worktree"]["path"], base_tip) is not True)
+        elif not unit["pr"]["draft"]:
+            unit["pr"]["approved"], decision = _approved(g, fact["number"], user)
+            if decision is not None:
+                return None, decision
+            if unit["worktree"]:
+                unit["pr"]["base_moved"] = (None if base_tip is None else
+                                            workspace.contains_commit(unit["worktree"]["path"], base_tip) is not True)
     elif fact and fact.get("merged"):
         unit["pr"] = {"number": fact["number"], "draft": False, "merged": True,
                       "head": fact.get("headRefName"), "url": fact.get("url")}
@@ -874,6 +926,7 @@ def gather_state(g, issue_number):
             return None, decision
         epic["integration"] = {"number": (integration.get("pr") or {}).get("number"),
                                "draft": (integration.get("pr") or {}).get("draft"),
+                               "approved": (integration.get("pr") or {}).get("approved", False),
                                "gate": integration.get("gate")}
     return state, None
 
@@ -1129,16 +1182,18 @@ def _sync_target(state):
 
 # The stages whose offered start reads a rigor label (#198): a planner on any target, a resolver or evaluator on a
 # non-epic, the open folded into such a start, and an epic's stories. An epic's own resolver and its integration
-# evaluator always resolve `full`, and refused / gated / needs-slicing / merged-needs-close / epic-integration /
+# evaluator always resolve `full`, a merger chooses no level, and refused / gated / needs-slicing / merged-needs-close / epic-integration /
 # terminal offer no start a label can change, so the first-run card is due on none of them.
 RIGOR_CARD_STAGES = (STAGE_NEEDS_PLAN, STAGE_NEEDS_WORKSPACE, STAGE_RESOLVING, STAGE_PR_READY, STAGE_STORIES)
 
 
-def _rigor_offer(rigor_fact, stage, target_type):
-    """`rigor.offer`, its `first_run` cleared on a stage whose start reads no label (`RIGOR_CARD_STAGES`)."""
+def _rigor_offer(rigor_fact, stage, target_type, approved=False):
+    """`rigor.offer`, its `first_run` cleared on a stage whose start reads no label (`RIGOR_CARD_STAGES`), and once the
+    unit's PR, or an epic's integration PR, is `approved` (#287), the merger's start and the open before it alike: the merger chooses no level, and a
+    stricter label written now would only cost the approval."""
     offer = rigor.offer(rigor_fact)
     if offer is not None:
-        due = stage in RIGOR_CARD_STAGES and not (target_type == "epic" and stage in (STAGE_RESOLVING, STAGE_PR_READY))
+        due = stage in RIGOR_CARD_STAGES and not approved and not (target_type == "epic" and stage in (STAGE_RESOLVING, STAGE_PR_READY))
         offer["first_run"] = offer["first_run"] and due
     return offer
 
@@ -1246,7 +1301,10 @@ def build(issue_number, repo, root=".", scratch_dir=None, open_issue=None,
         # What the coordinator may offer (#198): the levels at or above the floor, the recommendation, the
         # first-run card's trigger and the target's own `rigor:*` labels — `rigor.offer`, so no prompt
         # compares levels.
-        "rigor_offer": _rigor_offer(rigor_fact, derived["stage"], target["type"]),
+        "rigor_offer": _rigor_offer(rigor_fact, derived["stage"], target["type"],
+                                    approved=bool(((state.get("unit") or {}).get("pr")
+                                                   or (state.get("epic") or {}).get("integration")
+                                                   or {}).get("approved"))),
         "attention": attention,
     }
     gate = (payload["unit"] or {}).get("gate") or ((state.get("epic") or {}).get("integration") or {}).get("gate")

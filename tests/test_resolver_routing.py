@@ -2569,7 +2569,7 @@ class FinalisationTests(unittest.TestCase):
         self.assertIn("`/ctrl-freaq:planner revise #<issue>` — no ready flip", self.flat)
         self.assertIn("A **Re-plan** answer records `apply` with the note prefixed `operator: re-plan —`", self.flat)
         self.assertIn("doubt means coupled", self.flat)
-        self.assertIn("`file` entries are filed after the merge by the evaluator's residual step, never here",
+        self.assertIn("`file` entries are filed after the merge by the skill that merged the PR, never here",
                       self.flat)
 
     def test_accept_current_never_reopens_the_loop(self):
@@ -3758,7 +3758,7 @@ class DesignCheckConventionTests(unittest.TestCase):
     def test_filing_protocol_names_the_callers_and_owns_the_section(self):
         self.assertIn("or the **designer** (its conventions step, after the approving write", self.filing)
         self.assertIn("and its `Convention` card", self.filing)
-        self.assertIn("(the resolver, the evaluator, the planner, the review tool, or the designer)", self.filing)
+        self.assertIn("(the resolver, the evaluator, the merger, the planner, the review tool, or the designer)", self.filing)
         self.assertIn("the designer's or the review tool's **File as follow-up** answer on its `Convention` card", self.filing)
         self.assertNotIn("design-check Review card's", self.filing)
         section = self.filing.split("## UX conventions — the ui-design doc follow-up", 1)[1]

@@ -175,8 +175,9 @@ escalation labels, write the block empty (it documents the decision) or skip it.
 
 ### pr-evaluator-merge-policy
 
-Governs whether the evaluator's merge step runs hands-free or routes through its
-**operator decision gate** (a human approves/rejects the merge). One list item per PR type,
+Governs whether the evaluator's approval runs hands-free or routes through its
+**operator decision gate** (a human approves or rejects the PR). A story PR merges straight after the approval; a PR into
+the default branch joins the merge queue, and `/ctrl-freaq:merger` merges it after one card showing the queue. One list item per PR type,
 `<pr-type>: <ask | auto>` — a small key/value list, not the command-list or prose-config shape:
 
 ```markdown
@@ -187,9 +188,9 @@ Governs whether the evaluator's merge step runs hands-free or routes through its
 ```
 
 - **Keys** are `standard` and `story`. **Values** are `ask` (gate before merge — the operator must
-  Approve / Needs Revision / Reject) or `auto` (merge directly on a clean automated approval).
+  Approve / Needs Revision / Reject) or `auto` (approve on a clean automated evaluation, with no question).
 - **Default is `ask`.** The evaluator treats an absent block — or a PR type omitted from a present
-  block — as `ask`, so a repo gets human-in-the-loop merges with no configuration at all. `auto` is
+  block — as `ask`, so a repo gets human-in-the-loop approvals with no configuration at all. `auto` is
   strictly opt-in, per PR type.
 - **`epic-integration` is not configurable** and isn't a valid key here — epic integration PRs land
   every child story's diff on `main` at once and are *always* gated. The evaluator ignores an
@@ -197,7 +198,7 @@ Governs whether the evaluator's merge step runs hands-free or routes through its
 - **Not detected — it's a preference, not a repo fact.** There's nothing in the repo to infer this
   from; ask the user which PR types they want to approve by hand. Propose `ask` for both (the safe
   default) and let them opt specific types into `auto`. Frame the low-risk `auto` knob explicitly as
-  the **`docs: auto`-style option** — "auto-merge routine doc/config-style changes" — since a docs /
+  the **`docs: auto`-style option** — "approve routine doc/config-style changes without asking" — since a docs /
   config PR (including the ones `setup` / `question-sweep` / `doc-reviewer` land) classifies as
   `standard`, not a distinct evaluator PR-type. The block **keys stay the canonical `standard` /
   `story`**: a `docs:` line is not a valid key (the evaluator would ignore it, same as
@@ -208,9 +209,9 @@ Governs whether the evaluator's merge step runs hands-free or routes through its
 
 ### pr-evaluator-sensitive-paths
 
-The paths that always need a person at the merge gate (#96). When a PR changes a path matching one of
-these patterns, the evaluator's merge step routes through its **operator decision gate** — whatever
-`pr-evaluator-merge-policy` says for the PR's type. One list item per pattern: a backtick-quoted
+The paths whose changes always need a person's approval (#96). When a PR changes a path matching one of
+these patterns, the evaluator asks at its **operator decision gate** before it approves — whatever
+`pr-evaluator-merge-policy` says for the PR's type, and whether it or the merger then merges. One list item per pattern: a backtick-quoted
 pattern, then optionally ` — ` and the reason a person must look:
 
 ```markdown
@@ -279,7 +280,7 @@ per line:
   | `rigor:light` | `C5DEF5` | `ctrl-freaq: review the happy path only` |
 - **No block, no change.** An absent block is every run at `full`, so a repo that wants full rigor needs none.
 - **A change to it is gated.** A PR that adds, edits or removes this block runs on `full` rules in every session
-  that judges it, and forces the evaluator's merge gate to `ask`, as a change to the sensitive-path declaration
+  that judges it, and makes the evaluator ask before it approves, as a change to the sensitive-path declaration
   does.
 - **Not detected — it's a preference, not a repo fact.** Ask whether the repo wants any level below `full`; no →
   write nothing. Yes → ask for the floor (the lowest level a label may choose) and the default. Propose `default:

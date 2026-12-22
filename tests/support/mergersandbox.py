@@ -1,0 +1,276 @@
+"""A small GitHub for the merger's offline tests (#287): a real git origin and clone, a work worktree per PR, and the
+``gh`` shim fixtures rewritten from the origin's current refs before every call.
+
+The shim replays a static manifest, while a merger run moves heads and bases between its calls. So
+:meth:`MergerSandbox.publish` writes a fresh fixture case each time, computing each PR's head and its ``behind_by``
+from the origin itself. A script under test therefore sees what GitHub would report after the last push or merge."""
+
+import contextlib
+import itertools
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import carry_forward
+import ci_rollup
+import gh_gather
+import gh_pr_gather
+import merge_route
+import prep_evaluator
+import prep_merger
+import review_threads
+import rigor
+from tests.support import envelope_asserts, gitsandbox, shimenv
+
+REPO = "octo/widgets"
+VIEWER = "reviewer-bot"
+SCRIPTS = shimenv.REPO_ROOT / "scripts"
+GREEN = [{"name": "ci/build", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+RED = [{"name": "ci/build", "status": "COMPLETED", "conclusion": "FAILURE"}]
+CATALOGUE = "<!-- doc-catalogue -->\n- `docs/prd.md` — prd — binding — What it is.\n<!-- /doc-catalogue -->\n"
+
+
+def git(args, cwd):
+    result = subprocess.run(["git"] + args, cwd=str(cwd), capture_output=True, encoding="utf-8", check=False)
+    if result.returncode != 0:
+        raise RuntimeError("git %s failed: %s" % (" ".join(args), result.stderr))
+    return result.stdout.strip()
+
+
+def issue_node(number, repo=REPO):
+    return {"number": number, "url": "https://github.com/%s/issues/%d" % (repo, number)}
+
+
+class PR:
+    """One pull request's GitHub-side state; its head is whatever the origin's branch points at."""
+
+    def __init__(self, number, branch, issue):
+        self.number, self.branch, self.issue = number, branch, issue
+        self.title = "fix: change %d" % number
+        self.body = "Fixes #%d\n" % issue
+        self.issue_body = "## Definition of done\n- [ ] It works\n"
+        self.sub_issues = []
+        self.unlinked = False  # closes no issue
+        self.closes_elsewhere = []  # closing references to issues of other repositories
+        self.issue_labels = []
+        self.issue_title = "Issue %d" % issue
+        self.blocked_by = []
+        self.author = VIEWER
+        self.base = "main"
+        self.state = "OPEN"
+        self.draft = self.cross = False
+        self.rollup = GREEN
+        self.review_decision = None
+        self.merge_state = "CLEAN"
+        self.comments = []
+        self.marked_comments = []
+        self.threads = []
+        self.head = None  # set once merged, when the branch may be gone
+
+    def comment(self, body, at, author=VIEWER, association="MEMBER"):
+        number = 1000 * self.number + len(self.comments)
+        self.comments.append({
+            "id": "IC_%d" % number, "author": {"login": author}, "authorAssociation": association, "body": body,
+            "createdAt": at, "includesCreatedEdit": False,
+            "url": "https://github.com/%s/pull/%d#issuecomment-%d" % (REPO, self.number, number),
+        })
+        return number
+
+
+class MergerSandbox(unittest.TestCase):
+    """The base case: ``self.root`` is the main checkout, ``self.prs`` the open pull requests by number."""
+
+    def setUp(self):
+        self.origin = gitsandbox.mk_origin()
+        self.addCleanup(self.origin.cleanup)
+        clone = gitsandbox.mk_clone(self.origin)
+        self.addCleanup(clone.cleanup)
+        self.root = clone.path
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        self.scratch, self.locks = self.tmp / "scratch", self.tmp / "locks"
+        self.prs = {}
+        self.gh_fail = ()  # argv prefixes the shim answers with exit 1
+        self.auth_fail = ()  # and with gh's auth exit code
+        self.stale_compare = False  # GitHub's compare not yet reporting the last merge
+        self._cases = itertools.count()
+        self.push_to_main({"docs/README.md": CATALOGUE, "docs/prd.md": "# PRD\n", ".gitignore": ".worktrees/\n",
+                           "shared.txt": "one\ntwo\nthree\n"})
+
+    # -- the repository ------------------------------------------------------------------------------------------
+
+    def write(self, root, files):
+        for name, text in files.items():
+            path = Path(root) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+    def commit(self, root, files, message="a change"):
+        self.write(root, files)
+        git(["add", "-A"], root)
+        git(["commit", "-q", "-m", message], root)
+        return git(["rev-parse", "HEAD"], root)
+
+    def push_to_main(self, files):
+        git(["pull", "-q", "--ff-only", "origin", "main"], self.root)
+        sha = self.commit(self.root, files, "base moves")
+        git(["push", "-q", "origin", "HEAD:main"], self.root)
+        return sha
+
+    def remote(self, branch):
+        return git(["rev-parse", "refs/heads/%s" % branch], self.origin.path)
+
+    def worktree(self, pr):
+        return self.root / ".worktrees" / pr.branch
+
+    def open_pr(self, number, files=None, branch=None):
+        pr = PR(number, branch or "%d-change" % number, 100 + number)
+        git(["fetch", "-q", "origin"], self.root)
+        git(["worktree", "add", "-q", "-b", pr.branch, str(self.worktree(pr)), "origin/main"], self.root)
+        self.commit(self.worktree(pr), files or {"file%d.txt" % number: "change %d\n" % number})
+        git(["push", "-q", "origin", pr.branch], self.worktree(pr))
+        self.prs[number] = pr
+        return pr
+
+    def approve(self, pr, at="2026-12-20T10:00:00Z", merge="default", **fields):
+        """This account's APPROVE record at the PR's current head, judged against its issue as it stands."""
+        inputs = carry_forward.inputs_digest([{"number": pr.issue, "body": pr.issue_body, "plan_body": None}])[0]
+        if merge == "default":
+            merge = {"strategy": "squash", "subject": "fix: change %d (#%d)" % (pr.number, pr.number),
+                     "body": "The summary.\n\nFixes #%d\n" % pr.issue}
+        args = dict(rigor="full", full_rules=False, inputs=inputs, approved_at=at, merge=merge)
+        args.update(fields)
+        return pr.comment(carry_forward.render_record(self.remote(pr.branch), "APPROVE", **args), at)
+
+    def merge(self, pr):
+        """What ``gh pr merge --squash`` does to the origin, refused unless the PR's head contains main."""
+        git(["fetch", "-q", "origin"], self.root)
+        git(["merge-base", "--is-ancestor", "origin/main", "origin/%s" % pr.branch], self.root)
+        git(["checkout", "-q", "--detach", "origin/main"], self.root)
+        git(["merge", "-q", "--squash", "origin/%s" % pr.branch], self.root)
+        git(["commit", "-q", "-m", pr.title], self.root)
+        git(["push", "-q", "origin", "HEAD:main"], self.root)
+        git(["checkout", "-q", "main"], self.root)
+        pr.head, pr.state = self.remote(pr.branch), "MERGED"
+
+    # -- the shim ------------------------------------------------------------------------------------------------
+
+    def _view(self, pr):
+        head = pr.head or self.remote(pr.branch)
+        return {
+            "number": pr.number, "title": pr.title, "body": pr.body, "state": pr.state, "isDraft": pr.draft,
+            "author": {"login": pr.author}, "baseRefName": pr.base, "headRefName": pr.branch, "headRefOid": head,
+            "isCrossRepository": pr.cross, "commits": [{"oid": head}], "additions": 1, "deletions": 0,
+            "changedFiles": 1, "comments": pr.comments,
+            "closingIssuesReferences": ([] if pr.unlinked else [issue_node(pr.issue)]) + pr.closes_elsewhere,
+            "reviews": [], "latestReviews": [], "reviewDecision": pr.review_decision,
+            "mergeStateStatus": pr.merge_state, "mergeable": "MERGEABLE", "statusCheckRollup": pr.rollup,
+            "url": "https://github.com/%s/pull/%d" % (REPO, pr.number), "labels": [],
+            "mergeCommit": {"oid": "c" * 40} if pr.state == "MERGED" else None,
+        }
+
+    def _answers(self):
+        """``[(argv, answer)]`` for every ``gh`` call a merger run makes."""
+        yield ["api", "repos/%s" % REPO], {
+            "default_branch": "main", "allow_squash_merge": True, "allow_merge_commit": True,
+            "allow_rebase_merge": False, "delete_branch_on_merge": True, "allow_auto_merge": False}
+        yield ["api", "user"], {"login": VIEWER}
+        yield (["pr", "list", "--repo", REPO, "--base", "main", "--state", "open", "--limit",
+                str(prep_merger.LIST_LIMIT), "--json", prep_merger._LIST_FIELDS],
+               [self._view(pr) for pr in self.prs.values() if pr.state == "OPEN" and pr.base == "main"])
+        for pr in self.prs.values():
+            view = self._view(pr)
+            for fields in (merge_route._PR_FIELDS, gh_pr_gather._VIEW_JSON_FIELDS):
+                yield ["pr", "view", str(pr.number), "--repo", REPO, "--json", fields], view
+            yield ["api", gh_pr_gather._ISSUE_COMMENTS_ENDPOINT % (REPO, pr.number)], pr.marked_comments
+            behind = 0 if self.stale_compare else git(
+                ["rev-list", "--count", "%s..refs/heads/main" % view["headRefOid"]], self.origin.path)
+            yield (["api", "repos/%s/compare/%s...%s" % (REPO, pr.base, view["headRefOid"]), "--jq",
+                    prep_evaluator._BASE_COMPARE_JQ],
+                   {"status": "diverged", "ahead_by": 1, "behind_by": int(behind), "sha": self.remote("main")})
+            conversation = {"totalCount": len(pr.comments), "nodes": pr.comments}
+            yield review_threads.query_argv(REPO, pr.number)[1:], {"data": {
+                "viewer": {"login": VIEWER}, "repository": {"pullRequest": {
+                    "reviewThreads": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": pr.threads},
+                    "comments": conversation, "reviews": {"totalCount": 0, "nodes": []}}}}}
+            yield (["issue", "view", str(pr.issue), "--repo", REPO, "--json",
+                    gh_gather.BASE_FIELDS + ",blockedBy,blocking" + gh_gather.SUBISSUE_FIELDS], {
+                "number": pr.issue, "title": pr.issue_title, "body": pr.issue_body, "state": "OPEN",
+                "labels": [{"name": name} for name in pr.issue_labels], "author": {"login": VIEWER},
+                "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z", "assignees": [],
+                "milestone": None, "url": "https://github.com/%s/issues/%d" % (REPO, pr.issue),
+                "blockedBy": {"nodes": pr.blocked_by}, "blocking": {"nodes": []}, "parent": None,
+                "subIssues": {"nodes": [dict(issue_node(n["number"]), **n) for n in pr.sub_issues], "totalCount": len(pr.sub_issues)}, "subIssuesSummary": {}})
+            yield ["api", "--paginate", "repos/%s/issues/%d/comments" % (REPO, pr.issue)], []
+            yield (["pr", "list", "--repo", REPO, "--state", "open", "--search", "%d in:body" % pr.issue, "--json",
+                    gh_gather._OPEN_PR_SEARCH_FIELDS], [])
+            yield (["pr", "list", "--repo", REPO, "--base", pr.branch, "--state", "merged", "--limit",
+                    str(prep_evaluator._STORY_PR_LIST_LIMIT), "--json", prep_evaluator._STORY_PR_FIELDS], [])
+            yield (["api", "graphql", "-f", "query=" + rigor.labels_query(REPO, pr.issue, True)],
+                   {"data": {"repository": {"issue": {"labels": {"totalCount": 0, "nodes": []}, "parent": None}}}})
+            yield ["api", "repos/%s/pulls/%d" % (REPO, pr.number), "--jq", ".author_association"], "MEMBER"
+
+    def publish(self):
+        """Write the fixture case for the world as it stands and return its directory."""
+        case = self.tmp / ("gh-%d" % next(self._cases))
+        case.mkdir()
+        manifest = []
+        for index, (argv, answer) in enumerate(self._answers()):
+            code = next((code for prefixes, code in ((self.gh_fail, 1), (self.auth_fail, 4))
+                         for prefix in prefixes if argv[:len(prefix)] == prefix), 0)
+            entry = {"argv": argv, "exit_code": code}
+            if code == 0:
+                entry["stdout_file"] = "%d.json" % index
+                text = answer if isinstance(answer, str) else json.dumps(answer)
+                (case / entry["stdout_file"]).write_text(text, encoding="utf-8")
+            manifest.append(entry)
+        (case / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return case
+
+    # -- the scripts ---------------------------------------------------------------------------------------------
+
+    def run_script(self, name, args):
+        env = shimenv.intercepted_env(base_env=os.environ, extra={"GH_SHIM_FIXTURES": str(self.publish())})
+        return subprocess.run([sys.executable, str(SCRIPTS / name)] + [str(a) for a in args], env=env,
+                              cwd=str(self.root), capture_output=True, encoding="utf-8", check=False)
+
+    def envelope(self, result):
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(len(lines), 1, msg=result.stdout)
+        envelope = json.loads(lines[0])
+        envelope_asserts.assert_decision_payload_shape(envelope)
+        return envelope
+
+    @contextlib.contextmanager
+    def in_process(self):
+        """``gh`` answered by the shim for calls made in this process, with the wait for CI checks cut to nothing."""
+        env = shimenv.intercepted_env(base_env=os.environ, extra={"GH_SHIM_FIXTURES": str(self.publish())})
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(ci_rollup, "EXPECT_CI_DELAY", 0):
+            yield
+
+    def prep_result(self, *args):
+        return self.run_script("prep_merger.py", [REPO, *args, "--scratch-dir", self.scratch, "--lock-dir",
+                                                  self.locks])
+
+    def prep(self, *args):
+        """A prep that must succeed; its lock token becomes this run's."""
+        facts = self.envelope(self.prep_result(*args))
+        self.assertEqual(facts["status"], "ok", msg=str(facts))
+        self.token = facts["lock"]["token"]
+        return facts
+
+    def route_result(self, subcommand, pr, *args):
+        positional = [REPO] + ([pr.number] if pr is not None else [])
+        scratch = ["--scratch-dir", self.scratch] if pr is not None else []
+        return self.run_script("merge_route.py", [subcommand, *positional, *args, "--target", "main", "--token",
+                                                  self.token, "--lock-dir", self.locks, *scratch])
+
+    def route(self, subcommand, pr, *args):
+        return self.envelope(self.route_result(subcommand, pr, *args))

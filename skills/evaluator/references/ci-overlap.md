@@ -15,7 +15,7 @@ new opening run, so a `pending` there overlaps again. Everything else keeps the 
 
 - a health-cache hit (S3.1) skips to S4 and never reaches the overlap;
 - an opening `green`, `red` or `none` runs S3.2–S3.5 first, then S4–S4.6, exactly as before;
-- a `pending` read on a later refresh (the S7-gate step 1 or S7-merge refresh) is not an opening read and starts no
+- a `pending` read on a later refresh (the S7-gate step 1, S7-queued or S7-merge refresh) is not an opening read and starts no
   overlap.
 
 ## §2 The watch
@@ -74,7 +74,9 @@ order:
    §3 says (a head a base update pushed, whose pre-update `facts.ci.class` was not `none`).
 2. **`head-moved`** — `merge_guard.head_moved` true: the PR head advanced during the wait, to a commit this
    worktree does not hold. Stop at S7-skip as `head-moved`, with no verdict, and discard the evaluation (§6).
-3. **`base-moved`** — `merge_guard.skip_reason` `base-moved` on a standard or story PR: first delete
+3. **`base-moved`** — `merge_guard.skip_reason` `base-moved` on a standard or story PR this session merges
+   (`facts.merged_by` `evaluator`; on a standard PR the merger merges, go on to step 4, since the merger brings the base
+   in, `base-update.md` §1): first delete
    `<facts.scratch>/out-of-plan-triage.md`, `design-comparison.md`, `design-explanations.json`,
    `design-classification.md`, `design-sites.txt` and `highlight-sites.txt` — the files S4.6 passes to `flags` only
    when this run wrote them, so a copy from the old head must not be read at the new one — and `<facts.scratch>/issue-body-corrected.md`,
@@ -95,7 +97,7 @@ order:
    read and `facts.highlights`, never the opening prep's: `highlight-sites.txt` is written again from it, and `flags`
    matches each thread the overlap posted, so none posts twice — a triage or comparison that now reads differently
    supersedes or retires one as any later run would. Then start the join again at step 1. An epic-integration PR runs
-   no base update and keeps today's route: the join goes on to step 4, and its `base-moved` skips at S7, routed to the
+   no base update and keeps today's route: the join goes on to step 4, and its `base-moved` skips at S7-gate step 1, routed to the
    resolver's drift rectification (`../playbooks/epic-integration.md`).
 4. **Still `pending`** — whether the watch returned is this refresh's `facts.ci.class`, never the watch's exit code
    or log:

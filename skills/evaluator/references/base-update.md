@@ -8,6 +8,11 @@ approved. Never decide that in prose: the evaluator would be judging a merge com
 `facts.carry_forward.holds` says a verdict carries, and `holds: false` for any reason means the full evaluation,
 never a partial carry.
 
+**Who merges decides how often this runs** (#287). A PR `facts.merged_by` gives to the `merger` (a base that is the
+default branch) is brought up to date here only at the opening, so the evaluation reads a current head; a base that moves
+later is the merger's to bring in, which spares this session the repeat CI waits. A PR this session merges itself keeps
+all four check points.
+
 The merge guard is unchanged: the evaluator merges only the head it gated, only when that head contains the base
 tip, always with `--match-head-commit` (`docs/architecture.md` §12). What this file changes is how a base-only head
 gets gated: at the new head, with the earlier verdict carried forward.
@@ -15,12 +20,18 @@ gets gated: at the new head, with the earlier verdict carried forward.
 ## §1 When
 
 The update runs on a **standard or story PR** (`facts.pr_type`) when a prep reports `merge_guard.skip_reason`
-`base-moved`, at four check points:
+`base-moved`, at four check points — all four when `facts.merged_by` is `evaluator`, only the first when it is `merger`:
 
-1. **The opening prep** — before S3.1, so a health-cache hit never skips the check.
+1. **The opening prep** — before S3.1, so a health-cache hit never skips the check. After an update, the full prep at the
+   new head (§3) is the opening prep again.
 2. **The S3.2 refresh** at the CI join after the watch returns ([`ci-overlap.md`](ci-overlap.md) §4).
 3. **The S7-gate step 1 refresh.**
 4. **The S7-merge pre-merge refresh.**
+
+On a standard PR the merger merges, a `base-moved` read at the second or third point changes nothing: the join goes on to
+its next step and the gate to its card, and the approval covers the head this session gated. One exception among moved bases: a PR whose
+record would hold `Inputs: none` (§5) stops at S7 as `base-moved`, before its approval. The merger never brings a base in
+under such a record, so it could only remove the approval; a fresh evaluation brings the base in at its opening. A conflict (`mergeStateStatus` `DIRTY`) stops at S7 too, as `DIRTY`: the merger could only send it back.
 
 `head-moved` outranks it, as in S7-skip: a head that moved under the session takes today's `head-moved` route, and
 nothing here runs. The **epic-integration PR never runs `sync-base`**: its `base-moved` and `DIRTY` still go to the
@@ -28,7 +39,8 @@ resolver's epic drift rectification (`epic-integration.md`), and `facts.carry_fo
 
 **The bound.** `BASE_UPDATE_BOUND` = 3 `sync-base` runs per session, counted across the four points together. Every
 run counts, whatever its outcome — a no-op, a conflict, a rejected push and a hard exit included. A `base-moved` found
-after the third run takes today's S7-skip `base-moved` and the re-gate handoff. The session holds the count, as it
+after the third run takes today's S7-skip `base-moved` and the re-gate handoff — except on a PR the merger merges, which goes
+on at the head it has. The session holds the count, as it
 holds the pre-update `facts.ci.class` (§3) and the run of consecutive `CI_NOT_REGISTERED` reads (§3): no prep reports
 them.
 
@@ -56,9 +68,10 @@ evaluator's one commit, made in its own asserted workspace. Route its outcome by
 | `push_error` set (the push was rejected; the script put the worktree back at the PR head, so `merged` and `pushed` read `false`) | `prep_evaluator.py --refresh --gated-head <the unchanged gated head>`: `merge_guard.head_moved` → today's `head-moved` route (someone else pushed the PR branch). The head did not move (a rejecting `pre-push` hook, or a push that did not land) → the hard-exit route (this table's last row), `push_error` quoted in `Why:`. |
 | A **hard exit** — exit 1, stderr, no envelope: a failed fetch, a git failure in the behind test, a merge failing with no conflicting files (a rejecting `pre-merge-commit` hook included), or a failed `merge --abort` / `reset --keep` | Show the stderr, stop without retrying, and end on the re-gate handoff, `merge: skipped (base-moved)`, the stderr quoted in `Why:`. A verdict record already written stays as it is. The next session's full prep checks the worktree through `attach`, which refuses one that is not at the PR head. |
 
-So `base-moved` ends a standard or story PR's session in exactly **four cases**: past the bound, an `AMBIGUOUS` card
+So `base-moved` ends a standard or story PR's session in exactly **four cases**: past the bound (never on a PR the merger
+merges), an `AMBIGUOUS` card
 answered without the update, a hard exit, and a rejected push that left the head where it was. Anything else that
-finds the base moved updates it.
+finds the base moved updates it, or leaves it to the merger, or is S7's stop for a PR whose record would hold `Inputs: none` (§1).
 
 ## §3 The full prep at the new head
 
@@ -141,6 +154,12 @@ full, as before:
   `/code-review` issue, a `REVIEW_REQUIRED` or human `CHANGES_REQUESTED` at head;
 - the merge policy and the merge guard.
 
+**The merger carries a verdict too** (#287). It reads `facts.carry_forward` at the head it is about to merge and re-checks
+this list's gates there by script (`scripts/merge_route.py`), so a change to the list is a change to what it checks. It
+runs no security pass, whatever `facts.carry_forward.security_skip` says: the APPROVE record shows the pass ran, or was
+covered, at the recorded head, and the carry shows the PR's own changes did not move since. An evaluator gating a head
+itself still follows `security_skip`.
+
 A carried verdict is the record's APPROVE only while every live gate passes; any of them can still make it COMMENT.
 When `holds` is `false` after an update, `facts.carry_forward.reason` says why (`not-a-merge`, `base-touches-pr-file`,
 `inputs-changed`, …) and the evaluation runs in full. `reason` is the first entry of `facts.carry_forward.reasons`, which
@@ -153,9 +172,11 @@ replaced, which record counts, how it is voided and the `BODY_TOO_LONG` fallback
 [`../../_shared/verdict-record.md`](../../_shared/verdict-record.md). This section keeps the evaluator's two
 commands, where each flag's value comes from, and when in the spine they run.
 
-**Every APPROVE writes it** (the shared file's "When it is written"), save one whose record even the fallback
-cannot post (the last bullet below) — on every PR type, a carried APPROVE and an
-epic-integration PR's included — after S5.5 and S6, and **before S7's post timing**:
+**Every APPROVE writes it** (the shared file's "When it is written"), save one whose record cannot be posted
+(the last bullet below) — on every PR type, a carried APPROVE and an
+epic-integration PR's included — after S5.5 and S6, and **before S7's post timing** — or, on a PR the merger merges, at S7-queued: after
+its refresh and any **Approve** the operator had to give, and just before the review posts (the shared file's "When it is
+written"):
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/scripts/carry_forward.py render --head <gated head> --verdict APPROVE \
@@ -168,6 +189,11 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py comment <owner/repo> pr <PR> "<facts
   [--delete-marker-id <facts.carry_forward.record.comment_id>]
 ```
 
+**Every `facts.rigor` and `facts.carry_forward` value in this section and §6 is the latest full prep's** (SKILL.md §1):
+after a base update, the full prep at the new head (§3), never an earlier one. The `--refresh` just before the record or
+the void reports both `null`. That `null` is never `--inputs none`, never "no counted record", and never S7's
+`Inputs: none` stop.
+
 - `--full-rules` when `facts.rigor.full_rules`.
 - **`--inputs none`** when the issues the verdict was judged against are not exactly
   `facts.carry_forward.inputs_issues` — the S2 `Issue link` card answered **Intentionally standalone** or named
@@ -177,8 +203,7 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py comment <owner/repo> pr <PR> "<facts
   `<facts.scratch>/plan-threads.txt` — written by S4.6, or copied there from the carried ones (§4). Pass each one this
   session wrote or copied (never a file an earlier session left in the scratch dir), a carried APPROVE's included, so the next base update finds them again: without them `flags` takes no
   `--triage` and would re-cut or retire an accepted batch.
-- `--approved-at` when `facts.carry_forward.approved_at` is non-null, read from this session's latest full prep —
-  after a base update, the full prep at the new head (§3), never the opening prep's value; absent, `render` stamps
+- `--approved-at` when `facts.carry_forward.approved_at` is non-null; absent, `render` stamps
   the current UTC time (the shared file's "The approval time").
 - `--merge` is S6's strategy (`squash` or `merge`, or `rebase` on its clamp); with `squash`, the two files S6 wrote:
   the subject it composed and the body it staged (the shared file's "The recorded merge").
@@ -188,7 +213,11 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py comment <owner/repo> pr <PR> "<facts
   `--inputs none` and without the three block files, keeping `--approved-at`, `--merge` and the squash files, then
   the same `comment`. A second `BODY_TOO_LONG` (the squash body alone passes the cap) writes no record: void the
   counted record, if any, with the COMMENT render below, and say in the review body that this APPROVE has no verdict
-  record (the shared file's "When the fallback is refused too").
+  record (the shared file's "When the fallback is refused too"). On a standard PR the merger merges whose last refresh read
+  `base-moved`, post no fallback: it would hold `Inputs: none`, so this is §1's stop, S7-skip as `base-moved`. On a PR the merger merges, an APPROVE
+  whose record `comment` failed to post twice takes the same route: void the counted record, if any, and say so in the
+  review body. Either way the handoff is `merge: skipped (no-record)`. If that void fails too, the older APPROVE still
+  counts and a merger run could merge on it: the `Why:` quotes the error and gives that record's URL.
 
 **A COMMENT voids the record** whenever one is counted (the shared file's "Voiding"): the evaluator's own COMMENT
 verdict, or the operator's **Needs Revision** / **Reject** at S7-gate. Render the same command with
@@ -199,8 +228,8 @@ it in place:
 ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py edit-comment <owner/repo> <comment_id> "<facts.scratch>/verdict-record.md"
 ```
 
-`<comment_id>` is `facts.carry_forward.record.comment_id`, or the post receipt's `comment_id` for a record this
-session posted. When that id is `null`, post the COMMENT record with `gh_persist.py comment <owner/repo> pr <PR>
+`<comment_id>` is the post receipt's `comment_id` when this session posted a record since its latest full prep, else
+`facts.carry_forward.record.comment_id`. When that id is `null`, post the COMMENT record with `gh_persist.py comment <owner/repo> pr <PR>
 "<facts.scratch>/verdict-record.md"` and no `--delete-marker-id` instead. With no counted record a COMMENT writes
 nothing.
 

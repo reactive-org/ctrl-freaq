@@ -740,13 +740,13 @@ class EpicDocRealityTests(unittest.TestCase):
         self.prd = PRD.read_text(encoding="utf-8")
 
     def test_claude_md_counts_seven_stages(self):
-        self.assertIn("\n### Seventeen skills: seven pipeline stages, ten standalone tools\n", self.claude)
+        self.assertIn("\n### Eighteen skills: seven pipeline stages, eleven standalone tools\n", self.claude)
 
     def test_claude_md_lists_the_designer_scripts(self):
         repo = _section(self.claude, "## What this repo is")
         self.assertIn("`scripts/prep_designer.py`", repo)
         self.assertIn("`scripts/design_record.py`", repo)
-        self.assertIn("the sixteen `prep_*.py`", repo)
+        self.assertIn("the seventeen `prep_*.py`", repo)
 
     def test_claude_md_names_the_record_and_the_block(self):
         coupling = _section(self.claude, "### Coupling to a consuming repo is convention-driven")
