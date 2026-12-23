@@ -284,7 +284,7 @@ not tell a round of nits from a round of new bugs.
      ceiling's count carries on).
    - **An operator message** that arrived during the round is acted on now, after the round's commit (a change request, after the join too), never by abandoning it ([`../references/phase-continuation.md`](../references/phase-continuation.md) §4.4): notes on this phase are the next round's input (a settled loop re-opens on them, Reset) — except, on the final pass, a note naming polish ledger ids after finalisation's announcement, a disposition answer [`finalisation.md`](../references/finalisation.md) §3 handles; notes on an earlier shipped phase are posted and held for its changes round.
    - Settled (or `budget`) and the cold read has **not** run on this phase — in this pass, nor per step 4's PR record
-     at this HEAD → step 4. Settled and it **has** → S5.1 is done; go to S5.2 (a `budget` exit too).
+     at this HEAD → step 4. Settled and it **has** → S5.1 is done; go to S5.2 (a `budget` exit too). S5.1 is never done while the §8 run is out: here and in step 4, "S5.1 is done" holds only once the join is taken and no failure reopened the loop.
 
    After `code-review`'s verdict lands, your next emissions are the round's **operational beats** (the
    classification, the fix plan, the edits, the gate), not a recap — stopping at the verdict is
@@ -325,7 +325,7 @@ not tell a round of nits from a round of new bugs.
    per-finding conversation reaches only rounds later, if at all — never the round-by-round history.
    `code: AMBIGUOUS` (missing or empty staged diff) → repair the staging and re-dispatch, or surface the
    failure to the operator; never read it as "no findings". An empty `## Findings` → stage the
-   `Cold read: phase <N> @ <sha>` line into the loop comment; S5.1 is done. Findings → run one fix round (step 2,
+   `Cold read: phase <N> @ <sha>` line into the loop comment; S5.1 is done, the join taken (step 3). Findings → run one fix round (step 2,
    those findings as the verdict; its reply carries the `Cold read:` line), then continue at step 1 under
    step 3's rules — the cold read is never dispatched twice for one phase, so the next settle ends S5.1.
    `code-review` stays the terminal gate; the cold read supplements the reviewer, never substitutes for it. All of this is the pass's `steps.cold_read` at `every-phase-loop`, the `full` value. At `every-phase-once` it runs on every phase, after a `budget` exit too, and its findings get one fix round then, when that round committed, one `code-review` at the pass's level over its commit (`<round sha>^...HEAD`), neither counted by the limit, with no Reset: a defect that review finds is left open, and polish either read finds is recorded unfixed; S5.1 is then done. At `final-once` it runs on the final pass only (a non-final pass skips this step) and always runs, after a `budget` exit too: one fix round with no re-review, polish recorded unfixed, uncounted; S5.1 is then done. A dismissal in either one-time review takes step 4's dismissal check under the pass's `steps.dismissal_check`, and an overturned one is a defect that review found.

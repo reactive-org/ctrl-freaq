@@ -3955,7 +3955,6 @@ class TestOverlapTests(unittest.TestCase):
 
     def setUp(self):
         self.spine = self._flat((PLAYBOOKS_DIR / SPINE).read_text(encoding="utf-8"))
-        self.overlap = self._ref("test-overlap.md")
 
     def test_the_spine_orders_front_half_commit_run_review(self):
         gate = self.spine.split("**§8 pre-push verification gate**", 1)[1].split("**Stage the PR", 1)[0]
@@ -4005,6 +4004,20 @@ class TestOverlapTests(unittest.TestCase):
                        "it may run before the join, and still counts for the phase"):
             self.assertIn(needle, self.spine)
         self.assertIn("a loop settled only provisionally", self._ref("finalisation.md"))
+
+    def test_the_loop_is_never_done_while_the_run_is_out(self):
+        # Review R1.1 / R1.2: step 4 may run before the join, so "S5.1 is done" waits for it; an accepted
+        # `Tests red` answer is the third way the provisional settle ends.
+        self.assertIn('"S5.1 is done" holds only once the join is taken and no failure reopened the loop', self.spine)
+        self.assertIn("S5.1 is done, the join taken (step 3)", self.spine)
+        failed = self._ref("test-overlap.md", "## §5 A failed run", "## §6")
+        self.assertIn("so does a continuing `Tests red` answer to a second no-result", failed)
+
+    def test_a_cleared_failure_leaves_the_record(self):
+        # Review R1.3 / R1.4: a red on reverted edits never blocks the push, and a fixed test is no longer listed.
+        record = self._ref("test-overlap.md", "## §7 The record")
+        self.assertIn("**A red on edits that were then reverted or discarded does not stand**", record)
+        self.assertIn("drops their lines from `## Known failures`", record)
 
     def test_stopping_is_by_task_id(self):
         stopping = self._ref("test-overlap.md", "## §6 Stopping", "## §7")

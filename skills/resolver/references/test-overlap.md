@@ -99,7 +99,8 @@ a resumed pass has already spent `steps.review_rounds`, that review is one uncou
 round's commit (`<round sha>^...HEAD`).
 
 **A first review with nothing to fix settles provisionally.** The cold read may run, then the session waits at the
-join. `passed` makes the settle final. A failure reopens the loop with a fix round of its own under S5.1's **Reset**
+join. `passed` makes the settle final, and so does a continuing `Tests red` answer to a second no-result (**Push with
+reds**, or **Defer the tests** once its skip annotations are committed). A failure reopens the loop with a fix round of its own under S5.1's **Reset**
 rule; under a set `steps.review_rounds`, which has no Reset, its re-review is the next counted round. A cold read that
 already ran **still counts for the phase**: it is never dispatched twice for one phase, and the later commits get
 `code-review`. Cold-read findings and test failures that are both waiting share one fix round. Finalisation starts
@@ -174,11 +175,15 @@ outcome, or on a terminating exit, whose outcome may be `failed` or `unfinished`
 when failures stand, and `unfinished` when the card was asked for a second no-result.
 
 - **A no-result whose re-run gives a verdict takes that verdict.**
+- **A red on edits that were then reverted or discarded does not stand** — finalisation's reverts, a CI fix round's
+  discarded edits, a **Re-plan** pass whose gate escalated. HEAD is back on a tree the gate already judged, so the
+  outcome is the one that tree had.
 - **A pass that entered on a settled line** starts from that line's outcome, so an `accepted` or `passed` carries
   through a round that selects nothing, and one that commits nothing leaves the line as it was. A pass that ran the
   owed gate writes its outcome even when it commits nothing. A CI fix cycle starts from the line S5.2 wrote, by the same rule ([`ci-watch.md`](ci-watch.md) §7 step 7).
 - **On `failed`**, `## Known failures` lists each failing test as not fixed, with the answer that ended the run. On
-  `failed` and `unfinished`, the handoff's `Why:` says so ([`handoff-renderings.md`](handoff-renderings.md)).
+  `failed` and `unfinished`, the handoff's `Why:` says so ([`handoff-renderings.md`](handoff-renderings.md)). The later
+  pass whose gate passes those tests drops their lines from `## Known failures` in the PR-body write that records it.
 
 The next prep reads the line as `facts.test_gate`: `{outcome, sha, trusted, settles_head}`. `settles_head` is true only
 when this account opened the PR, the outcome is settled and `sha` is the workspace HEAD. It is `null` on an epic
