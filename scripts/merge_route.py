@@ -595,8 +595,9 @@ _SHIPPED_POINTER_RE = re.compile(r"\bshipped on #\d|\bshipped-phase record", re.
 
 
 # Forms a test plan can name a test in that `parse.plan_path_findings` does not report: a slashless file pattern in the
-# middle of a bullet, and a test runner's `path::id`.
-_PATTERN_NAME_RE = re.compile(r"`[^`\s/]*[*?\[{}<>][^`\s/]*\.\w+(?=[`:])")
+# middle of a bullet, and a test runner's `path::id`. Each counts only against the PR's own files (an extension one of them
+# has, a name one of them has), since a field like `threads[].state` and a symbol like `Foo::Bar` have the same shape.
+_PATTERN_NAME_RE = re.compile(r"`[^`\s/]*[*?\[{}<>][^`\s/]*\.(\w+)(?=[`:])")
 _NODE_ID_RE = re.compile(r"`([^`\s:]+)::")
 
 
@@ -605,11 +606,12 @@ def _planned_tests(facts, files):
     closing issue has a plan, or one that has cannot be read, or its test plan is absent or empty, or holds a pointer
     instead of its entries: the stub of a part comment that is missing or duplicated, or an old plan's bullet for a
     shipped-phase record, or names a test in backticks by anything but its path: a pattern, a bare file name or a
-    ``path::id``. ``files``, the PR's own, tell the last two from a symbol. No pattern is expanded: the plan's paths match
+    ``path::id``. ``files``, the PR's own, tell these from a symbol or a field. No pattern is expanded: the plan's paths match
     literally here as everywhere. An empty list says the plans were read whole and name no file."""
     plans = [facts["plans"].get(str(issue.get("number"))) or {} for issue in facts["pr"]["closingIssuesReferences"]]
     plans = [plan for plan in plans if plan.get("present")]
     names = set(files) | {path.rsplit("/", 1)[-1] for path in files}
+    extensions = {name.rsplit(".", 1)[-1] for name in names if "." in name}
     spans = []
     for plan in plans:
         if plan.get("ambiguous") or not plan.get("body_path"):
@@ -626,7 +628,8 @@ def _planned_tests(facts, files):
                 return None
             # Indented, so that no line of the body reads as the next section's heading.
             text = "## Test plan\n" + "\n".join(" " + line for line in lines)
-            if (parse.plan_path_findings(text, files)["unreadable"] or _PATTERN_NAME_RE.search(text)
+            if (parse.plan_path_findings(text, files)["unreadable"]
+                    or extensions.intersection(_PATTERN_NAME_RE.findall(text))
                     or names.intersection(_NODE_ID_RE.findall(text))):
                 return None
             spans += parse.planned_paths(text, ("Test plan",))

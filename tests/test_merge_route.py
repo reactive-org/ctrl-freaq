@@ -956,7 +956,8 @@ class PlannedTestsTests(unittest.TestCase):
                     self.assertIsNone(self.spans("## Test plan\n" + bullet % name))
                     self.assertIsNone(self.spans(self.READ, "## Test plan\n" + bullet % name))
         # A symbol or a grammar example beside the path names no test.
-        self.assertEqual(self.spans("## Test plan\n- `tests/a_test.py`: `F<m>`, `[`, `Foo::Bar`\n")[0], "tests/a_test.py")
+        self.assertEqual(self.spans("## Test plan\n- `tests/a_test.py`: `F<m>`, `[`, `Foo::Bar`, "
+                                    "`threads[].design.adopted`, `facts.<key>.level`\n")[0], "tests/a_test.py")
 
     def test_a_test_plan_is_read_to_its_end_and_no_further(self):
         fenced = self.READ + "```\n## not a heading\n```\n- `tests/b_test.py`\n## Risks\n- `c.py`\n"
