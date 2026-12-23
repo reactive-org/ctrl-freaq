@@ -51,11 +51,12 @@ SCRIPT = SCRIPTS_DIR / "prep_evaluator.py"
 
 sys.path.insert(0, str(SCRIPTS_DIR))
 
+import delivery_log  # noqa: E402  (the per-story records of #290's epic facts)
 import carry_forward  # noqa: E402  (#255: the verdict record the carry-forward fixtures carry)
 import prep_evaluator  # noqa: E402  (import after sys.path setup, by necessity)
 import rigor  # noqa: E402  (the rigor label query the #198 fixtures answer)
 import review_threads  # noqa: E402  (#206: the design clearance the evaluator's fact feeds)
-from tests.support import envelope_asserts, gitsandbox, shimenv  # noqa: E402
+from tests.support import envelope_asserts, gitsandbox, mergersandbox, shimenv  # noqa: E402
 
 
 def _write(path, text):
@@ -599,8 +600,10 @@ class PlanFactsTests(PrepEvaluatorSandboxTestCase):
         self.assertEqual(envelope["review_issue"], 43)
         design = envelope["design"]
         self.assertEqual((design["issue"], design["citation"], design["check"]), (43, "none", "none"))
-        # The fallback reads the design fact alone: the closing-issue facts keep their source.
-        self.assertEqual((envelope["plans"], envelope["dod"], envelope["blocked_by"]), ({}, {}, {}))
+        # #290: that issue's plan and blockers count too. Whose Definition of done is judged stays the card's choice.
+        self.assertTrue(envelope["plans"]["43"]["present"])
+        self.assertEqual((envelope["dod"], envelope["blocked_by"], envelope["deps_available"]),
+                         ({}, {"43": []}, {"43": True}))
         # F1, accepted by this account's decision reply against target `aaaaaaaaaaaa`, carries `{target, summary}`:
         # since #270 its `accepted` state clears it, whatever #43's plan cites.
         (thread,) = envelope["review_threads"]["threads"]
@@ -638,6 +641,7 @@ class PlanFactsTests(PrepEvaluatorSandboxTestCase):
         envelope = self._envelope(fixture_case="prep_evaluator_default_base_no_closing")
         self.assertEqual((envelope["pr_type"], envelope["review_issue"]), ("standard", 42))
         self.assertIsNone(envelope["design"])
+        self.assertEqual((envelope["plans"], envelope["blocked_by"]), ({}, {}))
 
     def test_a_non_default_base_pr_that_is_not_a_story_reads_the_branch_issues_design(self):
         # The gap is the base, not the PR type: a PR the operator opened onto `release-2` records no closing reference
@@ -1319,11 +1323,9 @@ class ParentEpicStorySetTests(PrepEvaluatorSandboxTestCase):
             body = Path(log["legacy"]["body_path"]).read_text(encoding="utf-8")
         self.assertTrue(body.startswith("<!-- epic-delivery-log:v1 -->"))
         self.assertIn("#90 \u2014 delivered:", body)
-        # This PR closes #42, which the log does NOT record (its only entry is #90), so this story
-        # has no existing record and Action 3 creates one. The distinction is the point: `present`
-        # answers "does the epic have a log", `story_recorded_in` answers "is THIS story already
-        # recorded, and in which tier" — conflating them is how a re-record writes a second entry.
-        self.assertEqual(log["story_number"], 42)
+        # This PR closes #42, the epic itself, and its branch names no story either, so no record is this
+        # story's (`StoryFactsTests` holds the PR that does name one).
+        self.assertIsNone(log["story_number"])
         self.assertIsNone(log["story_recorded_in"])
 
     def test_absent_delivery_log_reports_present_false_without_an_id(self):
@@ -1343,12 +1345,7 @@ class ParentEpicStorySetTests(PrepEvaluatorSandboxTestCase):
         self.assertEqual(log["log_source"], "entries")
         self.assertEqual(log["entry_count"], 2)
         self.assertNotIn("legacy", log)
-        # This PR closes #42, which HAS its own entry comment, so Action 3 takes the in-place
-        # `edit-comment` arm against that comment's numeric REST id.
-        self.assertEqual(log["story_number"], 42)
-        self.assertEqual(log["story_recorded_in"], "entries")
-        self.assertEqual(log["entry"]["comment_id"], 5350499100)
-        self.assertNotIn("IC_", str(log["entry"]["comment_id"]))
+        self.assertEqual({e["comment_id"] for e in log["entries"]}, {5350498958, 5350499100})
 
     def test_every_resolved_record_is_exposed_not_just_this_story_s(self):
         """The write has to stay idempotent even when the closing-issue set cannot name a single
@@ -1375,8 +1372,6 @@ class ParentEpicStorySetTests(PrepEvaluatorSandboxTestCase):
         self.assertEqual(log["log_source"], "mixed")
         self.assertEqual(log["entry_count"], 1)
         self.assertEqual(log["legacy"]["comment_id"], 5350498958)
-        # #42 is recorded in neither tier, so Action 3 creates its entry.
-        self.assertEqual(log["story_number"], 42)
         self.assertIsNone(log["story_recorded_in"])
 
     def test_two_entries_for_one_story_degrade_without_gating_the_story_set(self):
@@ -2194,6 +2189,58 @@ class UsageErrorTests(unittest.TestCase):
 
 
 
+class StoryFactsTests(unittest.TestCase):
+    """#290: which story a story PR delivers, what its epic plan makes it wait for, and where it is recorded."""
+
+    PLAN = mergersandbox.epic_plan([11, 12, 13], (12, 11, "merge order", "merge"),
+                                   (13, 11, "merge order", "merge", "it ships"))
+
+    def facts(self, head="12-fix", plans=(PLAN,), shipped=(), closing=(), stories=(11, 12, 13), envelope="read"):
+        bodies = ["<!-- implementation-plan:v1 -->\n" + plan for plan in plans]
+        bodies += ["%s\n- #%d — delivered: x @ `abc1234` (PR #1, merged 2026-12-01)" % (delivery_log.entry_marker(n), n)
+                   for n in shipped]
+        thread = [UntrustedMarkedCommentTests.comment(number, body) for number, body in enumerate(bodies, 1)]
+        if envelope == "read":
+            envelope = {"thread": json.dumps(thread), "thread_mode": "inline", "title": "Epic", "state": "OPEN",
+                        "issue_body": "", "sub_issues": [{"number": n, "title": "s", "state": "OPEN"} for n in stories]}
+        pr = {"number": 5, "baseRefName": "epic/4-x", "headRefName": head,
+              "closingIssuesReferences": [{"number": n} for n in closing]}
+        with tempfile.TemporaryDirectory() as scratch, \
+                mock.patch.object(prep_evaluator, "_gather_epic", return_value=envelope):
+            facts, self.notices = prep_evaluator._build_epic_facts(pr, "o/r", scratch)
+        return facts
+
+    def read(self, **fields):
+        facts = self.facts(**fields)
+        return facts["story"], facts["plan_listed"], facts["waits_on"]
+
+    def test_a_storys_edge_holds_until_the_log_records_the_story_it_waits_for(self):
+        wait = {"story": 11, "gate": "merge", "condition": None}
+        self.assertEqual(self.read(), (12, True, [wait]))
+        self.assertEqual(self.read(shipped=[11]), (12, True, []))
+        self.assertEqual(self.read(head="x", closing=[13]), (13, True, [dict(wait, condition="it ships")]))
+
+    def test_a_duplicated_record_holds_only_the_stories_that_wait_for_it(self):
+        self.assertEqual(self.read(shipped=[13, 13, 11])[2], [])
+        self.assertEqual([w["story"] for w in self.read(shipped=[11, 11, 13])[2]], [11])
+
+    def test_nothing_to_wait_for_is_an_empty_list_and_an_unread_plan_never_is(self):
+        self.assertEqual(self.read(plans=[]), (12, None, []))
+        self.assertEqual(self.read(head="fix"), (None, False, []))
+        self.assertEqual(self.read(head="14-fix", stories=[11, 14]), (14, False, []))
+        self.assertEqual(self.read(plans=[self.PLAN, self.PLAN]), (12, None, None))
+        self.assertTrue(any("epic #4 carries 2 plan comments" in note for note in self.notices))
+        self.assertEqual(self.read(envelope=None), (None, None, None))
+
+    def test_where_the_story_is_already_recorded(self):
+        log = self.facts(shipped=[11, 12])["delivery_log"]
+        self.assertEqual((log["story_number"], log["story_recorded_in"], log["entry"]["comment_id"]), (12, "entries", 3))
+        log = self.facts(shipped=[11])["delivery_log"]
+        self.assertEqual((log["story_number"], log["story_recorded_in"]), (12, None))
+        self.assertIsNone(self.facts(head="fix", shipped=[11])["delivery_log"]["story_number"])
+        self.assertTrue(any("name none of epic #4's stories" in note for note in self.notices))
+
+
 class UntrustedMarkedCommentTests(unittest.TestCase):
     """#179: the evaluator's own thread scans (plan, parts, shipped records, delivery log) read trusted
     authors only, and forward each skipped family as a `MARKER_UNTRUSTED` notice."""
@@ -2260,7 +2307,7 @@ class UntrustedMarkedCommentTests(unittest.TestCase):
         entry = delivery_log.entry_marker(7) + "\n- #7 — delivered: Shape @ `abc1234` (PR #9, merged 2026-08-01)"
         with tempfile.TemporaryDirectory() as scratch:
             facts, notices = prep_evaluator._build_delivery_log_facts(
-                self.envelope(self.comment(1, entry, "NONE")), scratch, 4, [7]
+                self.envelope(self.comment(1, entry, "NONE")), scratch, 4, 7
             )
         self.assertEqual(facts, {"present": False, "ambiguous": False})
         self.assertEqual(len(self.untrusted(notices)), 1)
@@ -2702,6 +2749,19 @@ class CarryForwardFactTests(PrepEvaluatorSandboxTestCase):
                 edited = self._run_mutated("prep_evaluator_story_no_closing", mutate)["carry_forward"]
                 self.assertEqual(edited["inputs_issues"], [43])
                 self.assertNotEqual(edited["inputs"], base["inputs"])
+
+    def test_an_open_blocker_of_a_story_prs_branch_issue_is_said(self):
+        self._story_branch()
+
+        def block(fixtures):
+            node = {"number": 7, "title": "First", "state": "OPEN", "url": "https://github.com/octo/widgets/issues/7"}
+            self._edit_json(fixtures / "issue_43_view.json",
+                            lambda view: view.update(blockedBy={"nodes": [node], "totalCount": 1}))
+
+        envelope = self._run_mutated("prep_evaluator_story_no_closing", block)
+        self.assertEqual([b["number"] for b in envelope["blocked_by"]["43"]], [7])
+        self.assertTrue(any(line.startswith("this branch's issue #43 has 1 open native blocker")
+                            for line in envelope["attention"]))
 
     def test_a_default_base_pr_with_no_closing_reference_reads_no_inputs(self):
         envelope = self._run_mutated("prep_evaluator_default_base_no_closing", self._add_record("a" * 40, "f" * 64))

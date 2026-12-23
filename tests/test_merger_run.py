@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import design_record  # noqa: E402
-from tests.support.mergersandbox import RED, MergerSandbox, git  # noqa: E402
+from tests.support.mergersandbox import RED, MergerSandbox, epic_plan, git  # noqa: E402
 
 
 class MergerRunCase(MergerSandbox):
@@ -321,6 +321,81 @@ class QueueTests(MergerRunCase):
         self.assertEqual(refused["decision"]["context"]["pr"], 1)
         self.assertTrue(self.route("release", None)["released"])
         self.prep()
+
+
+class EpicTests(MergerRunCase):
+    """Story PRs into their epic's branch (#290): 102 may merge only after 101."""
+
+    def setUp(self):
+        super().setUp()
+        self.open_epic()
+        self.first, self.second = self.open_story(1), self.open_story(2)
+        self.epic.plans = [epic_plan([101, 102], (102, 101, "merge order", "merge"))]
+        self.approve(self.second, "2026-12-20T10:00:00Z")
+        self.approve(self.first, "2026-12-20T11:00:00Z")
+
+    def shipped(self, story):
+        """What the story's merge records on the epic."""
+        self.epic.comments.append("<!-- epic-delivery-log:v2:story:%d -->\n- #%d — delivered: x @ `abc1234` (PR #1, merged "
+                                  "2026-12-20)" % (story, story))
+
+    def test_the_story_approved_later_goes_first_by_its_edge_and_both_merge(self):
+        self.assertEqual([entry["number"] for entry in self.prep("--target", self.epic.branch)["queue"]], [1, 2])
+        self.assertRoutes(self.route("check", self.first), "route", "merge")
+        self.merge(self.first)
+        self.assertRoutes(self.route("check", self.second), "pass-over", None, ["waits-on"])  # its record is not written
+        self.shipped(101)
+        self.assertRoutes(self.route("check", self.second), "update")
+        self.assertRoutes(self.update(self.second), "route", "merge")
+        self.merge(self.second)
+        merged = git(["ls-tree", "--name-only", "refs/heads/" + self.epic.branch], self.origin.path).splitlines()
+        self.assertLessEqual({"file1.txt", "file2.txt"}, set(merged))
+        self.assertNotIn("file1.txt", git(["ls-tree", "--name-only", "refs/heads/main"], self.origin.path))
+
+    def test_a_story_whose_predecessor_left_the_queue_is_passed_over_with_its_approval_kept(self):
+        self.prep("--target", self.epic.branch)
+        self.first.rollup = RED
+        self.assertRoutes(self.route("check", self.first), "route", "eject", ["ci-red"])
+        answer = self.route("check", self.second)
+        self.assertRoutes(answer, "pass-over", None, ["waits-on"])
+        self.assertEqual((answer["details"], answer["issues"]), ({"waits-on": "#101 (merge)"}, [102]))
+        self.assertEqual(answer["record"]["comment_id"], 2000)
+
+    def test_a_named_pr_merges_ahead_once_that_very_wait_is_accepted(self):
+        self.prep("2")
+        self.assertRoutes(self.route("check", self.second), "pass-over", None, ["waits-on"])
+        self.assertRoutes(self.route("check", self.second, "--accept-waits-on", "103"), "pass-over", None, ["waits-on"])
+        self.assertRoutes(self.route("check", self.second, "--accept-waits-on", "101,103"), "route", "merge")
+
+    def test_an_open_blocker_of_the_story_leaves(self):
+        self.prep("--target", self.epic.branch)
+        self.first.blocked_by = [{"number": 7, "title": "x", "state": "OPEN",
+                                  "url": "https://github.com/octo/widgets/issues/7"}]
+        self.assertRoutes(self.route("check", self.first), "route", "leave", ["blocked-by"])
+
+    def test_an_epic_that_cannot_be_read_never_merges(self):
+        self.prep("--target", self.epic.branch)
+        self.epic.plans *= 2
+        answer = self.route("check", self.first)
+        self.assertRoutes(answer, "route", "leave", ["gate-unread"])
+        self.assertEqual(answer["details"], {"gate-unread": "epic.waits_on"})
+
+    def test_an_epic_change_to_a_storys_own_file_merges_after_the_re_check(self):
+        lines = ["line %d" % n for n in range(30)]
+        third = self.open_story(3, {"long.txt": "\n".join(lines) + "\n"})
+        third.plan = RuleTwoTests.PLAN
+        self.approve(third)
+        self.merge(third)
+        fourth = self.open_story(4, {"long.txt": "\n".join(["mine"] + lines[1:]) + "\n"})
+        fourth.plan = third.plan
+        self.approve(fourth)
+        fifth = self.open_story(5, {"long.txt": "\n".join(lines[:-1] + ["theirs"]) + "\n"})
+        self.merge(fifth)
+        self.prep("4")
+        self.assertRoutes(self.route("check", fourth), "update")
+        answer = self.update(fourth)
+        self.assertRoutes(answer, "route", "merge")
+        self.assertEqual(answer["recheck"]["touched"], ["long.txt"])
 
 
 if __name__ == "__main__":

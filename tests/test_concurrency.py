@@ -334,6 +334,38 @@ class MalformedReasonTests(unittest.TestCase):
         self.assert_malformed(body, [entry(body, first, "cycle")])
 
 
+class WaitsOnTests(unittest.TestCase):
+    """`waits_on`: what still holds a story's merge, over the reader's own result (#290)."""
+
+    GRAPH = ["| #1 | — | — | — | — |", "| #2 | #1 | merge order | merge | — |",
+             "| #3 | #1 | contract `core` | start | — |", "| #3 | #2 | order | build | it ships |"]
+    SETS = ["- **Wave 1: #1 and #2.** Both.", "- **Wave 2: #3.** After."]
+
+    def waits(self, story, shipped=(), rows=GRAPH, **fields):
+        return concurrency.waits_on(concurrency.read(plan(rows=rows, sets=self.SETS, **fields)), story, set(shipped))
+
+    def test_every_gate_holds_until_its_story_has_shipped(self):
+        self.assertEqual(self.waits(2), [{"story": 1, "gate": "merge", "condition": None}])
+        self.assertEqual(self.waits(2, {1}), [])
+        self.assertEqual(self.waits(3), [{"story": 1, "gate": "start", "condition": None},
+                                         {"story": 2, "gate": "build", "condition": "it ships"}])
+        self.assertEqual(self.waits(3, {1}), [{"story": 2, "gate": "build", "condition": "it ships"}])
+
+    def test_a_story_named_twice_is_kept_once_and_an_unconditional_edge_wins(self):
+        for condition, expected in (("—", None), ("it merges", "it starts; it merges")):
+            rows = self.GRAPH[:3] + ["| #3 | #2 | order | start | it starts |",
+                                     "| #3 | #2 | merge order | merge | %s |" % condition]
+            self.assertEqual(self.waits(3, {1}, rows), [{"story": 2, "gate": "start", "condition": expected}])
+
+    def test_a_malformed_declaration_holds_the_serial_order(self):
+        self.assertEqual(self.waits(3, header="| Story |"), [{"story": 2, "gate": "start", "condition": None}])
+
+    def test_no_plan_and_an_unlisted_story_wait_for_nothing(self):
+        self.assertEqual(self.waits(9), [])
+        self.assertEqual(self.waits(None), [])
+        self.assertEqual(concurrency.waits_on(concurrency.read(""), 2, set()), [])
+
+
 class Epic108FixtureTests(unittest.TestCase):
     def test_the_hand_written_declaration_reads_as_header_and_serial(self):
         body = (FIXTURES / "epic-108-plan.md").read_text(encoding="utf-8")

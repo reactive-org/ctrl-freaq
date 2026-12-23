@@ -385,3 +385,21 @@ def read(plan_body):
         [{"name": entry["name"], "stories": entry["stories"]} for entry in sets],
         [],
     )
+
+
+def waits_on(result, story, shipped):
+    """What ``story`` still waits on before it may merge: ``[{"story", "gate", "condition"}]``, ``[]`` when nothing.
+
+    ``result`` is :func:`read`'s and ``shipped`` the stories already merged. Every gate counts, ``merge`` or not: a later
+    step needs the earlier gates too, and on a fallback the serial order is all ``start`` edges. A story named by several
+    unmet edges is kept once, at its first gate in :data:`GATES` order, with a ``condition`` only when every one of those
+    edges has one, so that a conditional edge never hides an unconditional one. A story the plan does not list waits on
+    nothing."""
+    entry = next((e for e in result["stories"] if e["number"] == story), None)
+    waits = {}
+    for gate in GATES if entry is not None else ():
+        for edge in entry[gate]:
+            if edge["waits_on"] not in shipped:
+                waits.setdefault(edge["waits_on"], (gate, []))[1].append(edge["condition"])
+    return [{"story": number, "gate": gate, "condition": "; ".join(conditions) if all(conditions) else None}
+            for number, (gate, conditions) in waits.items()]

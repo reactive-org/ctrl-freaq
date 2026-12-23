@@ -53,6 +53,7 @@ def clean_facts():
         "blocked_by": {"42": []},
         "design": None,
         "workspace": {"setup": {"succeeded": True}},
+        "epic": {"waits_on": []},  # read on a story alone
     }
 
 
@@ -89,7 +90,7 @@ class RouteTableTests(unittest.TestCase):
         for path, value in (changes or {}).items():
             _set(facts, path, value)
         reasons = (facts["carry_forward"] or {}).get("reasons", ["same-head"])
-        moved = facts["pr_type"] == "standard" and "same-head" not in reasons
+        moved = facts["pr_type"] != "epic-integration" and "same-head" not in reasons
         args = dict(pass_reason=None, record=RECORD, conversation=[],
                     flags={"new": [], "untriaged": []} if moved else None, updates=0, unregistered=0,
                     cache_green=False, tip_missing=False, author_trusted=True)
@@ -106,8 +107,23 @@ class RouteTableTests(unittest.TestCase):
             self.assertEqual(self.derive({"target.state": state, "merge_guard": None}), ("gone", None, []))
 
     def test_every_pass_reason_passes_over_whatever_else_fails(self):
-        for reason in set(merge_route.PASS_REASONS) - {"no-checks"}:
+        for reason in set(merge_route.PASS_REASONS) - {"no-checks", "waits-on"}:
             self.assertEqual(self.derive({"pr.isDraft": True}, pass_reason=reason), ("pass-over", None, [reason]))
+
+    def test_a_story_that_waits_for_another_is_passed_over_until_that_wait_is_gone_or_accepted(self):
+        waits = [{"story": 7, "gate": "merge", "condition": None}, {"story": 8, "gate": "start", "condition": "it ships"}]
+        story = {"pr_type": "story", "epic.waits_on": waits}
+        passed = ("pass-over", None, ["waits-on"])
+        # The approval is kept whatever else fails, and the edge is no gate of any other PR type.
+        self.assertEqual(self.derive(dict(story, **{"pr.isDraft": True})), passed)
+        self.assertEqual(self.derive(dict(story, pr_type="standard")), ("route", "merge", []))
+        self.assertEqual(self.derive(dict(story, **{"epic.waits_on": []})), ("route", "merge", []))
+        self.assertEqual(self.derive(story, accepted_waits=frozenset({7})), passed)
+        self.assertEqual(self.derive(story, accepted_waits=frozenset({9})), passed)
+        self.assertEqual(self.derive(story, accepted_waits=frozenset({7, 8})), ("route", "merge", []))
+        # Every other pass reason comes first.
+        self.assertEqual(self.derive(story, pass_reason="dirty-worktree"), ("pass-over", None, ["dirty-worktree"]))
+        self.assertEqual(merge_route.waits_detail(waits), "#7 (merge); #8 (start), if it ships")
 
     def test_a_worktree_whose_setup_failed_is_no_usable_worktree(self):
         """The evaluator's assembly runs the repo's setup commands and reports a failure as a value. A local gate or an
@@ -363,7 +379,8 @@ class RouteTableTests(unittest.TestCase):
     def test_no_fact_the_table_reads_can_go_missing_and_still_merge(self):
         # At a moved head, below `full`, on a forced ask and a planned UI issue: the rows that read the most.
         full = clean_facts()
-        for path, value in dict(FORCED, design={"check": "none"}).items():
+        for path, value in dict(FORCED, design={"check": "none"}, pr_type="story",
+                                **{"config.merge_policy": {"story": "auto"}}).items():
             _set(full, path, value)
         args = dict(pass_reason=None, record=MEDIUM, conversation=[], flags={"new": [], "untriaged": []}, updates=0,
                     unregistered=0, cache_green=False, tip_missing=False, author_trusted=True)
@@ -375,7 +392,7 @@ class RouteTableTests(unittest.TestCase):
             "config.sensitive_paths.forced_ask", "carry_forward", "carry_forward.reasons",
             "review_threads", "review_threads.available", "review_threads.truncated", "review_threads.threads",
             "highlights", "highlights.phases", "security", "security.entries", "blocked_by", "design", "design.check",
-            "workspace", "workspace.setup", "workspace.setup.succeeded",
+            "workspace", "workspace.setup", "workspace.setup.succeeded", "epic", "epic.waits_on",
         ]
         for path in paths:
             facts = copy.deepcopy(full)
@@ -396,6 +413,39 @@ class RouteTableTests(unittest.TestCase):
         reasons = merge_route.PASS_REASONS + merge_route.LEAVE_REASONS + merge_route.EJECT_REASONS
         self.assertEqual(len(set(reasons)), len(reasons))
         self.assertEqual(set(reasons) - given, {"operator", "merge-refused"})
+
+
+class JudgedIssuesTests(unittest.TestCase):
+    """The issues a PR was judged against, and the PR's issues as GitHub's own fields give them (#290)."""
+
+    def test_the_branch_issue_counts_only_where_the_assembly_read_it_as_the_prs(self):
+        def judged(closing, plans):
+            return merge_route._judged_issues({"pr": {"closingIssuesReferences": [{"number": n} for n in closing]},
+                                               "review_issue": 43, "plans": dict.fromkeys(plans, {"present": False})})
+
+        self.assertEqual(judged([42], ["42"]), [42])
+        self.assertEqual(judged([], ["43"]), [43])
+        self.assertEqual(judged([], []), [])  # into the default branch: the PR names no issue
+
+    def test_the_first_judged_issues_plan_reaches_the_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "plan"
+            path.write_text("the plan", encoding="utf-8")
+            facts = {"pr": {"closingIssuesReferences": []}, "review_issue": 43,
+                     "plans": {"43": {"present": True, "body_path": str(path)}}}
+            self.assertEqual(merge_route._plan_texts(facts), ("the plan", []))
+
+    def test_an_answers_issues_fall_back_on_every_base_but_the_default_one(self):
+        def issues(base, head="43-fix", closing=()):
+            pr = {"baseRefName": base, "headRefName": head, "url": "https://github.com/octo/widgets/pull/1",
+                  "closingIssuesReferences": [issue_node(n) for n in closing]}
+            return [issue["number"] for issue in merge_route._pr_issues(pr, "main", [])]
+
+        self.assertEqual(issues("epic/9-x"), [43])
+        self.assertEqual(issues("release"), [43])
+        self.assertEqual(issues("release", closing=[7]), [7])
+        self.assertEqual(issues("release", head="fix"), [])
+        self.assertEqual(issues("main"), [])
 
 
 class CountTests(MergerSandbox):
@@ -476,7 +526,8 @@ class CheckCase(MergerSandbox):
 class CheckTests(CheckCase):
     def test_a_passed_over_pr_costs_no_facts_and_writes_nothing(self):
         self.write(self.worktree(self.pr), {"dirty.txt": "x\n"})
-        self.gh_fail = [["api"]]  # every read the facts would need
+        # Every read the facts would need: the check itself reads the PR and the repo's default branch alone.
+        self.gh_fail = [["api", "user"], ["api", "graphql"], ["issue"]]
         answer = self.route("check", self.pr)
         self.assertEqual((answer["step"], answer["reasons"]), ("pass-over", ["dirty-worktree"]))
         self.assertIsNone(answer["evidence_path"])
@@ -762,7 +813,7 @@ class MismatchTests(unittest.TestCase):
 
     PUSHED = {"code": "WORKSPACE_MISMATCH", "context": {"head_sha": HEAD}, "summary": "s"}
 
-    FACTS = {"config": {"sensitive_paths": None}, "carry_forward": None}
+    FACTS = {"pr_type": "standard", "config": {"sensitive_paths": None}, "carry_forward": None}
     DROPPED = "REVIEW_THREADS_UNAVAILABLE: x"
 
     def assemble(self, answers, after_push=None):
@@ -792,7 +843,7 @@ class MismatchTests(unittest.TestCase):
 
     def test_which_reads_another_try_can_clear(self):
         def dropped(*notices, error=None, reasons=()):
-            return merge_route._dropped_read({"config": {"sensitive_paths": {"error": error}},
+            return merge_route._dropped_read({"pr_type": "standard", "config": {"sensitive_paths": {"error": error}},
                                               "carry_forward": {"reasons": list(reasons)}}, list(notices))
 
         for name in merge_route._DROPPED_READS:
@@ -802,6 +853,10 @@ class MismatchTests(unittest.TestCase):
         self.assertTrue(dropped(reasons=["history-unreadable"]))
         self.assertFalse(dropped())
         self.assertFalse(merge_route._dropped_read(self.FACTS, []))
+        # An epic that could not be read: its `waits_on` is null, and an empty one is an answer.
+        for waits_on, again in ((None, True), ([], False)):
+            story = dict(self.FACTS, pr_type="story", epic={"waits_on": waits_on})
+            self.assertEqual(merge_route._dropped_read(story, []), again)
         self.assertFalse(dropped("REVIEW_THREADS_TRUNCATED: x", "RIGOR_BLOCK_CHANGED: the branch changes it",
                                  error='unreadable declaration: "x"', reasons=["same-head"]))
 
@@ -811,6 +866,7 @@ class MismatchAnswerTests(MergerSandbox):
         pr = self.open_pr(1)
         self.scratch.mkdir()
         with mock.patch.object(merge_route, "read_pr", return_value=self._view(pr)), \
+                mock.patch.object(merge_route, "read_default_branch", return_value="main"), \
                 mock.patch.object(merge_route, "_assemble", return_value=(None, [], MismatchTests.PUSHED)):
             answer, _notices = merge_route.build_check(REPO, 1, "main", "t", str(self.root), self.scratch)
         self.assertEqual((answer["step"], answer["reasons"]), ("pass-over", ["stale-worktree"]))
@@ -863,7 +919,12 @@ class NarrowRecheckTests(MergerSandbox):
             lines[int(number[1:]) - 1] = line
         return "\n".join(lines) + "\n"
 
-    def recheck(self, touched, *plans):
+    def test_a_story_pr_is_compared_by_its_branch_issues_plan(self):
+        # GitHub records no closing reference on it, so the plan is the branch issue's, which the assembly lists.
+        plan = "## Test plan\n- `tests/a_test.py`\n"
+        self.assertTrue(self.recheck("src/a.py", plan, story=True)["passed"])
+
+    def recheck(self, touched, *plans, story=False):
         """The re-check once the target changed ``touched``, with one closing issue per plan (``None``: it has none)."""
         self.push_to_main({"src/a.py": self.text(), "tests/a_test.py": self.text()})
         pr = self.open_pr(1, {"src/a.py": self.text(l1="mine"), "tests/a_test.py": self.text(l1="mine")})
@@ -873,9 +934,11 @@ class NarrowRecheckTests(MergerSandbox):
         git(["fetch", "-q", "origin"], worktree)
         git(["merge", "-q", "--no-ff", "--no-edit", "origin/main"], worktree)
         facts = {"workspace": {"path": str(worktree)}, "pr": {"baseRefName": "main", "closingIssuesReferences": []},
-                 "merge_guard": {"gated_head": git(["rev-parse", "HEAD"], worktree)}, "plans": {}}
+                 "merge_guard": {"gated_head": git(["rev-parse", "HEAD"], worktree)}, "plans": {},
+                 "review_issue": 0}
         for number, plan in enumerate(plans):
-            facts["pr"]["closingIssuesReferences"].append({"number": number})
+            if not story:
+                facts["pr"]["closingIssuesReferences"].append({"number": number})
             path = self.tmp / ("plan-%d.md" % number)
             path.write_text(plan or "", encoding="utf-8")
             facts["plans"][str(number)] = {"present": plan is not None, "body_path": str(path)}
@@ -914,7 +977,7 @@ class PlannedTestsTests(unittest.TestCase):
     def spans(self, *plans):
         """``_planned_tests`` over one closing issue per plan: its text, ``None`` for no plan, or a facts entry."""
         with tempfile.TemporaryDirectory() as tmp:
-            facts = {"pr": {"closingIssuesReferences": []}, "plans": {}}
+            facts = {"pr": {"closingIssuesReferences": []}, "plans": {}, "review_issue": None}
             for number, plan in enumerate(plans):
                 facts["pr"]["closingIssuesReferences"].append({"number": number})
                 if not isinstance(plan, dict):
@@ -1035,6 +1098,10 @@ class MovedSiteTests(MergerSandbox):
 class UpdateTests(MergerSandbox):
     def setUp(self):
         super().setUp()
+        # The tests that replace `read_pr` run with no shim; `test_an_epic_named_head…` reads the branch for real.
+        patched = mock.patch.object(merge_route, "read_default_branch", return_value="main")
+        patched.start()
+        self.addCleanup(patched.stop)
         self.pr = self.open_pr(1)
         self.approve(self.pr)
         self.prep()
@@ -1052,6 +1119,13 @@ class UpdateTests(MergerSandbox):
         self.route("release", None)
         self.prep()
         self.assertEqual(self.route("update", self.pr)["result"], "already-current")
+
+    def test_an_epic_named_head_is_updated_unless_it_goes_into_the_default_branch(self):
+        self.open_epic()
+        pr = self.open_pr(2, branch="epic/102-inner", base=self.epic.branch)
+        self.approve(pr)
+        self.prep("--target", self.epic.branch)
+        self.assertEqual(self.route("update", pr)["result"], "already-current")
 
     def test_a_worktree_that_became_unusable_keeps_the_approval(self):
         self.write(self.worktree(self.pr), {"dirty.txt": "x\n"})

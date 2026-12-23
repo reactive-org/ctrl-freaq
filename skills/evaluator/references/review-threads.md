@@ -20,7 +20,8 @@ reads the same values). On `facts.rigor.full_rules` (a forced `ask` over the PR'
 whatever the level.
 
 1. **The plan.** The first closing issue, in `closingIssuesReferences` order, whose `facts.plans[<issue>]` is
-   `present` and not `ambiguous`, supplies the plan: its `body_path`. Every other closing issue's present,
+   `present` and not `ambiguous`, supplies the plan: its `body_path`. With no closing issue on a base other than the
+   default branch (every story PR), the branch's own issue does (`facts.review_issue`, whose plan `facts.plans` then holds). Every other closing issue's present,
    unambiguous plan is an extra `--plan`, so its spans count as planned. An `ambiguous` plan has no
    `body_path` and is never passed.
 2. **The diff.** Reuse `<facts.scratch>/security-diff.patch` when S4.5 staged it. Otherwise (the
@@ -50,7 +51,7 @@ whatever the level.
    every thread source even when this read's own sensitive match differs from the prep's — and because the prep's
    `RIGOR_UNTRUSTED_PR` case sets `full_rules` without changing `level`, no script can see it (SEC-4 on PR #199).
 
-   **No plan** (no closing issue with a present, unambiguous plan), and every **epic-integration PR**: no
+   **No plan** (neither a closing issue nor, with none, the branch's own has a present, unambiguous plan), and every **epic-integration PR**: no
    judgment dispatch, and `assess "<facts.workspace.path>" --phase 1 --final --base-ref <base> --rigor <facts.rigor.level, or full on facts.rigor.full_rules>` with no `--plan`
    and no `--judgment` (an epic-integration PR's `facts.rigor` is always `full`'s, `chosen_by: epic-integration`). Its `out_of_plan` is empty, so only sensitive matches and security entries thread; each
    story PR threaded and cleared its own files, and existing and operator threads still gate the integration PR.

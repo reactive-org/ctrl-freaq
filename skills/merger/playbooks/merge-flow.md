@@ -15,35 +15,29 @@ is the prep's or a `merge_route.py` answer's. `<scratch>` is `facts.scratch`, `<
 ## 2. The up-front card
 
 A consent card, `header: "Merge queue"`: **Merge in this order** / **Cancel**. It says how many PRs will merge into
-which branch, and that nothing more is asked for a standard PR. In a session a coordinator started, its question opens
+which branch, and that nothing more is asked for any of them but an epic-integration PR. In a session a coordinator started, its question opens
 with the identity line the brief gives.
 
 Print its supporting block after the brief, one line per PR, each PR a link with its title:
 
 - **Merging, in this order** — a numbered line per runnable entry: when it was approved and how it merges
   (`merge.strategy`). An `epic-integration` PR's line says it asks again before it merges.
+- **A named PR that jumps a story** — each `waits_on` entry of a runnable entry whose `ahead` is false adds to its line:
+  `merges ahead of story #<story>, which the epic plan puts first and which has not merged[: <condition>]`. **Merge in this
+  order** accepts exactly those, so keep them per PR: §3 passes them. Name them in the brief too.
 - **`inputs_recorded` false** on an entry whose `pr_type` is not `epic-integration` adds to its line: `its approval
   recorded no issue or plan, so an edit since cannot be detected, and it goes back to the evaluator if <target> moves
   first`. Every PR merged ahead of it moves the target, so say when one is.
-- **Passed over, approval kept** — an entry with `runnable` false, with what clears it (the table below).
+- **Passed over, approval kept** — an entry with `runnable` false, with what clears it
+  ([`../references/passed-over.md`](../references/passed-over.md)).
 - **Not in the queue** — each `left_out` entry and its reason: `no-approval-fields` was approved by an older release
   that recorded no approval time or merge, so it needs a fresh evaluation; `draft`, `no-record` (no approval that
   counts), `wrong-base` and `not-open` in plain words; `merged` is already in, and only what it still owes runs, after
   the queue.
 - Every `attention` line.
 
-| `pass_reason` | What clears it |
-|---|---|
-| `no-worktree` | `/ctrl-freaq:workspace-open #<issue>`: the merger never opens one. With a detail from `check`, the worktree is open but its setup commands failed: fix what the detail names, then the same command runs them again |
-| `dirty-worktree` | commit or discard the changes in the PR's worktree |
-| `unpushed-worktree` | push or drop the worktree's extra commits; pushing them needs a fresh evaluation |
-| `stale-worktree` | pull the PR's branch in its worktree |
-| `fork` | a person merges it on GitHub: this run cannot push to a fork's branch |
-| `review-required` | the review another person still owes on GitHub |
-| `no-checks` | CI, or static checks declared through `/ctrl-freaq:setup`: nothing here can test the merged result |
-
 **The answers.** **Merge in this order** → §3. **Cancel** → §7: nothing was merged and every approval stands. A set or
-an order typed in Other → run prep again with those PRs and `--token <lock.token>`, then start again at §1
+an order typed in Other → run prep again with those PRs, `--target <target>` and `--token <lock.token>`, then start again at §1
 with the new facts: they may need another card, or none. "more" prints the evidence and asks the same card again.
 
 ## 3. Each PR, in queue order
@@ -53,8 +47,12 @@ as the card said. For each, start at `check`:
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/scripts/merge_route.py check <owner/repo> <N> --target <target> --token <lock.token> \
-  --scratch-dir "<scratch>" --root "<facts.root>" [--after-push <after>] [--expect-ci] [--local-gate <pass|fail>@<head>]
+  --scratch-dir "<scratch>" --root "<facts.root>" [--after-push <after>] [--expect-ci] [--local-gate <pass|fail>@<head>] \
+  [--accept-waits-on <story>[,<story>…]]
 ```
+
+`--accept-waits-on` goes on every `check` of a PR whose card line said it merges ahead of a story, with exactly the stories
+that line named. No other PR gets it: a story put ahead of this one that then leaves the queue holds it, as it should.
 
 A `check` can wait minutes for CI to register on a new head and runs the repo's `<!-- worktree-setup -->` commands in the
 PR's worktree, and an `update` runs the repo's own git hooks: give each
@@ -69,7 +67,7 @@ Act on its `step`, and on nothing else:
 | `update` | Bring the base in (below), then `check` again. |
 | `wait-ci` | Wait for CI (below), then `check` again. |
 | `local-gate` | [`../references/local-gate.md`](../references/local-gate.md), then `check` again with its result. |
-| `pass-over` | Write nothing: the approval stands. Say the `reasons`, their `details` and what clears each (§2's table), then the next PR. |
+| `pass-over` | Write nothing: the approval stands. Say the `reasons`, their `details` and what clears each ([`../references/passed-over.md`](../references/passed-over.md)), then the next PR. |
 | `gone` | Write nothing. `state` `MERGED` with `base` the target → §6, since the merge it owes work for has landed. Closed, or now into another branch → say so, then the next PR. |
 | `route` | By its `outcome`: |
 | `route` · `merge` | §4, at once. |

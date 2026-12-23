@@ -11,7 +11,7 @@ sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import merger_lock  # noqa: E402
 import prep_merger  # noqa: E402
 from tests.support import gitsandbox  # noqa: E402
-from tests.support.mergersandbox import REPO, MergerSandbox, git  # noqa: E402
+from tests.support.mergersandbox import REPO, MergerSandbox, epic_plan, git  # noqa: E402
 
 T1, T2 = "2026-12-20T10:00:00Z", "2026-12-20T11:00:00Z"
 
@@ -37,6 +37,7 @@ class QueueTests(MergerSandbox):
             "record": {"comment_id": 2000, "url": "https://github.com/octo/widgets/pull/2#issuecomment-2000",
                        "head": self.remote("2-change"), "rigor": "full", "full_rules": False},
             "inputs_recorded": True, "worktree": str(self.worktree(self.prs[2])), "runnable": True, "pass_reason": None,
+            "story": None, "waits_on": [],
         })
 
     def test_named_prs_keep_the_operators_order_and_a_repeat_counts_once(self):
@@ -56,7 +57,7 @@ class QueueTests(MergerSandbox):
         self.prs[5].state, self.prs[6].state = "CLOSED", "MERGED"
         self.prs[7].state, self.prs[7].base = "MERGED", "release"
         self.approve(self.prs[8])
-        facts = self.prep(*"12345678")
+        facts = self.prep(*"12345678", "--target", "main")
         self.assertEqual(self.numbers(facts), [8])
         self.assertEqual(self.left(facts), [(1, "draft"), (2, "no-record"), (3, "no-approval-fields"),
                                             (4, "wrong-base"), (5, "not-open"), (6, "merged"), (7, "wrong-base")])
@@ -101,6 +102,70 @@ class QueueTests(MergerSandbox):
         self.assertEqual({e["number"]: (e["runnable"], e["pass_reason"]) for e in facts["queue"]}, {
             1: (False, "fork"), 2: (False, "dirty-worktree"), 3: (False, "unpushed-worktree"),
             4: (False, "review-required"), 5: (False, "stale-worktree"), 6: (False, "no-worktree")})
+
+
+class EpicQueueTests(MergerSandbox):
+    """The order of an epic branch's stories (#290): story ``100 + N`` is PR ``N``'s."""
+
+    def setUp(self):
+        super().setUp()
+        self.open_epic()
+
+    def stories(self, *numbers):
+        """Open and approve these PRs, in this order of approval."""
+        for hour, number in enumerate(numbers, 10):
+            self.approve(self.open_story(number), "2026-12-20T%d:00:00Z" % hour)
+
+    def order(self, facts):
+        return [(e["number"], e["runnable"], [(w["story"], w["ahead"]) for w in e["waits_on"]]) for e in facts["queue"]]
+
+    def test_an_edge_outranks_an_earlier_approval_and_nothing_else_moves(self):
+        self.stories(3, 2, 1, 4)
+        self.epic.plans = [epic_plan([101, 102, 103, 104], (103, 101, "merge order", "merge"))]
+        facts = self.prep("--target", self.epic.branch)
+        self.assertEqual(self.order(facts), [(2, True, []), (1, True, []), (3, True, [(101, True)]), (4, True, [])])
+        self.assertEqual((facts["target"], facts["attention"]), (self.epic.branch, []))
+        self.assertEqual({entry["pr_type"] for entry in facts["queue"]}, {"story"})
+        self.assertEqual([entry["story"] for entry in facts["queue"]], [102, 101, 103, 104])
+
+    def test_a_story_whose_wait_will_not_merge_in_this_run_is_passed_over_with_those_behind_it(self):
+        self.stories(3, 2, 1)
+        self.epic.plans = [epic_plan([101, 102, 103], (102, 101, "merge order", "merge"),
+                                     (103, 102, "merge order", "merge"))]
+        self.write(self.worktree(self.prs[1]), {"dirty.txt": "x\n"})
+        facts = self.prep("--target", self.epic.branch)
+        self.assertEqual(self.order(facts), [(1, False, []), (2, False, [(101, False)]), (3, False, [(102, False)])])
+        self.assertEqual([e["pass_reason"] for e in facts["queue"]], ["dirty-worktree", "waits-on", "waits-on"])
+
+    def test_named_prs_take_their_own_base_and_keep_the_operators_order(self):
+        self.stories(1, 2)
+        self.epic.plans = [epic_plan([101, 102], (102, 101, "merge order", "merge", "it ships"))]
+        facts = self.prep("2", "1")
+        self.assertEqual(facts["target"], self.epic.branch)
+        self.assertEqual(self.order(facts), [(2, True, [(101, False)]), (1, True, [])])
+        self.assertEqual(facts["queue"][0]["waits_on"][0]["condition"], "it ships")
+        self.route("release", None)
+        self.assertEqual(self.order(self.prep("1", "2")), [(1, True, []), (2, True, [(101, True)])])
+
+    def test_a_pr_no_order_applies_to_is_said_and_still_runs(self):
+        self.stories(1)
+        self.approve(self.open_pr(2, branch="fix", base=self.epic.branch))
+        self.epic.plans = [epic_plan([102])]
+        facts = self.prep("--target", self.epic.branch)
+        self.assertEqual([entry["runnable"] for entry in facts["queue"]], [True, True])
+        self.assertEqual(len(facts["attention"]), 2)
+        self.assertIn("#1 delivers story #101, which epic #9's plan does not list", "\n".join(facts["attention"]))
+        self.assertIn("#2 names none of epic #9's stories", "\n".join(facts["attention"]))
+
+    def test_an_epic_that_cannot_be_read_stops_the_run_and_gives_the_lock_back(self):
+        self.stories(1)
+        self.epic.plans = [epic_plan([101])] * 2
+        for self.gh_fail, said in (((), "more than one plan"), ([["issue", "view", "9"]], "could not be read")):
+            result = self.prep_result("1")
+            self.assertEqual((result.returncode, result.stdout), (1, ""))
+            self.assertIn("epic #9", result.stderr)
+            self.assertIn(said, result.stderr)
+            self.assertFalse(merger_lock.lock_path(REPO, self.epic.branch, self.locks).exists())
 
 
 class LockTests(MergerSandbox):
@@ -149,10 +214,18 @@ class LockTests(MergerSandbox):
         self.assertFalse(self.held())
 
     def test_nothing_is_locked_for_a_run_that_cannot_start(self):
-        decision = self.decision("--target", "epic/9-x")
+        self.open_pr(2).base = "release"
+        self.open_pr(3)
+        decision = self.decision("1", "2", "3")
         self.assertEqual((decision["code"], decision["context"]),
-                         ("AMBIGUOUS", {"target": "epic/9-x", "default_branch": "main"}))
-        for args in (["0"], ["x"], ["--token", "a", "--take-over", "b"]):
+                         ("AMBIGUOUS", {"targets": {"main": [1, 3], "release": [2]}}))
+        self.assertEqual(decision["options"], ["re-run with #1, #3 alone, into main", "re-run with #2 alone, into release"])
+        self.assertFalse(list(self.locks.glob("*")) if self.locks.exists() else [])
+        self.prs[2].base = "$(touch x)"
+        result = self.prep_result("1", "2")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", "MERGER_TARGET_UNSAFE: 2\n"))
+        for args in (["0"], ["x"], ["--token", "a", "--take-over", "b"], ["--target", "$(touch x)"], ["--target", "-x"],
+                     ["--target", "main\n"]):
             result = self.prep_result(*args)
             self.assertEqual((result.returncode, result.stdout), (2, ""))
         self.scratch.mkdir()

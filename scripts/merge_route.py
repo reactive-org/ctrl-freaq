@@ -26,6 +26,11 @@ PR when :func:`narrow_recheck` passes: its own change to every file is the one a
 its tests. It compares and runs nothing: CI on the combined head, or the declared checks where there is no CI, is all that
 tests the two together. Every live gate a moved head owes is read there too.
 
+**The target is any branch** (#290). Into an epic branch a story also waits for the stories its epic plan puts before it
+(``facts.epic.waits_on``): until they merge it is passed over, its approval kept, unless the operator accepted that very
+wait on the up-front card (``--accept-waits-on``). GitHub records no closing reference on a PR into a branch other than
+the default one, so there the branch's own issue is the PR's (:func:`_judged_issues`, :func:`_pr_issues`).
+
 **Only ``leave`` and ``eject`` remove an approval**, and this script removes none itself: it writes nothing to GitHub
 but ``update``'s push. ``pass-over`` and ``gone`` leave the record standing.
 
@@ -80,9 +85,10 @@ STEPS = ("update", "wait-ci", "local-gate", "pass-over", "route", "gone")
 OUTCOMES = ("merge", "ask", "leave", "eject")
 
 # Why the run cannot act on a PR though its approval stands: conditions another evaluation would not fix. `no-worktree` is no
-# usable one: none open, or one whose setup commands failed, which only `check`'s own assembly runs and can see.
+# usable one: none open, or one whose setup commands failed, which only `check`'s own assembly runs and can see. `waits-on`
+# is a story whose epic plan puts a story that has not merged before it.
 PASS_REASONS = ("no-worktree", "dirty-worktree", "unpushed-worktree", "stale-worktree", "fork", "review-required",
-                "no-checks")
+                "no-checks", "waits-on")
 
 # Why an approval no longer holds, beside the `carry_forward.CARRY_REASONS` names. `operator` and `merge-refused` are
 # the prompt's: the operator's Leave it answer, and a merge GitHub refused twice at one head.
@@ -104,8 +110,11 @@ BASE_UPDATE_BOUND = 3
 UNREGISTERED_BOUND = 3
 
 EPIC_INTEGRATION = "epic-integration"
+STORY = "story"
 
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+# What a target may be called. Git allows `$(...)` and backticks in a branch name, and the prompts put it on a shell line.
+_TARGET_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/-]*")
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _LOCAL_GATE_RE = re.compile(r"^(pass|fail)@([0-9a-f]{40})$")
 # The marketplace `code-review` command's comment, with or without its heading; "No issues found" never matches.
@@ -180,6 +189,21 @@ def trusted_dir(path):
     return path
 
 
+def safe_target(name):
+    """Whether a branch may be a merge target: its name is safe on a command line."""
+    return _TARGET_RE.fullmatch(name) is not None
+
+
+def read_default_branch(repo, root):
+    """The repo's default branch. Raises :class:`_Decision` on ``AUTH_REQUIRED``; any other failed read exits 1 or raises."""
+    _config, branch, decision = prep_evaluator._fetch_repo_merge_config(repo, root)
+    if decision is not None:
+        raise _Decision(decision)
+    if not branch:
+        raise RuntimeError("GitHub reported no default branch for %s" % repo)
+    return branch
+
+
 def read_pr(repo, number, cwd=None):
     """One PR's own fields (:data:`_PR_FIELDS`). Raises :class:`_Decision` on ``AUTH_REQUIRED`` and exits 1 on any
     other failed read."""
@@ -193,7 +217,7 @@ def read_pr(repo, number, cwd=None):
 
 
 def read_pass_reason(root, pr, expected_head=None):
-    """``(worktree path | None, reason | None)``: every :data:`PASS_REASONS` condition but ``no-checks``, for ``pr``
+    """``(worktree path | None, reason | None)``: every :data:`PASS_REASONS` condition but ``no-checks`` and ``waits-on``, for ``pr``
     (its ``isCrossRepository``, ``headRefName``, ``headRefOid`` and ``reviewDecision``).
 
     ``expected_head`` is the head this run just pushed, which GitHub may not report yet. The fork test comes first,
@@ -463,7 +487,7 @@ def _live_gates(facts, record, conversation, flags, author_trusted):
 
 
 def derive_route(facts, *, pass_reason, record, conversation, flags, updates, unregistered, cache_green, tip_missing,
-                 author_trusted, late_checks=False, local_gate=None, recheck=None):
+                 author_trusted, late_checks=False, local_gate=None, recheck=None, accepted_waits=frozenset()):
     """``(step, outcome | None, [(reason, detail)])``: the route table, the first rule that matches deciding.
 
     ``facts`` is ``prep_evaluator.assemble_facts``' block. The rest is what it does not carry: ``pass_reason`` from
@@ -474,7 +498,7 @@ def derive_route(facts, *, pass_reason, record, conversation, flags, updates, un
     ``tip_missing``, whether the head lacks the target's tip as ``git`` just fetched it, since GitHub's compare can lag
     the merge before this one; ``author_trusted``, from :func:`_author_trusted`; ``late_checks``, whether a check of the
     head before the update was not registered yet (:func:`_late_checks`); ``local_gate``, the ``(result, head)`` the run
-    passed back.
+    passed back; ``accepted_waits``, the stories the operator let this PR merge ahead of.
 
     At rule 3 a passed re-check goes on to rule 4 like an approval that carried; a failed one is ``recheck-failed`` alone,
     and one not read is ``gate-unread``. Rules 3 and 4 come before the base update and CI, so a PR that cannot merge is never told to update or to wait for
@@ -482,13 +506,19 @@ def derive_route(facts, *, pass_reason, record, conversation, flags, updates, un
     Every later check reads them again, so they hold at the head that merges. Pure."""
     try:
         return _derive(facts, pass_reason, record, conversation, flags, updates, unregistered, cache_green,
-                       tip_missing, author_trusted, late_checks, local_gate, recheck)
+                       tip_missing, author_trusted, late_checks, local_gate, recheck, accepted_waits)
     except _Unread as exc:
         return "route", "leave", [("gate-unread", str(exc))]
 
 
+def waits_detail(waits):
+    """The stories ``waits`` names, each with its gate and its condition."""
+    return "; ".join("#%d (%s)%s" % (wait["story"], wait["gate"],
+                                     ", if %s" % wait["condition"] if wait["condition"] else "") for wait in waits)
+
+
 def _derive(facts, pass_reason, record, conversation, flags, updates, unregistered, cache_green, tip_missing,
-            author_trusted, late_checks, local_gate, recheck):
+            author_trusted, late_checks, local_gate, recheck, accepted_waits):
     # 1. No longer open.
     if _need(facts, "target", "state") != "OPEN":
         return "gone", None, []
@@ -509,6 +539,10 @@ def _derive(facts, pass_reason, record, conversation, flags, updates, unregister
         return "pass-over", None, [(pass_reason, None)]
     if base_moved and not integration and ci == "none" and not runnable_checks and not late_checks:
         return "pass-over", None, [("no-checks", None)]
+    if facts["pr_type"] == STORY:
+        waits = [wait for wait in _need(facts, "epic", "waits_on") if wait["story"] not in accepted_waits]
+        if waits:
+            return "pass-over", None, [("waits-on", waits_detail(waits))]
 
     # 3. The approval does not cover this PR as it stands.
     if _need(facts, "pr", "isDraft"):
@@ -577,11 +611,18 @@ def _derive(facts, pass_reason, record, conversation, flags, updates, unregister
 # ---------------------------------------------------------------------------
 
 
+def _judged_issues(facts):
+    """The numbers of the issues this PR was judged against: its closing issues, or, with none, the branch's own when the
+    evaluator's assembly read it as the PR's (a PR into a branch other than the default one, #290)."""
+    numbers = [issue.get("number") for issue in facts["pr"]["closingIssuesReferences"]]
+    return numbers or [number for number in (facts["review_issue"],) if str(number) in facts["plans"]]
+
+
 def _plan_texts(facts):
     """``(plan text | None, [record texts])`` as the evaluator's assess call takes them (its
-    ``references/review-threads.md`` §1): the first closing issue's plan, then its legacy records and every other
-    closing issue's plan."""
-    plans = [facts["plans"].get(str(issue.get("number"))) or {} for issue in facts["pr"]["closingIssuesReferences"]]
+    ``references/review-threads.md`` §1): the plan of the first of :func:`_judged_issues`, then its legacy
+    records and every other one's plan."""
+    plans = [facts["plans"].get(str(number)) or {} for number in _judged_issues(facts)]
     plans = [plan for plan in plans if plan.get("present") and not plan.get("ambiguous") and plan.get("body_path")]
     if not plans:
         return None, []
@@ -602,13 +643,13 @@ _NODE_ID_RE = re.compile(r"`([^`\s:]+)::")
 
 
 def _planned_tests(facts, files):
-    """The spans every closing issue's plan names under ``## Test plan``, or ``None`` when any of that may be missing: no
-    closing issue has a plan, or one that has cannot be read, or its test plan is absent or empty, or holds a pointer
+    """The spans the plan of every one of :func:`_judged_issues` names under ``## Test plan``, or ``None`` when any of that
+    may be missing: none has a plan, or one that has cannot be read, or its test plan is absent or empty, or holds a pointer
     instead of its entries: the stub of a part comment that is missing or duplicated, or an old plan's bullet for a
     shipped-phase record, or names a test in backticks by anything but its path: a pattern, a bare file name or a
     ``path::id``. ``files``, the PR's own, tell these from a symbol or a field. No pattern is expanded: the plan's paths match
     literally here as everywhere. An empty list says the plans were read whole and name no file."""
-    plans = [facts["plans"].get(str(issue.get("number"))) or {} for issue in facts["pr"]["closingIssuesReferences"]]
+    plans = [facts["plans"].get(str(number)) or {} for number in _judged_issues(facts)]
     plans = [plan for plan in plans if plan.get("present")]
     names = set(files) | {path.rsplit("/", 1)[-1] for path in files}
     extensions = {name.rsplit(".", 1)[-1] for name in names if "." in name}
@@ -783,7 +824,8 @@ _FETCH_FAILED = "git fetch origin "
 def _dropped_read(facts, notices):
     """Whether ``facts`` hold a strict value only because a read failed that another try can clear. Pure."""
     sensitive = facts["config"]["sensitive_paths"] or {}
-    return (any(notice.startswith(_DROPPED_READS) for notice in notices)
+    return (facts["pr_type"] == STORY and facts["epic"]["waits_on"] is None
+            or any(notice.startswith(_DROPPED_READS) for notice in notices)
             or any(notice.startswith(rigor.RIGOR_BLOCK_CHANGED) and _FETCH_FAILED in notice for notice in notices)
             or (sensitive.get("error") or "").startswith(_FETCH_FAILED)
             or "history-unreadable" in (facts["carry_forward"] or {}).get("reasons", ()))
@@ -856,7 +898,7 @@ def _answer(number, step, outcome=None, reasons=(), **extra):
     """The one answer shape. ``reasons`` are the closed-set names; ``details`` says what each one found. ``record`` is
     the approval a ``leave`` or ``eject`` rewrites; with ``record_read`` false this call did not read it, and the PR's
     own queue entry holds the one to rewrite, so only ``record_read`` true makes a null ``record`` mean there is none.
-    ``issues`` are the closing issues in this repo; ``gate`` is :func:`_gate_fact`'s, at ``local-gate`` alone;
+    ``issues`` are the PR's issues in this repo (:func:`_pr_issues`); ``gate`` is :func:`_gate_fact`'s, at ``local-gate`` alone;
     ``recheck`` is :func:`narrow_recheck`'s, ``None`` unless it was read: a PR that merges with one was compared, not
     evaluated again."""
     answer = {
@@ -874,27 +916,45 @@ def _gone(pr, target):
     return pr["state"] != "OPEN" or pr["baseRefName"] != target
 
 
-def _pr_extra(pr, **extra):
-    issues = _in_this_repo(pr["closingIssuesReferences"] or [], pr["url"].rsplit("/pull/", 1)[0], [])
+def _pr_issues(pr, default_branch, notices):
+    """The PR's issues in this repo: its closing issues, or, with none recorded on a base other than ``default_branch``, the
+    one its branch is named for."""
+    # The PR's own URL, not the `repo` argument, whose spelling can differ from GitHub's.
+    home = pr["url"].rsplit("/pull/", 1)[0]
+    nodes = pr["closingIssuesReferences"] or []
+    if not nodes and pr["baseRefName"] != default_branch:
+        number = branching.issue_for_branch(pr["headRefName"])
+        nodes = [] if number is None else [{"number": number, "url": "%s/issues/%d" % (home, number)}]
+    return _in_this_repo(nodes, home, notices)
+
+
+def _pr_extra(pr, default_branch, **extra):
     return dict({"state": pr["state"], "head": pr["headRefOid"], "base": pr["baseRefName"],
-                 "issues": [issue["number"] for issue in issues]}, **extra)
+                 "issues": [issue["number"] for issue in _pr_issues(pr, default_branch, [])]}, **extra)
 
 
-def build_check(repo, number, target, token, root, folder, after_push=None, expect_ci=False, local_gate=None):
+def _read_pr_and_default(repo, number, root):
+    return read_pr(repo, number, cwd=root), read_default_branch(repo, root)
+
+
+def build_check(repo, number, target, token, root, folder, after_push=None, expect_ci=False, local_gate=None,
+                accepted_waits=frozenset()):
     """The ``check`` payload and notices for one PR. Raises :class:`_Decision` on ``AUTH_REQUIRED``."""
     errors = folder / "unread.txt"
-    pr, why = _read_twice(lambda: read_pr(repo, number, cwd=root), errors)
-    if pr is None:
+    opened, why = _read_twice(lambda: _read_pr_and_default(repo, number, root), errors)
+    if opened is None:
         return _answer(number, "route", "leave", [("gate-unread", why)]), []
+    pr, default_branch = opened
     if _gone(pr, target):
-        return _answer(number, "gone", **_pr_extra(pr)), []
+        return _answer(number, "gone", **_pr_extra(pr, default_branch)), []
     # The worktree first: without a usable one there is nowhere to assemble the facts.
     local, why = _read_twice(lambda: read_pass_reason(root, pr, after_push), errors)
     if local is None:
-        return _answer(number, "route", "leave", [("gate-unread", why)], **_pr_extra(pr)), []
+        return _answer(number, "route", "leave", [("gate-unread", why)], **_pr_extra(pr, default_branch)), []
     worktree, reason = local
     if reason is not None:
-        return _answer(number, "pass-over", None, [(reason, None)], **_pr_extra(pr, worktree=worktree)), []
+        return _answer(number, "pass-over", None, [(reason, None)],
+                       **_pr_extra(pr, default_branch, worktree=worktree)), []
 
     def gather():
         facts, notices, decision = _assemble(repo, number, root, worktree, folder, after_push, expect_ci)
@@ -925,7 +985,7 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
         }
 
     read, why = _read_twice(gather, errors)
-    extra = _pr_extra(pr, worktree=worktree)
+    extra = _pr_extra(pr, default_branch, worktree=worktree)
     if read is None:
         return _answer(number, "route", "leave", [("gate-unread", why)], **extra), []
     if read["decision"] is not None:
@@ -959,7 +1019,7 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
         facts, pass_reason=read["pass_reason"], record=record, conversation=read["conversation"], flags=flags,
         updates=state["updates"], unregistered=state["unregistered"], cache_green=read["cache_green"],
         tip_missing=read["tip_missing"], author_trusted=_author_trusted(facts, repo, number, root),
-        late_checks=read["late"], local_gate=local_gate, recheck=recheck,
+        late_checks=read["late"], local_gate=local_gate, recheck=recheck, accepted_waits=accepted_waits,
     )
     if outcome in ("merge", "ask"):
         extra["merge"] = _merge_fact(record, facts["merge_config"], folder,
@@ -986,20 +1046,21 @@ def build_update(repo, number, target, token, root, folder):
     def answer(step, outcome=None, reasons=(), result=None, after=None, **extra):
         return dict(_answer(number, step, outcome, reasons, **extra), result=result, after=after)
 
-    pr, why = _read_twice(lambda: read_pr(repo, number, cwd=root), errors)
-    if pr is None:
+    opened, why = _read_twice(lambda: _read_pr_and_default(repo, number, root), errors)
+    if opened is None:
         return answer("route", "leave", [("gate-unread", why)])
+    pr, default_branch = opened
     if _gone(pr, target):
-        return answer("gone", **_pr_extra(pr))
-    if prep_evaluator._EPIC_BRANCH_RE.match(pr["headRefName"]):
+        return answer("gone", **_pr_extra(pr, default_branch))
+    if prep_evaluator._detect_pr_type(pr["baseRefName"], pr["headRefName"], default_branch) == EPIC_INTEGRATION:
         sys.stderr.write("merge_route.py: error: #%d is an epic-integration PR; its base is never brought in\n"
                          % number)
         sys.exit(2)
     local, why = _read_twice(lambda: read_pass_reason(root, pr), errors)
     if local is None:
-        return answer("route", "leave", [("gate-unread", why)], **_pr_extra(pr))
+        return answer("route", "leave", [("gate-unread", why)], **_pr_extra(pr, default_branch))
     worktree, reason = local
-    extra = _pr_extra(pr, worktree=worktree)
+    extra = _pr_extra(pr, default_branch, worktree=worktree)
     if reason is not None:
         return answer("pass-over", None, [(reason, None)], **extra)
     state = _read_state(folder, token)
@@ -1186,6 +1247,18 @@ def pr_arg(text):
     return int(text)
 
 
+def target_arg(text):
+    if not safe_target(text):
+        raise argparse.ArgumentTypeError("not a branch name a merge target may have")
+    return text
+
+
+def _stories_arg(text):
+    if not re.fullmatch(r"[1-9][0-9]*(,[1-9][0-9]*)*", text):
+        raise argparse.ArgumentTypeError("expected story numbers separated by commas, got %r" % text)
+    return frozenset(int(number) for number in text.split(","))
+
+
 def _sha_arg(text):
     if not _SHA_RE.match(text):
         raise argparse.ArgumentTypeError("expected a full 40-character lowercase hex SHA, got %r" % text)
@@ -1209,7 +1282,7 @@ def _parser():
             command.add_argument("pr", type=pr_arg, help="PR number")
             command.add_argument("--scratch-dir", required=True, help="the prep's scratch dir")
             command.add_argument("--root", default=".", help="any checkout of the repo (default: this one)")
-        command.add_argument("--target", required=True, help="the target branch the run holds")
+        command.add_argument("--target", required=True, type=target_arg, help="the target branch the run holds")
         command.add_argument("--token", required=True, help="the prep's lock.token")
         command.add_argument("--lock-dir", default=None, help="the lock directory (default: a per-user /tmp one)")
         if name == "check":
@@ -1218,6 +1291,8 @@ def _parser():
                                  help="checks should register on this head: its CI was not `none` before the update")
             command.add_argument("--local-gate", type=_local_gate_arg, default=None, metavar="pass|fail@HEAD",
                                  help="the local gate's result, and the head it ran at")
+            command.add_argument("--accept-waits-on", type=_stories_arg, default=frozenset(), metavar="STORY[,STORY…]",
+                                 help="the unmerged stories the operator let this PR merge ahead of, on the up-front card")
     return parser
 
 
@@ -1249,7 +1324,7 @@ def main(argv):
         if args.subcommand == "check":
             payload, notices = build_check(args.repo, args.pr, args.target, args.token, root, folder,
                                            after_push=args.after_push, expect_ci=args.expect_ci,
-                                           local_gate=args.local_gate)
+                                           local_gate=args.local_gate, accepted_waits=args.accept_waits_on)
         elif args.subcommand == "update":
             payload = build_update(args.repo, args.pr, args.target, args.token, root, folder)
         else:

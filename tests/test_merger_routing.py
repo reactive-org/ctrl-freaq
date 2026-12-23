@@ -24,9 +24,10 @@ SKILL_DIR = REPO_ROOT / "skills" / "merger"
 ROUTER = SKILL_DIR / "SKILL.md"
 FLOW = SKILL_DIR / "playbooks" / "merge-flow.md"
 LEAVING = SKILL_DIR / "references" / "leaving-the-queue.md"
+PASSED_OVER = SKILL_DIR / "references" / "passed-over.md"
 POST_MERGE = SKILL_DIR / "references" / "post-merge.md"
 LOCAL_GATE = SKILL_DIR / "references" / "local-gate.md"
-FILES = (ROUTER, FLOW, LEAVING, POST_MERGE, LOCAL_GATE)
+FILES = (ROUTER, FLOW, LEAVING, PASSED_OVER, POST_MERGE, LOCAL_GATE)
 
 # A new tool with no v1 counterpart: a growth ceiling only (prd §10's bar is a pipeline-stage bar).
 LOADED_SET_CEILING = 280
@@ -90,7 +91,7 @@ class RouterStructureTests(unittest.TestCase):
         self.assertEqual([p.name for p in (SKILL_DIR / "playbooks").iterdir()], [FLOW.name])
         self.assertEqual({p for p in SKILL_DIR.rglob("*.md")}, set(FILES))
         self.assertIn("(playbooks/merge-flow.md)", self.text)
-        for reference in (LEAVING, POST_MERGE, LOCAL_GATE):
+        for reference in (LEAVING, PASSED_OVER, POST_MERGE, LOCAL_GATE):
             self.assertIn("(../references/%s)" % reference.name, _read(FLOW))
 
     def test_every_relative_link_resolves(self):
@@ -115,11 +116,18 @@ class RouterStructureTests(unittest.TestCase):
             self.assertIn("`%s`" % code, rule)
         self.assertIn("only once the operator confirms that session is gone", rule)
         self.assertIn("No decision removes an approval.", rule)
+        self.assertIn("One option per branch: run prep again with its PRs alone.", rule)
+
+    def test_the_branch_is_passed_as_the_target_on_every_read(self):
+        self.assertIn("An argument that is no PR number is the branch: pass it as `--target`.", self.flat)
+        self.assertIn("Both take `--target <facts.target>`, since the lock is that branch's", self.flat)
+        (prep,) = _calls("prep_merger.py")
+        self.assertIn("[--target <target>]", prep)
 
     def test_a_fresh_start_never_reuses_the_dead_token_and_keeps_the_named_prs(self):
         self.assertIn("**Start again** (run prep with neither `--token` nor `--take-over`: the old token is dead)",
                       self.flat)
-        self.assertIn("Either prep takes the PRs the operator named", self.flat)
+        self.assertIn("Either prep takes the target and the PRs the first one did.", self.flat)
 
     def test_a_mistyped_set_asks_the_card_again_instead_of_ending_the_run(self):
         self.assertIn("the queue in hand still holds: report the error and ask the up-front card again over it",
@@ -161,7 +169,7 @@ class CommandsTests(unittest.TestCase):
     """The prompts' commands, parsed by the scripts' own parsers."""
 
     VALUES = {"<owner/repo>": "octo/widgets", "<N>": "7", "[<PR>…]": "7 8", "<target>": "main", "<after>": "a" * 40,
-              "<head>": "b" * 40, "<pass|fail>": "pass", "<record.rigor>": "full"}
+              "<head>": "b" * 40, "<pass|fail>": "pass", "<record.rigor>": "full", "<story>[,<story>…]": "7,8"}
 
     def argv(self, command):
         for placeholder, value in self.VALUES.items():
@@ -219,8 +227,8 @@ class StepAndOutcomeTests(unittest.TestCase):
         self.assertLessEqual(set(merge_route.OUTCOMES), keys)
 
     def test_every_pass_reason_says_what_clears_it(self):
-        card = _section(_read(FLOW), "## 2. The up-front card", "## 3. Each PR")
-        self.assertEqual(_table_keys(card) - {"pass_reason"}, set(merge_route.PASS_REASONS))
+        self.assertEqual(_table_keys(_read(PASSED_OVER)) - {"pass_reason"}, set(merge_route.PASS_REASONS))
+        self.assertEqual(_read(FLOW).count("](../references/passed-over.md)"), 2)  # the card's block and the step
 
     def test_every_left_out_reason_is_explained_on_the_card(self):
         card = _section(_flat(FLOW), "**Not in the queue**", "Every `attention` line")
@@ -284,7 +292,15 @@ class UpFrontCardTests(unittest.TestCase):
 
     def test_one_card_with_its_two_answers(self):
         self.assertIn('`header: "Merge queue"`: **Merge in this order** / **Cancel**', self.card)
-        self.assertIn("nothing more is asked for a standard PR", self.card)
+        self.assertIn("nothing more is asked for any of them but an epic-integration PR", self.card)
+
+    def test_a_jumped_story_is_named_and_only_what_the_card_named_is_accepted(self):
+        self.assertIn("each `waits_on` entry of a runnable entry whose `ahead` is false adds to its line", self.card)
+        self.assertIn("**Merge in this order** accepts exactly those", self.card)
+        each = _section(_flat(FLOW), "## 3. Each PR", "## 4. The merge")
+        self.assertIn("with exactly the stories that line named. No other PR gets it", each)
+        (check,) = _calls("merge_route.py check")
+        self.assertIn("[--accept-waits-on <story>[,<story>…]]", check)
 
     def test_an_approval_with_no_recorded_inputs_is_marked(self):
         self.assertIn("**`inputs_recorded` false**", self.card)
@@ -292,7 +308,7 @@ class UpFrontCardTests(unittest.TestCase):
                       "the evaluator if <target> moves first", self.card)
 
     def test_another_order_rereads_the_queue_under_the_same_lock(self):
-        self.assertIn("run prep again with those PRs and `--token <lock.token>`, then start again at §1", self.card)
+        self.assertIn("run prep again with those PRs, `--target <target>` and `--token <lock.token>`, then start again at §1", self.card)
 
     def test_a_sole_epic_pr_gets_its_own_card_instead(self):
         before = _section(_flat(FLOW), "## 1. Before the card", "## 2. The up-front card")

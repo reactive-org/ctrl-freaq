@@ -760,12 +760,15 @@ merges anything.
   pushing: its checkout may be ahead of the PR head, and it still judges at the PR head, so a later push
   supersedes an accepted thread whose code it changes rather than invalidating a recorded decision (#257).
   (Appended after §6.9, for the same reason.)
-- **§6.11 merger.** Merges approved PRs into the default branch from a queue, run from the project root (#287).
+- **§6.11 merger.** Merges approved PRs into one branch from a queue, run from the project root (#287): the default
+  branch, or since #290 an epic's branch or any other, named by the operator or read from the PRs they name.
   Its prep (`scripts/prep_merger.py`) locks the target branch, so a second merger on it on this machine is refused,
   then lists every open PR whose counted verdict record (`<!-- evaluator-verdict:v1 -->`, §7) approves it: earliest
-  approval first, or exactly the PRs the operator names, in that order. One consent card shows the order, the PRs it
+  approval first, or exactly the PRs the operator names, in that order. Into an epic branch a story also waits for every
+  story the epic plan puts before it, which outranks the approval time; a story whose predecessor will not merge in the
+  run is passed over. A PR the operator names may merge ahead of such a story once the card has named it. One consent card shows the order, the PRs it
   will pass over and any approval that recorded no issue or plan, before anything merges; no card follows for a
-  standard PR. Then, one PR at a time, `scripts/merge_route.py` answers the next step and the session runs it:
+  standard or a story PR. Then, one PR at a time, `scripts/merge_route.py` answers the next step and the session runs it:
   bring a moved base into the PR's branch in its own worktree, wait for CI on the combined head (or run the repo's
   declared checks where there is none), and merge pinned to the head that was checked. It merges unasked only a PR
   whose approval still covers it, with every live gate re-read at that head. When the target changed files of the PR's own
@@ -774,7 +777,7 @@ merges anything.
   on the combined head, or the declared checks where there is none, is all that tests the two together. An epic-integration PR's base is never
   brought in, and it merges only on the operator's answer to its own card.
   A PR the run cannot act on for a reason another evaluation would not fix (no usable worktree, a fork's branch,
-  another person's review still owed, nothing to check it with) is **passed over** and keeps its approval. A PR
+  another person's review still owed, nothing to check it with, a story that has to merge first) is **passed over** and keeps its approval. A PR
   whose approval no longer covers it (a failed re-check included), that fails a live gate or its checks, that conflicts, whose base cannot be brought
   in, that GitHub refuses to merge, or that the operator takes out **leaves the queue**: its record is voided, a review
   comment says why and names the next command, and one the resolver must fix (red checks, a conflict, an epic branch the

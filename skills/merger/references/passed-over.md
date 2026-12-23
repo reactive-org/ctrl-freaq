@@ -1,0 +1,15 @@
+# Passed over
+
+What clears each reason the run could not act on a PR for. Its approval stands, and nothing is written for it: another
+evaluation would not fix any of these. Read it when a queue entry or a `check` carries a `pass_reason`.
+
+| `pass_reason` | What clears it |
+|---|---|
+| `no-worktree` | `/ctrl-freaq:workspace-open #<issue>`: the merger never opens one. With a detail from `check`, the worktree is open but its setup commands failed: fix what the detail names, then the same command runs them again |
+| `dirty-worktree` | commit or discard the changes in the PR's worktree |
+| `unpushed-worktree` | push or drop the worktree's extra commits; pushing them needs a fresh evaluation |
+| `stale-worktree` | pull the PR's branch in its worktree |
+| `fork` | a person merges it on GitHub: this run cannot push to a fork's branch |
+| `review-required` | the review another person still owes on GitHub |
+| `waits-on` | the stories the epic plan puts before it, which the detail (or the entry's `waits_on`) names, merging first; or naming this PR (`/ctrl-freaq:merger #<N>`), whose card then asks to merge it ahead of them |
+| `no-checks` | CI, or static checks declared through `/ctrl-freaq:setup`: nothing here can test the merged result |

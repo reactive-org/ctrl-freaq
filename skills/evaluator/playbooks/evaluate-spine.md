@@ -19,7 +19,7 @@ authored it — if true, the final review posts as `--comment` whatever the verd
 
 `facts.sections` carries the PR body / thread / reviews (spilled to paths when large — read from the
 `*_path`). Each closing issue's `<!-- implementation-plan:v1 -->` plan is `facts.plans[<issue>]` (prep
-fetched it per `closingIssuesReferences`; `body_path` always — the whole plan, its part comments put back
+fetched it per `closingIssuesReferences`, or, with none on a base other than the default branch, where GitHub records none, for the branch's own issue, `facts.review_issue`; `body_path` always — the whole plan, its part comments put back
 ([`../../_shared/plan-parts.md`](../../_shared/plan-parts.md)) — `present: false` when there is none, and
 `ambiguous: true` with no body when the issue carries two — judge adherence without it and say so), with
 any legacy shipped-phase records in `.shipped` (`body_path` when `present`; read for the PR the plan's pointer names) — a pre-4.35.0
@@ -122,7 +122,7 @@ Don't post a cache comment on the S3.3-skip path. Capture the returned URL for `
 
 ## S4 — Evaluate the diff against the issue (five dimensions)
 
-For each closing issue, judge these before drafting the verdict — under `facts.carry_forward.holds` all five, S4-untick and the catalogue confirm are carried from the recorded head instead ([`base-update.md`](../references/base-update.md) §4). Bound every doc/diff read to targeted slices (never the whole diff). Read grounding docs from the **workspace** (the PR head checkout prep ensured), so a PR that legitimately edits a doc is judged against its own post-edit copy.
+For each closing issue (with none recorded, the issue `facts.plans` holds, for items 3 and 5 whatever the `Issue link` answer), judge these before drafting the verdict — under `facts.carry_forward.holds` all five, S4-untick and the catalogue confirm are carried from the recorded head instead ([`base-update.md`](../references/base-update.md) §4). Bound every doc/diff read to targeted slices (never the whole diff). Read grounding docs from the **workspace** (the PR head checkout prep ensured), so a PR that legitimately edits a doc is judged against its own post-edit copy.
 
 1. **Scope.** Does the diff change what the issue asked, and only that? Drive-by edits are a flag;
    small incidental fixes are fine when the PR body calls them out.
@@ -146,7 +146,7 @@ For each closing issue, judge these before drafting the verdict — under `facts
    In both paths the **bullet text is the requirement**; annotations are attribution metadata. Never
    synthesize annotations from `## Phase tracker` + `closes-dod` — that would create a parallel
    projection authority and break the resolver/evaluator boundary.
-3. **Native `blocked by` holds the merge.** `facts.blocked_by[<issue>]` lists native blockers (empty
+3. **Native `blocked by` holds the merge.** `facts.blocked_by[<issue>]`, the branch's own issue included when no closing issue is recorded, lists native blockers (empty
    when none or `deps_available` false; prep also raised an `attention` line for open blockers). Any
    **open** blocker → the PR **must not merge**: soft-reject (`--comment`) citing the open blocker
    `#N` and that the in-scope work it gates can't be verified until the question is answered. An issue's
