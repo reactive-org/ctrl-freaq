@@ -21,6 +21,7 @@ import ci_rollup
 import gh_gather
 import gh_pr_gather
 import merge_route
+import plan_parts
 import prep_evaluator
 import prep_merger
 import review_threads
@@ -54,6 +55,8 @@ class PR:
         self.title = "fix: change %d" % number
         self.body = "Fixes #%d\n" % issue
         self.issue_body = "## Definition of done\n- [ ] It works\n"
+        self.plan = None  # the issue's plan, without its marker
+        self.issue_comments = []  # bodies of the issue's other comments, by a trusted author
         self.sub_issues = []
         self.unlinked = False  # closes no issue
         self.closes_elsewhere = []  # closing references to issues of other repositories
@@ -80,6 +83,18 @@ class PR:
             "url": "https://github.com/%s/pull/%d#issuecomment-%d" % (REPO, self.number, number),
         })
         return number
+
+
+    @property
+    def plan_body(self):
+        return None if self.plan is None else "%s\n%s" % (plan_parts.MAIN_MARKER, self.plan)
+
+    def issue_thread(self):
+        bodies = ([] if self.plan is None else [self.plan_body]) + self.issue_comments
+        return [{"id": number, "node_id": "IC_i%d" % number, "body": body, "user": {"login": VIEWER},
+                 "author_association": "MEMBER", "created_at": "2026-01-02T00:00:00Z",
+                 "html_url": "https://github.com/%s/issues/%d#issuecomment-%d" % (REPO, self.issue, number)}
+                for number, body in enumerate(bodies, 100 * self.issue)]
 
 
 class MergerSandbox(unittest.TestCase):
@@ -140,7 +155,7 @@ class MergerSandbox(unittest.TestCase):
 
     def approve(self, pr, at="2026-12-20T10:00:00Z", merge="default", **fields):
         """This account's APPROVE record at the PR's current head, judged against its issue as it stands."""
-        inputs = carry_forward.inputs_digest([{"number": pr.issue, "body": pr.issue_body, "plan_body": None}])[0]
+        inputs = carry_forward.inputs_digest([{"number": pr.issue, "body": pr.issue_body, "plan_body": pr.plan_body}])[0]
         if merge == "default":
             merge = {"strategy": "squash", "subject": "fix: change %d (#%d)" % (pr.number, pr.number),
                      "body": "The summary.\n\nFixes #%d\n" % pr.issue}
@@ -207,7 +222,7 @@ class MergerSandbox(unittest.TestCase):
                 "milestone": None, "url": "https://github.com/%s/issues/%d" % (REPO, pr.issue),
                 "blockedBy": {"nodes": pr.blocked_by}, "blocking": {"nodes": []}, "parent": None,
                 "subIssues": {"nodes": [dict(issue_node(n["number"]), **n) for n in pr.sub_issues], "totalCount": len(pr.sub_issues)}, "subIssuesSummary": {}})
-            yield ["api", "--paginate", "repos/%s/issues/%d/comments" % (REPO, pr.issue)], []
+            yield ["api", "--paginate", "repos/%s/issues/%d/comments" % (REPO, pr.issue)], pr.issue_thread()
             yield (["pr", "list", "--repo", REPO, "--state", "open", "--search", "%d in:body" % pr.issue, "--json",
                     gh_gather._OPEN_PR_SEARCH_FIELDS], [])
             yield (["pr", "list", "--repo", REPO, "--base", pr.branch, "--state", "merged", "--limit",

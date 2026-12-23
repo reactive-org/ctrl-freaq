@@ -1963,6 +1963,12 @@ class ReviewLevelParseTests(unittest.TestCase):
             ["scripts/a.py", "scripts/", "tests/test_a.py", "tests/test_b.py", "tests/test_c.py"],
         )
 
+    def test_planned_paths_reads_only_the_headings_it_is_given(self):
+        plan = ("## Changes (file-level)\n- `scripts/a.py`\n## Test plan\n- `tests/test_a.py:3`, `tests/unit/`\n"
+                "## Risks\n- `c.py`\n")
+        self.assertEqual(parse.planned_paths(plan, ("Test plan",)), ["tests/test_a.py", "tests/unit/"])
+        self.assertEqual(parse.planned_paths(None, ("Test plan",)), [])
+
     def test_planned_paths_skips_glob_spans(self):
         # Operator decision 2026-10-25, "Literal paths only": a glob would silence the out-of-plan raise.
         plan = "## Changes (file-level)\n- `*` `*.py` `scripts/*.py` `a?.py` `pages/[id].tsx` `src/` `b.py`\n"

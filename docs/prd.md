@@ -768,11 +768,14 @@ merges anything.
   standard PR. Then, one PR at a time, `scripts/merge_route.py` answers the next step and the session runs it:
   bring a moved base into the PR's branch in its own worktree, wait for CI on the combined head (or run the repo's
   declared checks where there is none), and merge pinned to the head that was checked. It merges unasked only a PR
-  whose approval still covers it, with every live gate re-read at that head. An epic-integration PR's base is never
+  whose approval still covers it, with every live gate re-read at that head. When the target changed files of the PR's own
+  and nothing else ended the approval, it still covers the PR on a narrow re-check (#288): a script finds the PR's own
+  change line for line the one approved in every file, and none of the test files its plan names changed by the target. CI
+  on the combined head, still required, is what tests the two together. An epic-integration PR's base is never
   brought in, and it merges only on the operator's answer to its own card.
   A PR the run cannot act on for a reason another evaluation would not fix (no usable worktree, a fork's branch,
   another person's review still owed, nothing to check it with) is **passed over** and keeps its approval. A PR
-  whose approval no longer covers it, that fails a live gate or its checks, that conflicts, whose base cannot be brought
+  whose approval no longer covers it (a failed re-check included), that fails a live gate or its checks, that conflicts, whose base cannot be brought
   in, that GitHub refuses to merge, or that the operator takes out **leaves the queue**: its record is voided, a review
   comment says why and names the next command, and one the resolver must fix (red checks, a conflict, an epic branch the
   base moved past) goes back to draft. A PR closed or moved to another branch during the run, an epic-integration PR the

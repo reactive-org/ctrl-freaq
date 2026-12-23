@@ -103,7 +103,9 @@ evaluated.
 | `no-inputs` | the PR closes no issue that could be read, so nothing shows that what it was approved against still stands | nothing first |
 | `history-unreadable` | git could not read the commits between the approved head and this one, twice, so nothing shows what changed | nothing first |
 | `not-on-chain` / `not-a-merge` / `parent-not-on-base` / `resolved-conflict` | the commits since the approval are not all clean merges of the target | nothing first |
-| `base-touches-pr-file` / `base-touches-grounding-doc` | the target's changes touch a file this PR changes, or a document it was judged against | nothing first |
+| `recheck-failed` | the target changed files this PR changes, and comparing the two did not clear it: this PR's own change is no longer the one approved, the target changed its tests, or no plan says which files are its tests. The detail says which, and names the files | nothing first |
+| `base-touches-grounding-doc` | the target's changes touch a document this PR was judged against | nothing first |
+| `base-touches-pr-file` beside others | the target's changes also touch a file this PR changes. Alone it is compared, not listed (`recheck-failed`) | nothing first |
 | `rigor-raised` | the PR now needs a stricter review than its approval had | nothing first |
 
 "Nothing first" makes the **Next** line the command alone. `issues` can also be what a `changes-requested` line needs:

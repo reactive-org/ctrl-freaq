@@ -843,6 +843,85 @@ class CarryReasonsTests(_Sandbox):
         self.assertEqual(fact["carried"], {name: None for name in carry_forward.CARRIED_BLOCKS})
 
 
+class CompareChangeTests(_Sandbox):
+    """`compare_change` (#288): whether the PR's own change is the same at the approved head and at a later one."""
+
+    def compare(self, base="main"):
+        return carry_forward.compare_change(str(self.dir), base, self.recorded, self.rev("HEAD"))
+
+    def record(self, message="more of the PR"):
+        self.commit(message)
+        self.recorded = self.rev("HEAD")
+
+    def update(self, edit):
+        self.advance_base(None, None, edit=edit)
+        self.merge_base()
+
+    def test_a_target_edit_that_shifts_the_prs_lines_moves_nothing(self):
+        self.edit_line("app.py", 7, "line 8 (pr)\n")
+        self.record()
+        self.update(lambda: self.edit_line("app.py", 4, "line 5 (base)\nand another\n"))
+        self.assertEqual(self.compare(), {"files": ["app.py"], "moved": [], "touched": ["app.py"]})
+
+    def test_a_change_the_target_made_too_is_moved(self):
+        self.edit_line("app.py", 7, "line 8 (pr)\n")
+        self.record()
+        self.update(lambda: self.edit_line("app.py", 0, "line 1 (pr)\n"))
+        self.assertEqual(self.compare(), {"files": ["app.py"], "moved": ["app.py"], "touched": ["app.py"]})
+
+    def test_a_change_absorbed_whole_is_moved(self):
+        self.update(lambda: self.edit_line("app.py", 0, "line 1 (pr)\n"))
+        self.assertEqual(self.compare(), {"files": ["app.py"], "moved": ["app.py"], "touched": ["app.py"]})
+
+    def test_a_file_only_the_target_changed_is_in_no_list(self):
+        self.merge_base()  # other.txt
+        self.assertEqual(self.compare(), {"files": ["app.py"], "moved": [], "touched": []})
+
+    def test_two_updates_compare_the_first_head_with_the_last(self):
+        self.edit_line("app.py", 5, "line 6 (pr)\n")
+        self.record()
+        self.update(lambda: self.edit_line("app.py", 3, "line 4 (base)\n"))
+        self.assertEqual(self.compare()["moved"], [])
+        self.update(lambda: self.edit_line("app.py", 5, "line 6 (pr)\n"))
+        self.assertEqual(self.compare(), {"files": ["app.py"], "moved": ["app.py"], "touched": ["app.py"]})
+
+    def test_every_kind_of_change_compares_equal_while_nothing_moved(self):
+        self.write("pages/[id].txt", "new\n")
+        (self.dir / "logo.bin").write_bytes(bytes(range(256)))
+        (self.dir / "shared.txt").unlink()
+        (self.dir / "docs" / "notes.md").chmod(0o755)
+        self.record()
+        self.update(lambda: self.edit_line("app.py", 9, "line 10 (base)\n"))
+        self.assertEqual(self.compare(), {
+            "files": ["app.py", "docs/notes.md", "logo.bin", "pages/[id].txt", "shared.txt"], "moved": [],
+            "touched": ["app.py"]})
+        for change in (lambda: (self.dir / "logo.bin").write_bytes(b"\0" + bytes(range(255))),
+                       lambda: (self.dir / "docs" / "notes.md").chmod(0o644),
+                       lambda: self.write("pages/[id].txt", "newer\n"), lambda: self.write("shared.txt", "shared\n")):
+            before = self.rev("HEAD")
+            change()
+            self.commit("moved")
+            self.assertEqual(len(self.compare()["moved"]), 1)
+            self.git("reset", "-q", "--hard", before)
+
+    def test_a_file_git_does_not_show_in_lines_is_compared_by_its_content(self):
+        self.write(".gitattributes", "app.py -diff\n")
+        self.edit_line("app.py", 7, "line 8 (pr)\n")
+        self.record()
+        self.update(lambda: self.edit_line("app.py", 0, "line 1 (pr)\n"))
+        self.assertEqual(self.compare()["moved"], ["app.py"])
+
+    def test_a_read_that_fails_is_never_an_empty_answer(self):
+        with self.assertRaises(carry_forward._GitFailure):
+            self.compare(base="gone")
+        (self.dir / "latin.txt").write_bytes("caf\xe9\n".encode("latin-1"))
+        self.record()
+        self.merge_base()
+        with self.assertRaises(carry_forward._GitFailure):
+            self.compare()
+        self.assertTrue(issubclass(carry_forward._GitFailure, RuntimeError))  # what the merger reads twice
+
+
 class ApprovedAtFactTests(_Sandbox):
     """``facts.carry_forward.approved_at`` and the record's ``approved_at`` / ``merge`` (#286)."""
 

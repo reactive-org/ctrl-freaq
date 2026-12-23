@@ -158,7 +158,10 @@ full, as before:
 this list's gates there by script (`scripts/merge_route.py`), so a change to the list is a change to what it checks. It
 runs no security pass, whatever `facts.carry_forward.security_skip` says: the APPROVE record shows the pass ran, or was
 covered, at the recorded head, and the carry shows the PR's own changes did not move since. An evaluator gating a head
-itself still follows `security_skip`.
+itself still follows `security_skip`. It also merges a head whose only failing reason is `base-touches-pr-file` (#288), once
+its narrow re-check passes: the PR's own change to every file is line for line the one approved, and the target changed
+none of the PR's tests. This list's gates are re-read there too, and that comparison is what stands behind running no
+security pass. An evaluator gating such a head still evaluates it in full.
 
 A carried verdict is the record's APPROVE only while every live gate passes; any of them can still make it COMMENT.
 When `holds` is `false` after an update, `facts.carry_forward.reason` says why (`not-a-merge`, `base-touches-pr-file`,

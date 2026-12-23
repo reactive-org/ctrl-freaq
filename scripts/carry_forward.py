@@ -37,6 +37,10 @@ which a local branch of that name would shadow) and resolved to a SHA once; late
 SHA. Every worktree shares ``refs/remotes/origin/<base>``, and another session's fetch can move it
 between two reads.
 
+**The change comparison** (:func:`compare_change`, #288) is the merger's, not part of the fact: ``merge_route.py`` calls
+it for a PR whose only failing reason is ``base-touches-pr-file``. The fact's ``holds`` stays false there, so an evaluator
+still evaluates such a head in full.
+
 Every function is a pure, non-emitting core apart from :func:`main`; nothing here fetches or writes
 to GitHub. ``build_carry_forward`` runs ``git`` in the checkout it is given (no fetch) and writes the
 carried blocks under ``<scratch>/carried/``.
@@ -472,8 +476,8 @@ def inputs_digest(issues):
 # ---------------------------------------------------------------------------
 
 
-class _GitFailure(Exception):
-    """A git call failed: the fact reads ``history-unreadable``."""
+class _GitFailure(RuntimeError):
+    """A git call failed: the fact reads ``history-unreadable``, and :func:`compare_change` raises it."""
 
 
 def _git(git_dir, args):
@@ -528,6 +532,53 @@ def _merge_sides(git_dir, p1, p2):
         return {path for path in out.split("\0") if path}
 
     return changed(p1), changed(p2)
+
+
+def _base_tip(git_dir, base_ref):
+    """The base's remote-tracking tip as a full SHA."""
+    tip = _git(git_dir, ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/%s^{commit}" % base_ref]).strip()
+    if not _SHA_RE.match(tip):
+        raise _GitFailure("the base's remote tip did not resolve")
+    return tip
+
+
+# What `compare_change` drops from a file's patch: where each hunk sits, with the enclosing line git prints beside it, and
+# the blob ids. No line of a hunk or of a binary patch can start like either.
+_HUNK_POSITION_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@.*$", re.MULTILINE)
+_INDEX_LINE_RE = re.compile(r"^index [0-9a-f]+\.\.[0-9a-f]+(?: \d+)?\n", re.MULTILINE)
+
+
+def _change_to(git_dir, merge_base, head, path):
+    """What ``head`` changes in ``path`` since ``merge_base``, without its position: the ``-U0`` patch, read raw and with
+    the path matched literally. ``--binary`` makes a file git will not show in lines comparable: without it every change
+    to one prints the same sentence."""
+    patch = _git(git_dir, ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
+                           "--ignore-submodules=none", "--binary", "--full-index", "-U0", merge_base, head, "--", path])
+    return _HUNK_POSITION_RE.sub("@@", _INDEX_LINE_RE.sub("", patch))
+
+
+def compare_change(git_dir, base_ref, recorded_head, head_sha):
+    """``{"files", "moved", "touched"}``, each a sorted path list: whether a PR's own change is the same at two heads.
+
+    Each head is read against its own merge base with ``refs/remotes/origin/<base_ref>``. ``files`` is every path the PR
+    changes at either head; ``moved`` those whose change differs between the two (:func:`_change_to`: a shifted line does
+    not count, an added, removed or absorbed hunk does); ``touched`` those whose content differs between the two merge
+    bases, so the base changed them. Never fetches. Any read that fails raises :class:`_GitFailure`, a diff that is not
+    UTF-8 included, so an empty ``moved`` always means the changes were compared."""
+    def changed(old, new):
+        out = _git(git_dir, ["diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", old, new])
+        return {path for path in out.split("\0") if path}
+
+    try:
+        tip = _base_tip(git_dir, base_ref)
+        old_base, new_base = (_git(git_dir, ["merge-base", tip, head]).strip() for head in (recorded_head, head_sha))
+        files = changed(old_base, recorded_head) | changed(new_base, head_sha)
+        moved = [path for path in files if _change_to(git_dir, old_base, recorded_head, path)
+                 != _change_to(git_dir, new_base, head_sha, path)]
+        touched = files & changed(old_base, new_base)
+    except UnicodeDecodeError as exc:
+        raise _GitFailure("a diff is not UTF-8: %s" % exc) from exc
+    return {"files": sorted(files), "moved": sorted(moved), "touched": sorted(touched)}
 
 
 def _touches(paths, targets):
@@ -622,11 +673,7 @@ def _chain_reason(git_dir, base_ref, head_sha, recorded_head, binding_paths):
         if any(len(parents) != 2 for _, parents in walk):
             return ["not-a-merge"], []
         chain = [{"merge": commit, "base_parent": parents[1]} for commit, parents in walk]
-        base_tip = _git(
-            git_dir, ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/%s^{commit}" % base_ref]
-        ).strip()
-        if not _SHA_RE.match(base_tip):
-            raise _GitFailure("the base's remote tip did not resolve")
+        base_tip = _base_tip(git_dir, base_ref)
         if any(not _is_ancestor(git_dir, parents[1], base_tip) for _commit, parents in walk):
             reasons.append("parent-not-on-base")
         for commit, parents in walk:
