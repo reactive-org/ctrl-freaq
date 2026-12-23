@@ -6,6 +6,7 @@ import io
 import json
 import re
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -18,6 +19,7 @@ import carry_forward  # noqa: E402
 import gh_pr_gather  # noqa: E402
 import merge_route  # noqa: E402
 import merger_lock  # noqa: E402
+import plan_parts  # noqa: E402
 import review_threads  # noqa: E402
 import rigor  # noqa: E402
 import workspace  # noqa: E402
@@ -181,7 +183,7 @@ class RouteTableTests(unittest.TestCase):
         said = merge_route._recheck_detail({"moved": ["a.py", "b.py"], "tests": ["t.py"], "plan": False})
         self.assertIn("a.py, b.py", said)
         self.assertIn("tests: t.py", said)
-        self.assertIn("no readable plan", said)
+        self.assertIn("no plan that could be read", said)
         self.assertEqual(merge_route._recheck_detail(FAILED), "this PR's own change is not the one approved in a.py")
 
     def test_an_approval_with_no_inputs_covers_its_own_head_only(self):
@@ -898,6 +900,48 @@ class NarrowRecheckTests(MergerSandbox):
     def test_no_readable_plan_fails(self):
         self.assertEqual(self.recheck("src/a.py", None), {
             "passed": False, "touched": ["src/a.py"], "moved": [], "tests": [], "plan": False})
+
+
+class PlannedTestsTests(unittest.TestCase):
+    """Which plans say what a PR's tests are: a plan read without them must not read as naming none."""
+
+    READ = "## Test plan\n- `tests/a_test.py`\n"
+
+    def spans(self, *plans):
+        """``_planned_tests`` over one closing issue per plan: its text, ``None`` for no plan, or a facts entry."""
+        with tempfile.TemporaryDirectory() as tmp:
+            facts = {"pr": {"closingIssuesReferences": []}, "plans": {}}
+            for number, plan in enumerate(plans):
+                facts["pr"]["closingIssuesReferences"].append({"number": number})
+                if not isinstance(plan, dict):
+                    path = Path(tmp) / str(number)
+                    path.write_text(plan or "", encoding="utf-8")
+                    plan = {"present": plan is not None, "body_path": str(path)}
+                facts["plans"][str(number)] = plan
+            return merge_route._planned_tests(facts)
+
+    def test_every_plan_that_was_read_counts(self):
+        self.assertEqual(self.spans(self.READ), ["tests/a_test.py"])
+        self.assertEqual(self.spans(None, self.READ, "## Test plan\n- By hand.\n"), ["tests/a_test.py"])
+        self.assertEqual(self.spans("## Test plan\n- By hand.\n"), [])
+
+    def test_a_plan_whose_tests_cannot_be_read_says_nothing(self):
+        stub = "## Test plan\n%s\n## Risks\n- none\n"
+        for name, plan in (("no plan", None), ("no test plan", "## Changes\n- `a.py`\n"), ("an empty one", stub % ""),
+                           ("a missing part", stub % plan_parts.stub_line("build", "https://x/1")),
+                           ("two plan comments", {"present": True, "ambiguous": True}), ("no text", {"present": True})):
+            with self.subTest(name):
+                self.assertIsNone(self.spans(plan))
+                if name != "no plan":  # beside another issue's plan, its own tests are still unknown
+                    self.assertIsNone(self.spans(self.READ, plan))
+
+    def test_a_shipped_phases_record_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            record, plan = Path(tmp) / "record", Path(tmp) / "plan"
+            record.write_text("## Test plan\n- `tests/old_test.py`\n", encoding="utf-8")
+            plan.write_text(self.READ, encoding="utf-8")
+            entry = {"present": True, "body_path": str(plan), "shipped": {"body_path": str(record)}}
+            self.assertEqual(self.spans(entry), ["tests/a_test.py", "tests/old_test.py"])
 
 
 class MovedSiteTests(MergerSandbox):

@@ -61,6 +61,7 @@ import ci_rollup  # noqa: E402
 import gh_gather  # noqa: E402
 import merger_lock  # noqa: E402
 import parse  # noqa: E402
+import plan_parts  # noqa: E402
 import prep_evaluator  # noqa: E402
 import review_threads  # noqa: E402
 import rigor  # noqa: E402
@@ -388,7 +389,7 @@ def _recheck_detail(recheck):
     if recheck["tests"]:
         said.append("the target changed this PR's tests: %s" % ", ".join(recheck["tests"]))
     if not recheck["plan"]:
-        said.append("no readable plan says which files are this PR's tests")
+        said.append("no plan that could be read in full says which files are this PR's tests")
     return "; ".join(said)
 
 
@@ -589,22 +590,44 @@ def _plan_texts(facts):
             [Path(path).read_text(encoding="utf-8") for path in paths if path])
 
 
+def _planned_tests(facts):
+    """The spans every closing issue's plan names under ``## Test plan``, or ``None`` when they cannot all be known: no
+    closing issue has a plan, or one that has cannot be read, or its test plan is absent, empty or still the stub of a
+    part comment that is missing or duplicated. An empty list says the plans were read and name no file."""
+    plans = [facts["plans"].get(str(issue.get("number"))) or {} for issue in facts["pr"]["closingIssuesReferences"]]
+    plans = [plan for plan in plans if plan.get("present")]
+    spans = []
+    for plan in plans:
+        if plan.get("ambiguous") or not plan.get("body_path"):
+            return None
+        text = Path(plan["body_path"]).read_text(encoding="utf-8")
+        lines = text.splitlines()
+        section = parse._find_section(lines, "Test plan")
+        body = [line for line in lines[section[0]:section[1]] if line.strip()] if section else []
+        if not body or plan_parts._is_stub(body):
+            return None
+        shipped = (plan.get("shipped") or {}).get("body_path")
+        for source in [text] + ([Path(shipped).read_text(encoding="utf-8")] if shipped else []):
+            spans += parse.planned_paths(source, ("Test plan",))
+    return spans if plans else None
+
+
 def narrow_recheck(facts, record):
     """``{"passed", "touched", "moved", "tests", "plan"}``: whether the approval ``record`` holds at this head though the
     target changed files of the PR's own (#288).
 
     It passes when the PR's own change is the one approved in every file (``moved`` empty, ``carry_forward.compare_change``)
     and the target changed none of the PR's own tests (``tests``: the ``touched`` files a closing issue's plan names under
-    ``## Test plan``), so a green run still means what it meant at the approval. ``plan`` false, no readable plan, fails
-    it: nothing then says which files are the tests. Two edits to one file that clash in behaviour pass it, and combined CI
+    ``## Test plan``), so a green run still means what it meant at the approval. ``plan`` false fails it: the plans do not say
+    which files are the tests (:func:`_planned_tests`). Two edits to one file that clash in behaviour pass it, and combined CI
     is what catches those."""
     change = carry_forward.compare_change(facts["workspace"]["path"], facts["pr"]["baseRefName"], record["head"],
                                           facts["merge_guard"]["gated_head"])
-    plan_text, records = _plan_texts(facts)
-    spans = [span for text in [plan_text, *records] for span in parse.planned_paths(text, ("Test plan",))]
-    tests = [path for path in change["touched"] if any(sensitive_paths.pattern_matches(span, path) for span in spans)]
-    return {"passed": plan_text is not None and not change["moved"] and not tests, "touched": change["touched"],
-            "moved": change["moved"], "tests": tests, "plan": plan_text is not None}
+    spans = _planned_tests(facts)
+    tests = [path for path in change["touched"]
+             if any(sensitive_paths.pattern_matches(span, path) for span in spans or [])]
+    return {"passed": spans is not None and not change["moved"] and not tests, "touched": change["touched"],
+            "moved": change["moved"], "tests": tests, "plan": spans is not None}
 
 
 def _move_sites(text, line_re, group, move):

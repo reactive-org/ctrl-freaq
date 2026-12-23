@@ -176,7 +176,7 @@ class RuleTwoTests(MergerRunCase):
         self.approve(pr)
         answer = self.checked(pr, {"long.txt": self.text({29: "theirs"})})
         self.assertLeaves(answer, ["recheck-failed"])
-        self.assertIn("no readable plan", answer["details"]["recheck-failed"])
+        self.assertIn("no plan that could be read", answer["details"]["recheck-failed"])
 
     def test_a_binding_doc_changed_too_leaves_with_both_reasons(self):
         pr = self.open()
