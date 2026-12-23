@@ -379,10 +379,7 @@ class MergesNothingTests(unittest.TestCase):
         self.assertIn("`open (progress unknown)` when `stories_source` is `unavailable`", story)
 
     def test_no_other_skill_promises_an_evaluators_merge(self):
-        # Phase 4 rewrites the coordinator's prompts (#290).
         for path in (REPO_ROOT / "skills").rglob("*.md"):
-            if "coordinator" in path.parts:
-                continue
             text = " ".join(path.read_text(encoding="utf-8").split())
             self.assertIsNone(re.search(r"APPROVE\W+merges|evaluator merges (?!nothing)|evaluator's residual step", text),
                               path.relative_to(REPO_ROOT))

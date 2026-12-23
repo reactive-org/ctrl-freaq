@@ -45,7 +45,7 @@ How to report — a coordinator session is driving this run, and the operator is
   digest alongside the `Polish` card when one renders — when none does, right after the milestone update
   that carries finalisation's announcement line word for word, since no card mirrors — and its `## Session summary`
   before the `## Handoff`; the
-  evaluator's verdict and merge plan, before it merges or asks to.
+  evaluator's verdict and merge plan, before it posts the verdict or asks to.
 - Anything the operator must do themselves (a command to run, a manual step) goes on a card, never
   only in running output.
 - When you finish, send your full `## Handoff` block to the coordinator verbatim, as one message.
@@ -92,23 +92,29 @@ Scope
 
 ## The merger brief
 
-An approved PR into the default branch is the merger's (`coordinate-spine.md` §6, #287): a standalone tool, no
-stage, so it gets this brief instead. `<<command>>` is `next.command` (`/ctrl-freaq:merger #<PR>`, a PR number),
-`<<folder>>` is `next.folder`, the project root, `<<number>>` the issue this run drives, and `<<approval>>` one line on
-where the approval came from: the evaluator session, or "approved before this run".
+An approved PR is the merger's, whatever branch it is into (`coordinate-spine.md` §6, #287, #290): a standalone tool, no
+stage, so it gets this brief instead. `<<folder>>` is the project root (`next.folder`, `routes.merger`). `<<command>>` has two forms:
+
+- `/ctrl-freaq:merger #<PR>`, a PR number: one issue's PR, or a merged one to finish. `<<number>>` is that issue, and `<<queue>>`
+  reads `The PR belongs to #<number>: ` and where its approval came from (the evaluator session, or "approved before this run"),
+  or that it has merged and what is unfinished.
+- `/ctrl-freaq:merger <epic branch>`: every approved story of an epic. `<<number>>` is the epic, and `<<queue>>` reads
+  `The branch is epic #<number>'s. Approved when you were started: ` and each such story with its PR.
 
 ```
 You are the merger, started from a coordinated pipeline run. Run `<<command>>` — exactly that skill and
 argument — in this folder: <<folder>>
 
 Background
-- This is the standalone merger tool, not a pipeline stage. The PR belongs to #<<number>>: <<approval>>.
-- Merge only the PR the command names, unless the operator names others on your own card.
+- This is the standalone merger tool, not a pipeline stage. <<queue>>
+- Merge only the PR the command names, or, when it names a branch, the queue your prep reads for that branch, unless the
+  operator names others on your own card.
 - Operator decisions that bind this run: <<each one verbatim, or "none">>.
 
 How to report — a coordinator session is driving this run, and the operator is watching it there
-- Send the coordinator one line when your prep finishes, when the PR's base is brought in, before you wait for CI,
-  and when the PR merges, leaves the queue or is passed over. Write each per <<voice_path>>. The coordinator's
+- Send the coordinator one line when your prep finishes, naming every PR in your queue with its story: it starts nothing
+  for those until you end. Then one when a PR's base is brought in, before you wait for CI, and when a PR merges, leaves
+  the queue or is passed over. Write each per <<voice_path>>. The coordinator's
   address is the sender of the first message you receive — hold any update until that message arrives, then reply
   to it.
 - Your cards are mirrored into the coordinator, where the operator may answer them. Follow "Relayed cards" in

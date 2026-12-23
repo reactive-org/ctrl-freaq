@@ -75,7 +75,7 @@ deterministic layer.
   fresh session — and, on the operator's click, a review session (#172), the standalone review
   tool run beside a resolver that keeps building past a highlighted phase (#257) or an evaluator
   waiting at its `Threads` card, or a merger session (#287), the standalone merger (§6.11) for an
-  approved PR into the default branch; no stage ever starts either — context isolation, the reason for this
+  approved PR, or for all of an epic's approved stories at once (#290); no stage ever starts either — context isolation, the reason for this
   rule, is unchanged.
 - No multi-operator concurrency features beyond what git and GitHub natively enforce.
 - No stack-specific behavior in skills; stack knowledge lives only in consuming-repo
@@ -653,11 +653,12 @@ merges anything.
   a review. When an evaluator's `Threads` card answer **Review with Claude** sends a `review requested:` update, it
   offers the same one-click start (#172), and starts no stage for that issue while that review runs. Either is the
   standalone review tool, not a stage, so its stage set is unchanged; it runs beside the resolver or the waiting
-  evaluator, and the coordinator never answers a stage's card. When a ready PR into the default branch is approved — the
-  same counted verdict record the merger's queue reads (#287) — it offers the merger (§6.11) for that PR alone, from the
-  project root, instead of another evaluation; this holds for a standalone issue's PR and an epic's integration PR, and a
-  story PR still gets its evaluator. The merger is no stage either: it starts on the operator's click with its own
-  brief, no stage of that issue starts and its worktree is not closed while it runs, and its summary is relayed.
+  evaluator, and the coordinator never answers a stage's card. When a ready PR is approved — the
+  same counted verdict record the merger's queue reads (#287) — it offers the merger (§6.11) from the
+  project root, instead of another evaluation: for that PR alone on a standalone issue, a story run directly or an epic's
+  integration PR, and in an epic run once for the epic's branch, whatever the number of approved stories, so the merger
+  keeps the epic plan's order (#290). The merger is no stage either: it starts on the operator's click with its own
+  brief, no stage starts for an issue whose PR it holds and no such worktree closes while it runs, and its summary is relayed.
   What it leaves on GitHub names the next start: a merged PR's worktree closes, a PR put back in draft goes to the
   resolver, one that only lost its approval to the evaluator, and one passed over stays the merger's. It opens, syncs and closes work workspaces through the workspace tools' own logic as
   routine steps, per the §6 preamble; checks each stage's claims (merge, PR state, issue state)
@@ -671,7 +672,8 @@ merges anything.
   is a card or a one-click button, never only running output. Each stage relays its human-readable
   summaries into the coordinator's chat verbatim (§2 "Session"). For an epic, every story carries
   its own stage; the coordinator follows the epic plan's declared concurrency gate by gate,
-  drives several in-flight stories at once with their merges kept serial, and starts the evaluator
+  drives several in-flight stories at once, their evaluators included, since only the merger's merges move the epic
+  branch and one merger runs on it at a time, and starts the evaluator
   on a ready standalone or story PR whose base moved, which brings the base in itself (#255). After a unit's worktree closes it offers, as a one-click button where
   the host has an archive tool, to archive that unit's stage sessions, at a point where the host's
   cascading archive loses no history an in-flight unit needs. A run's first open points the operator at the workspace-trust guidance. An optional,

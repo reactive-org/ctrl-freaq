@@ -82,6 +82,7 @@ import concurrency  # noqa: E402
 import delivery_log  # noqa: E402
 import gh_gather  # noqa: E402
 import gh_pr_gather  # noqa: E402
+import merge_route  # noqa: E402  (`safe_target`: which branch the merger takes by name, #290)
 import parse  # noqa: E402
 import plan_parts  # noqa: E402
 import oq_tracker  # noqa: E402  (the open-question gate the resolver also composes)
@@ -187,10 +188,20 @@ def _close(branch):
             "folder": None}
 
 
-def _merger(pr_number, root):
-    """An approved PR waits only on its merge: the merger, from the project root (#287).
-    The command names the PR, so one issue's run merges nobody else's."""
-    return _session("merger", "#%s" % pr_number, root)
+def _merger(argument, root):
+    """An approved PR waits only on its merge: the merger, from the project root (#287). ``argument`` is ``#<PR>``, so
+    one issue's run merges nobody else's, or an epic's branch (:func:`_merger_argument`)."""
+    return _session("merger", argument, root)
+
+
+def _merger_argument(pr, epic_branch):
+    """What the merger is started on for one approved ``pr``: ``epic_branch`` in an epic run (#290), so every approved
+    story names the same command and one start, under the branch's one lock, keeps the epic plan's order. ``#<PR>`` with
+    no epic branch, and where the branch form could never merge this PR: a PR into another branch, or a name the merger
+    refuses on a command line."""
+    if epic_branch and pr.get("base", epic_branch) == epic_branch and merge_route.safe_target(epic_branch):
+        return epic_branch
+    return "#%s" % pr["number"]
 
 
 def _needs_plan(unit):
@@ -199,9 +210,10 @@ def _needs_plan(unit):
     return not unit.get("plan_present") and not (unit.get("pr") or {}).get("approved")
 
 
-def derive_unit(unit, plan_folder, root, sync_first=False):
+def derive_unit(unit, plan_folder, root, sync_first=False, merge_branch=None):
     """One issue's stage on its own branch — a standalone issue, a story, or (with
-    ``plan_folder`` its epic worktree) an epic story. ``root`` is the project root, where the merger runs. Returns ``(stage, next)``, or
+    ``plan_folder`` its epic worktree) an epic story. ``root`` is the project root, where the merger runs, and
+    ``merge_branch`` the epic's branch in an epic run (:func:`_merger_argument`). Returns ``(stage, next)``, or
     ``(None, None)`` when the unit is finished (closed, worktree released)."""
     worktree = unit.get("worktree")
     pr = unit.get("pr") or {}
@@ -226,7 +238,7 @@ def derive_unit(unit, plan_folder, root, sync_first=False):
     if pr.get("number") and not pr.get("draft"):
         if pr.get("approved"):
             # A moved base changes nothing here: the merger brings it in.
-            return STAGE_PR_READY, _merger(pr["number"], root)
+            return STAGE_PR_READY, _merger(_merger_argument(pr, merge_branch), root)
         if pr.get("base_moved") is True:
             # A parallel story merged first: the gate the PR passed ran on a base it no longer has.
             # The evaluator brings the base in itself and re-gates the new head (#255), so this is
@@ -237,10 +249,11 @@ def derive_unit(unit, plan_folder, root, sync_first=False):
     return STAGE_RESOLVING, _session("resolver", "#%s" % unit["number"], worktree["path"])
 
 
-def derive_under_parent(unit, parent, root):
+def derive_under_parent(unit, parent, root, merge_branch=None):
     """One issue's stage as a direct coordinator run on it derives it, under ``parent`` — its
     epic's facts (``number`` / ``branch`` / ``worktree`` / ``behind``), or ``{}`` for a standalone
-    issue. Returns ``(stage, next)``; a finished unit is ``terminal``."""
+    issue. An epic run passes ``merge_branch``, its branch, for the merger's command. Returns ``(stage, next)``; a
+    finished unit is ``terminal``."""
     plan_folder = root
     if parent.get("branch"):
         # A story under an epic plans against the epic branch: in its worktree, or — when none
@@ -249,20 +262,21 @@ def derive_under_parent(unit, parent, root):
             return STAGE_NEEDS_WORKSPACE, _open(parent["number"])
         if parent.get("worktree"):
             plan_folder = parent["worktree"]["path"]
-    stage, nxt = derive_unit(unit, plan_folder, root, sync_first=parent.get("behind"))
+    stage, nxt = derive_unit(unit, plan_folder, root, sync_first=parent.get("behind"), merge_branch=merge_branch)
     if stage is None:
         return STAGE_TERMINAL, {"kind": NEXT_NONE}
     return stage, nxt
 
 
 def _story_pr(unit):
-    """An open story's PR for the board view: ``{number, url, draft}`` from its unit, else
-    ``None``. Whether it merged is not repeated here: an open story's merged PR reads from its
+    """An open story's PR: ``{number, url, draft, approved}`` from its unit, else ``None``. The board view draws the
+    first three; ``approved`` (#290) says which start an open folded into it leads to. Whether it merged is not repeated here: an open story's merged PR reads from its
     ``stage``, and whether a closed story merged stays ``epic.shipped``'s fact."""
     pr = (unit or {}).get("pr")
     if not pr:
         return None
-    return {"number": pr["number"], "url": pr.get("url"), "draft": bool(pr.get("draft"))}
+    return {"number": pr["number"], "url": pr.get("url"), "draft": bool(pr.get("draft")),
+            "approved": bool(pr.get("approved"))}
 
 
 def derive_story_stages(state):
@@ -273,7 +287,8 @@ def derive_story_stages(state):
     ``None`` (closed, gated-on-a-decision, refused), so the key is always present. ``{}`` for a
     non-epic target.
 
-    It departs from a direct run on the story in four places, each by design: a sibling whose
+    It departs from a direct run on the story in five places, each by design: an approved story's merger is started on
+    the epic's branch, not on its PR (:func:`_merger_argument`); a sibling whose
     read raised a decision is ``gated`` on it (``gate: {reason, decision}``) where a direct run
     raises the card; a closed story is not read, so no open-question refusal is checked for it;
     an open story gets only the open-question refusal (it is the epic's story, so the question
@@ -302,7 +317,7 @@ def derive_story_stages(state):
                                   "refusal": record["refusal"], "pr": None, "phase_view": None}
                 continue
             unit = record["unit"]
-        stage, nxt = derive_under_parent(unit, epic, root)
+        stage, nxt = derive_under_parent(unit, epic, root, merge_branch=epic.get("branch"))
         facts = {"stage": stage, "next": nxt, "pr": _story_pr(unit),
                  "phase_view": None if unit.get("closed") else unit.get("phase_view")}
         if stage == STAGE_GATED:
@@ -355,7 +370,7 @@ def derive_stage(state):
         return {"stage": STAGE_GATED, "next": {"kind": NEXT_NONE}, "focus": number}
     if integration.get("number") and not integration.get("draft"):
         if integration.get("approved"):
-            return {"stage": STAGE_PR_READY, "next": _merger(integration["number"], root), "focus": number}
+            return {"stage": STAGE_PR_READY, "next": _merger("#%s" % integration["number"], root), "focus": number}
         return {"stage": STAGE_PR_READY,
                 "next": _session("evaluator", "#%s" % integration["number"], worktree["path"]),
                 "focus": number}
@@ -374,7 +389,7 @@ def concurrency_facts(plan_text, story_numbers, shipped, closed=()):
     values, never reshaped or filtered (a serial fallback is never swallowed), or ``None`` with no
     epic plan. ``per_story`` maps each story number to ``{set, start, build, merge}``: the reader's
     edges, each plus ``merged`` — ``True`` when its ``waits_on`` story is in ``shipped`` (the
-    delivery log, the evaluator's record of the merge into the epic branch; a story closed as
+    delivery log, the merger's record of the merge into the epic branch; a story closed as
     deferred never merged; one whose entry is duplicated is left out of ``shipped``, so it reads
     ``False`` and fails safe behind the log's own attention line), ``False`` when that story is in the
     story set without an entry, ``None``
@@ -440,7 +455,8 @@ def routes_for(state, focus):
     (``focus`` ``None``) the planner is the epic worktree's and the resolver / evaluator have no
     single folder: a story's is its own entry's ``worktree.path``. ``review`` (#172) is the same work
     folder: the review session a resolver's or evaluator's card requests runs beside it, in its worktree.
-    ``merger`` (#287) is always the root: it works in each PR's worktree and runs inside none.
+    ``merger`` (#287) is always the root, at ``stories`` too, where one merger serves every approved story (#290): it
+    works in each PR's worktree and runs inside none.
     ``designer`` (#205) is a folder ``prep_designer.py`` accepts: for a non-epic target (a standalone issue
     or a story) the unit's own worktree when one is open, else the project root; for an epic target the
     root, at ``stories`` too, where a story's designer runs in its own entry's ``worktree.path`` when one is
@@ -680,7 +696,7 @@ def build_unit(g, envelope, branches, base_tip=None):
     is a tip nobody here has merged.
 
     Every open, ready PR gets ``pr.approved`` (:func:`_approved`), with or without a worktree: an open folded into
-    the next start has to know which start that is."""
+    the next start has to know which start that is. It gets ``pr.base``, the branch it merges into, too."""
     number = int(envelope["number"])
     user, decision = g.current_user()
     if decision is not None:
@@ -730,6 +746,7 @@ def build_unit(g, envelope, branches, base_tip=None):
             unit["pr"]["approved"], decision = _approved(g, fact["number"], user)
             if decision is not None:
                 return None, decision
+            unit["pr"]["base"] = g.pr_facts(fact["number"])[0]["baseRefName"]  # read once: `_approved` just did
             if unit["worktree"]:
                 unit["pr"]["base_moved"] = (None if base_tip is None else
                                             workspace.contains_commit(unit["worktree"]["path"], base_tip) is not True)
@@ -842,7 +859,7 @@ def gather_state(g, issue_number):
             return None, decision
         state["unit"] = unit
         state["parent_epic"] = parent
-        _unit_attention(unit, attention)
+        _unit_attention(unit, attention, story=bool(parent))
         return state, None
 
     number = state["target"]["number"]
@@ -902,7 +919,7 @@ def gather_state(g, issue_number):
             attention.append("story #%s could not be read (%s: %s) — its entry is gated on that decision"
                              % (n, decision.get("code"), decision.get("summary")))
         elif record["unit"] is not None:
-            _unit_attention(record["unit"], attention)
+            _unit_attention(record["unit"], attention, story=True)
         story_units[n] = record
     state["story_units"] = story_units
     if not open_stories:
@@ -946,11 +963,23 @@ def _parent_epic_facts(root, parent_facts, branches):
             "branch": branch, "worktree": worktree, "behind": _behind(worktree) if worktree else False}
 
 
-def _unit_attention(unit, attention):
+def _unit_attention(unit, attention, story=False):
+    """A merged PR whose issue is still open. For a ``story`` the merger's finish is missing (#290): it records the story
+    in the epic's delivery log, then closes it, and closing it by hand alone would leave the stories behind it held. No
+    merger run closes any other issue: GitHub does, once the change reaches the default branch."""
     pr = unit.get("pr") or {}
-    if pr.get("merged") and not unit.get("closed"):
-        attention.append("PR #%s merged but #%s is still open — close the issue (the evaluator "
-                         "normally does)" % (pr["number"], unit["number"]))
+    if not pr.get("merged") or unit.get("closed"):
+        return
+    line = "PR #%s merged but #%s is still open — " % (pr["number"], unit["number"])
+    command = _command("merger", "#%s" % pr["number"])
+    if story:
+        line += ("%s finishes it: it records the story in the epic's delivery log, then closes it. Do both by hand only "
+                 "when that run's summary says the PR's author is not trusted; closing it alone leaves the stories that "
+                 "wait for it held" % command)
+    else:
+        line += ("%s finishes what the merge owes; the issue itself closes when the change reaches the default branch, "
+                 "so close it by hand if it already has" % command)
+    attention.append(line)
 
 
 def _invoked_from(root):

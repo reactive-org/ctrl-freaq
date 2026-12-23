@@ -33,7 +33,8 @@ BRIEF = SKILL_DIR / "references" / "stage-brief.md"
 
 # A new tool — no v1 counterpart, so no ≤half-v1 metric (prd §10's bar is a pipeline-stage bar).
 # Growth ceiling only, for the largest loaded set (router + spine + epic.md).
-LOADED_SET_CEILING = 264
+# 264 → 269 with #290: one merger for an epic's branch is a rule of its own beside the gates.
+LOADED_SET_CEILING = 269
 
 
 def _iter_md(dir_path):
@@ -442,7 +443,7 @@ class ReviewSessionTests(unittest.TestCase):
 
 
 class MergerSessionTests(unittest.TestCase):
-    """#287: an approved PR into the default branch is offered to the merger, a standalone tool the coordinator starts
+    """#287, #290: an approved PR, whatever its branch, is offered to the merger, a standalone tool the coordinator starts
     like a review session — no stage, its own brief, and its end read from the facts."""
 
     def setUp(self):
@@ -455,14 +456,47 @@ class MergerSessionTests(unittest.TestCase):
         self.brief = _flat(self.raw_brief)
 
     def test_an_approved_pr_is_never_a_fresh_evaluators(self):
-        self.assertIn("**The merger**, from the project root, when the PR is approved and into the default branch "
-                      "(#287; spine §6): never a fresh evaluator there. Else **the evaluator**", self.router)
+        self.assertIn("**The merger**, from the project root, when the PR is approved, whatever branch it is into "
+                      "(#287, #290; spine §6): never a fresh evaluator there.", self.router)
         self.assertNotIn("approved", prep_coordinator.STAGES)
         for name in ROUTABLE:
             playbook = _flat((PLAYBOOKS_DIR / name).read_text(encoding="utf-8"))
             self.assertIn("the evaluator, then the merger)", playbook, name)
-        self.assertIn("A story's PR is merged by its evaluator, so a story never reaches the merger.",
+        self.assertIn("A PR ends its evaluation approved, not merged, whatever branch it is into",
                       _flat((PLAYBOOKS_DIR / "single.md").read_text(encoding="utf-8")))
+
+    def test_an_epic_run_starts_one_merger_for_the_branch(self):
+        # #290: a branch has one lock, and naming the PRs would put the operator's order over the epic's edges.
+        epic = _flat((PLAYBOOKS_DIR / "epic.md").read_text(encoding="utf-8"))
+        self.assertIn("Every approved story's `next` is the same `/ctrl-freaq:merger <epic branch>`, so it is one start, "
+                      "offered once at least one of those entries has no unmet edge", epic)
+        self.assertIn("offer `/ctrl-freaq:merger #<its pr.number>` from `routes.merger` instead, whose card names each "
+                      "story that PR jumps", epic)
+        self.assertIn("One merger runs on the branch at a time, so offer one: a merged PR to finish first (spine §4), then "
+                      "the branch, then a settled PR.", epic)
+        self.assertIn("entries that name the same command as one start", self.spine)
+        self.assertIn("so the entries that share it are one start", self.router)
+        self.assertIn("a story's too when its entry's merger command names the epic's branch", self.spine)
+
+    def test_a_run_over_several_stories_holds_each_of_them(self):
+        self.assertIn("started on an epic's branch, every PR its first update names (until that update arrives, every "
+                      "entry whose `next` was that command)", self.merger)
+        self.assertIn("start no other merger into that branch; every other story carries on as its gates allow", self.merger)
+        self.assertIn("Take each issue it held in turn, a story from its own entry", self.merger)
+        self.assertIn("and no second merger into the same branch, whose lock it has", self.router)
+        self.assertIn("one that held several stories goes with the last of them to close", self.router)
+        # A story held behind another needs nothing from the operator.
+        self.assertIn("passed over as `waits-on`, no card", self.merger)
+        # The brief asks for the update that says which PRs those are.
+        self.assertIn("naming every PR in your queue with its story: it starts nothing for those until you end", self.brief)
+
+    def test_a_merged_story_still_open_is_finished_before_its_close(self):
+        close = self.spine[self.spine.index("- **`close`**"):self.spine.index("- **`open`**")]
+        self.assertIn("**A merged story that is still open** (its `attention` line names that command, with a worktree or "
+                      "without) comes before its close: until it is recorded, every story that waits for it is held", close)
+        self.assertIn("unless a merger is running on that branch", close)
+        self.assertIn("recording and closing the story is the operator's: a `Your step` card", close)
+        self.assertIn("after the start a merged story that is still open needs (`close`)", self.spine)
 
     def test_the_brief_can_start_it(self):
         head = (ROUTER.parent.parent / "merger" / "SKILL.md").read_text(encoding="utf-8").split("\n---", 1)[0]
@@ -470,21 +504,21 @@ class MergerSessionTests(unittest.TestCase):
         self.assertIn('(a merger: its "The merger brief")', self.spine)
 
     def test_it_holds_the_issue_the_close_and_the_archive_point(self):
-        self.assertIn("start no stage and no review for that issue while it runs", self.router)
+        self.assertIn("start no stage and no review for any of those issues while it runs", self.router)
         self.assertIn("and no merger is running for its PR (it works in that worktree from the root)", self.router)
-        self.assertIn("and its merger sessions — only when no session this run started waits on the operator", self.router)
-        self.assertIn("start nothing for that issue and close nothing there until it ends", self.merger)
+        self.assertIn("goes with the last of them to close — only when no session this run started waits on the operator", self.router)
+        self.assertIn("start nothing for those issues and close nothing there until it ends", self.merger)
 
     def test_its_end_is_read_from_the_facts(self):
         self.assertIn("its end wakes §1, then this instead of §2–§3", self.merger)
-        self.assertIn("the facts say where the PR stands, and win where the two differ", self.merger)
+        self.assertIn("the facts say where each PR stands, and win where the two differ", self.merger)
         # Each place a run can leave a PR, with what comes next.
         for state in ("**Merged** → the close (§4)", "**Back in draft** → the resolver `next` names",
                       "**Ready, no longer approved** → the evaluator", "**Still approved, not merged** → nothing was lost"):
             self.assertIn(state, self.merger)
         # A PR that cannot pass yet is not sent straight back into the loop it came from.
         self.assertIn("a `Your step` card for it comes before the start, with `Start anyway`", self.merger)
-        self.assertIn("passed over, a `Your step` card with what the summary says clears it", self.merger)
+        self.assertIn("passed over for anything else, a `Your step` card with what the summary says clears it", self.merger)
         self.assertIn("(after a merger run that left its PR approved, §6 comes first)", self.spine)
         # A merged PR whose slices or findings were never dealt with is finished before its worktree closes.
         self.assertIn("offer `/ctrl-freaq:merger #<PR>` in `routes.merger` once more: on a merged PR it does only that",
@@ -501,11 +535,11 @@ class MergerSessionTests(unittest.TestCase):
     def test_the_folded_open_names_the_merger_on_either_target(self):
         # An epic target has no `unit`: its integration PR's approval is its own fact.
         opened = self.spine[self.spine.index("- **`open`**"):self.spine.index("- **`stories`**")]
-        self.assertIn("once it is approved (`unit.pr.approved`; on an epic, `epic.integration.approved`)", opened)
+        self.assertIn("once it is approved (`unit.pr.approved`; on an epic, the entry's `pr.approved` or `epic.integration.approved`)", opened)
         self.assertIn("`integration` (the epic's own PR: `number` / `draft` / `approved` / `gate`", self.router)
 
     def test_a_conflict_asks_the_resolver_to_bring_the_target_in(self):
-        self.assertIn("For a `conflict` on a standard PR the line also asks it to merge the target's tip in (never a "
+        self.assertIn("For a `conflict` on a standard or story PR the line also asks it to merge the target's tip in (never a "
                       "rebase), resolve the files, re-run its gates and push, as §3 does", self.merger)
 
     def test_a_merged_pr_is_finished_before_its_worktree_closes(self):
@@ -523,8 +557,9 @@ class MergerSessionTests(unittest.TestCase):
 
     def test_the_merger_brief(self):
         self.assertEqual(set(re.findall(r"<<([a-z_]+)>>", self.raw_brief)),
-                         {"command", "folder", "number", "approval", "voice_path", "contract_path"})
-        for literal in ("not a pipeline stage", "Merge only the PR the command names",
+                         {"command", "folder", "number", "queue", "voice_path", "contract_path"})
+        for literal in ("not a pipeline stage", "Merge only the PR the command names, or, when it names a branch, the queue your prep reads",
+                        "`/ctrl-freaq:merger #<PR>`", "`/ctrl-freaq:merger <epic branch>`",
                         'which opens with "merger · #<<number>> · <step>"',
                         "send your plain summary to the coordinator verbatim, as one message",
                         "The coordinator's address is the sender of the first message you receive",
@@ -566,16 +601,19 @@ class ConcurrentDrivingLanguageTests(unittest.TestCase):
 
     def test_gate_per_step(self):
         self.assertIn("**Gate per step.** An entry's `start` gate holds its `needs-plan`; `build`, its own open "
-                      "(`needs-workspace` naming the story) and `resolving` start; `merge`, its `pr-ready` evaluator "
-                      "start", self.epic)
+                      "(`needs-workspace` naming the story) and `resolving` start; `merge`, its merger, "
+                      "never its evaluator", self.epic)
         self.assertIn("each later step needs the earlier gates too", self.epic)
         self.assertIn("a `needs-workspace` naming the epic is planning, held by `start` only", self.epic)
         self.assertIn("An edge holds until `merged` unless you settle its `condition` as not holding; one you "
                       "can't settle holds", self.epic)
         self.assertIn("a `None` gate offers no start", self.epic)
         self.assertIn("A `serial-fallback` `epic.concurrency.source` is said once", self.epic)
-        self.assertIn("Merges stay serial: no evaluator start while one this run started runs for another story",
-                      self.epic)
+        # #290: the merger moves the branch, an evaluation never does, so evaluators are not kept one at a time.
+        self.assertIn("Several stories' evaluators run at once: an evaluation moves no branch", self.epic)
+        for path in _iter_md(SKILL_DIR):
+            text = _flat(path.read_text(encoding="utf-8"))
+            self.assertIsNone(re.search(r"stay serial|no evaluator start|kept serial", text), path.name)
         self.assertIn("never while a planner this run started grounds there", self.epic)
 
     def test_every_start_in_one_button_and_its_composition(self):
@@ -595,7 +633,7 @@ class ConcurrentDrivingLanguageTests(unittest.TestCase):
         self.assertIn("at `stories`, with the `next` of the entry for the story the session was started for",
                       self.spine)
         self.assertIn("never the number in the command, since a resolver's `evaluator #<PR>` names a PR", self.spine)
-        self.assertIn("`planner #M` also reads M's entry, never a pick", self.spine)
+        self.assertNotIn("story merge, `planner", self.spine)  # the merger's now, and it writes no handoff (#290)
         self.assertIn("its entry's `worktree.path`", self.spine)
 
     def test_a_moved_base_goes_to_the_evaluator_which_brings_it_in(self):
@@ -606,8 +644,8 @@ class ConcurrentDrivingLanguageTests(unittest.TestCase):
         self.assertNotIn("base moved", resolving.split("| `pr-ready` |")[0])
         self.assertNotIn("merge-base", self.brief)
         # Its `base-moved` re-gate handoff and the entry's evaluator `next` are one step, never a card.
-        self.assertIn("**The evaluator skipped a story merge as `base-moved`**", self.spine)
-        self.assertIn("the entry's evaluator `next` (`next.base_moved`) agree, never a card", self.spine)
+        self.assertIn("**The evaluator stopped as `base-moved`** (a story PR or a standard one)", self.spine)
+        self.assertIn("re-gate handoff and the evaluator `next` agree, never a card", self.spine)
         self.assertIn("offer the evaluator restart", self.spine)
         # A conflicting base update is the one moved-base case the evaluator cannot clear (#255 R4.3).
         # #287: a standard PR the merger merges stops on a conflict too, with no files named.
