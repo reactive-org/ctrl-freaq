@@ -41,7 +41,7 @@ Slices exist to make delivery progress legible in GitHub: the parent's own rollu
 - **The resolver closes a slice when its last serving phase ships** — the phase's `sub-issue:` key names it (`skills/planner/references/plan-schema.md`), and the map is N:1, so a slice closes on the last of the phases serving it, not the first.
 - **Per shipped phase, not at merge.** Closing every slice when the parent PR merges would move the rollup `0/N → N/N` in one step, and a progress indicator that shows no progress until it shows completion is not a progress indicator.
 - **"Closed" means demonstrable, not merged.** A slice's bar is *demonstrable*, and a phase shipped to the parent's branch is demonstrable. The slice does not claim its code is on the default branch — the parent's own state claims that. This is why closing before the parent merges is coherent rather than a lie.
-- **The skill that merges the PR is a merge-time backstop only**, closing slices left open by an interrupted run: the merger for a PR into the default branch whose author is trusted (`skills/merger/references/post-merge.md`), the evaluator for any other (`skills/evaluator/playbooks/story.md`, `standard.md`). Every close is idempotent, so the writers never contend.
+- **The skill that merges the PR is a merge-time backstop only**, closing slices left open by an interrupted run: the merger, into any branch, for a PR whose author is trusted (`skills/merger/references/post-merge.md`). Every close is idempotent, so the writers never contend.
 
 A slice set that never closes is worse than no slices at all: it leaves a permanent `0/N` rollup, a progress indicator reading "no progress" forever. That is the same defect the `## Stories` checklist was retired for, one level down.
 
@@ -79,7 +79,7 @@ The read itself is one script, `scripts/story_set.py`, composed by the planner's
 Consequences of the source in play:
 
 - **`sub-issues`.** Story state *is* the progress record. There is nothing to tick: a closed story updates the rollup by itself.
-- **`checklist`** (and the checklist half of `mixed`). The checkboxes are hand-maintained, so the writer that closes a story also ticks its bullet (`skills/evaluator/playbooks/story.md`), and a checkbox that disagrees with live state is an `attention` item — the mismatch class the native relation makes unrepresentable. A story on the native half of a `mixed` epic has no bullet to tick.
+- **`checklist`** (and the checklist half of `mixed`). The checkboxes are hand-maintained, so the writer that closes a story also ticks its bullet (`skills/merger/references/story-actions.md`), and a checkbox that disagrees with live state is an `attention` item — the mismatch class the native relation makes unrepresentable. A story on the native half of a `mixed` epic has no bullet to tick.
 
 **A story's parent, read from the story's side**, follows the same two tiers: the native `parent` first; failing that, the one epic whose `## Stories` checklist carries a filed `#NN` bullet for the story. A `#NN` anywhere else in an epic body — prose, another section's checklist, a placeholder bullet that mentions it — is a reference, not membership, and never makes that epic the parent (`branching.search_parent_epic`, `parse.stories_checklist_lists`).
 

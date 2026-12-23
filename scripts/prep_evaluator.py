@@ -148,7 +148,7 @@ HEALTH_CACHE_MARKER = "<!-- pr-evaluator-health-cache:v1 -->"
 # a duplicate must degrade to a notice here, not stop the merge (see `_build_plan_facts`).
 PLAN_MARKER = "<!-- implementation-plan:v1 -->"
 
-# The epic delivery log (skills/_shared/epic-delivery-log.md) — the evaluator is its SOLE writer.
+# The epic delivery log (skills/_shared/epic-delivery-log.md) — the merger is its SOLE writer.
 # The markers, tier resolution and `log_source` classification live in `delivery_log.py`, shared
 # with prep_planner so the writer's view and the reader's cannot drift (#41). The ids this prep
 # hands the story route are REST NUMERIC ids, never the normalized thread's GraphQL node id, which

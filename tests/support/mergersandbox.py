@@ -74,6 +74,7 @@ class PR:
         self.marked_comments = []
         self.threads = []
         self.head = None  # set once merged, when the branch may be gone
+        self.merge_commit = "c" * 40  # what GitHub names once it is merged
 
     def comment(self, body, at, author=VIEWER, association="MEMBER"):
         number = 1000 * self.number + len(self.comments)
@@ -106,6 +107,8 @@ class Epic:
         self.outsiders = []  # plan comments an untrusted author posted
         self.comments = []  # bodies of its other comments, by a trusted author
         self.others = []
+        self.closed = set()  # the stories GitHub has closed
+        self.native = True  # whether its stories are sub-issues; a legacy epic lists them in its body alone
         self.body = "## Definition of done\n- [ ] It works\n"
 
     def thread(self):
@@ -212,16 +215,22 @@ class MergerSandbox(unittest.TestCase):
         args.update(fields)
         return pr.comment(carry_forward.render_record(self.remote(pr.branch), "APPROVE", **args), at)
 
-    def merge(self, pr):
-        """What ``gh pr merge --squash`` does to the origin, refused unless the PR's head contains its base."""
+    def merge(self, pr, how="squash"):
+        """What ``gh pr merge --squash`` (or ``--merge``) does to the origin, refused unless the PR's head contains its
+        base."""
         git(["fetch", "-q", "origin"], self.root)
         git(["merge-base", "--is-ancestor", "origin/" + pr.base, "origin/%s" % pr.branch], self.root)
         git(["checkout", "-q", "--detach", "origin/" + pr.base], self.root)
-        git(["merge", "-q", "--squash", "origin/%s" % pr.branch], self.root)
-        git(["commit", "-q", "-m", pr.title], self.root)
+        if how == "squash":
+            git(["merge", "-q", "--squash", "origin/%s" % pr.branch], self.root)
+            git(["commit", "-q", "-m", pr.title], self.root)
+        else:
+            git(["merge", "-q", "--no-ff", "-m", pr.title, "origin/%s" % pr.branch], self.root)
+        pr.merge_commit = git(["rev-parse", "HEAD"], self.root)
         git(["push", "-q", "origin", "HEAD:refs/heads/" + pr.base], self.root)
         git(["checkout", "-q", "main"], self.root)
         pr.head, pr.state = self.remote(pr.branch), "MERGED"
+        git(["update-ref", "refs/pull/%d/head" % pr.number, pr.head], self.origin.path)
 
     # -- the shim ------------------------------------------------------------------------------------------------
 
@@ -238,7 +247,8 @@ class MergerSandbox(unittest.TestCase):
             "reviews": [], "latestReviews": [], "reviewDecision": pr.review_decision,
             "mergeStateStatus": pr.merge_state, "mergeable": "MERGEABLE", "statusCheckRollup": pr.rollup,
             "url": "https://github.com/%s/pull/%d" % (REPO, pr.number), "labels": [],
-            "mergeCommit": {"oid": "c" * 40} if pr.state == "MERGED" else None,
+            "mergeCommit": {"oid": pr.merge_commit} if pr.state == "MERGED" else None,
+            "mergedAt": "2026-12-21T09:30:00Z" if pr.state == "MERGED" else None,
         }
 
     def _issue(self, number, title, body, labels, blocked_by, sub_issues, thread):
@@ -272,7 +282,9 @@ class MergerSandbox(unittest.TestCase):
             epic = self.epic
             stories = [pr.issue for pr in self.prs.values() if pr.base == epic.branch] + epic.others
             yield from self._issue(epic.number, "Epic: widgets", epic.body, ["epic"], [],
-                                   [{"number": story, "title": "Story %d" % story, "state": "OPEN"} for story in stories],
+                                   [{"number": story, "title": "Story %d" % story,
+                                     "state": "CLOSED" if story in epic.closed else "OPEN"}
+                                    for story in stories if epic.native],
                                    epic.thread())
             # A story with no native parent reads its base branch's epic, without the relation (rigor.read_labels).
             yield (["api", "graphql", "-f", "query=" + rigor.labels_query(REPO, epic.number, False)],

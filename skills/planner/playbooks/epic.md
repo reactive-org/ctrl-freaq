@@ -18,7 +18,7 @@ this route supplies:
   checked against), `## Integration strategy` (how the stories converge on `epic/<N>-<slug>` and reach
   `main`, carrying the concurrency declaration — `plan-schema.md`, "The concurrency declaration" — with
   each shared doc routed to the finalization story by default, as that section rules), and the epic `## Definition of done` grounding. The epic delivery log is
-  **not** created here — the evaluator records each story's entry as that story merges.
+  **not** created here — the merger records each story's entry as that story merges.
 - **Lock ownership, not shapes (spine S5).** S5 states this bar for every route that drafts or revises
   an epic plan (`revise.md` and `story-jit.md`'s bootstrap included); the reason is here. S5's "pin every
   new symbol's signature, every field's shape … name the rejected one" is the **story** plan's bar — the

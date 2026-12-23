@@ -460,10 +460,8 @@ ground these are produced by implementation step S1. Lettered items are individu
     cannot be read, or carries a line no pattern parses from, any PR that changes the rigor block
     (`<!-- ctrl-freaq-rigor -->`, §5.4(e), #198), and any PR that changes its own `<!-- ui-prototype -->`
     block (#241), whose fidelity level and reading prose the design check judges that PR's build by.
-  - (g) On story merge: closes the story and records its entry in the epic delivery log (one comment per shipped story). Closing the story is
-    what advances the epic's progress — GitHub recomputes the sub-issue rollup from issue state
-    ([`skills/_shared/epic-story-hierarchy.md`](../skills/_shared/epic-story-hierarchy.md)); only a legacy epic still carrying a
-    `## Stories` checklist also needs its checkbox ticked.
+  - (g) Moved to the merger (§6.11, #290): recording a merged story in the epic delivery log and closing it. The letter stays, since
+    §5.x letters are cited individually elsewhere.
   - (h) Leaves the work workspace in place after merge and hands the operator the
     `workspace-close` command (the one reclamation path — merged, abandoned, or mis-opened). After an approval of a
     PR into the default branch it hands over none: the merger still works in that worktree, and gives the command
@@ -520,7 +518,7 @@ ground these are produced by implementation step S1. Lettered items are individu
   - (h) Slices are **phase markers**, not sub-stories: the resolver ships each as a phase on the
     parent's branch and closes it as its last serving phase lands, so the parent's rollup is a live
     progress record ([`skills/_shared/epic-story-hierarchy.md`](../skills/_shared/epic-story-hierarchy.md)).
-    The skill that merges the PR is a merge-time backstop only: the merger into the default branch, else the evaluator.
+    The merger, which merges the PR, is a merge-time backstop only (§6.11).
 - **§5.7 designer.** Appended after §5.6, like it, so the §5.x letters cited elsewhere keep their
   numbers. The conceptual position is a detour off planning, beside the researcher: an issue whose user
   interface should be agreed before it is planned or built is designed here, and the stage hands back to
@@ -783,8 +781,14 @@ merges anything.
   comment says why and names the next command, and one the resolver must fix (red checks, a conflict, an epic branch the
   base moved past) goes back to draft. A PR closed or moved to another branch during the run, an epic-integration PR the
   operator answers "not now" on, and one GitHub only added to its own merge queue keep their record. The queue goes on either way. After each merge it closes the deliverable slices GitHub's auto-close misses
-  and files the findings the approval left (`skills/_shared/follow-ups-section.md`), neither on a PR a trusted
-  author did not write. It ends with a plain summary.
+  and files the findings the approval left (`skills/_shared/follow-ups-section.md`). After a story merges it first records
+  what the story delivered in the epic delivery log (one comment per shipped story), from the merged diff, and only then
+  closes the story: the record is what lets the stories waiting for it merge, and one that cannot be written leaves the
+  story open for a re-run to finish (#290). Closing the story is
+  what advances the epic's progress — GitHub recomputes the sub-issue rollup from issue state
+  ([`skills/_shared/epic-story-hierarchy.md`](../skills/_shared/epic-story-hierarchy.md)); only a legacy epic still carrying a
+  `## Stories` checklist also needs its checkbox ticked. None of this runs on a PR a trusted
+  author did not write: it is listed for the operator. It ends with a plain summary.
   (Appended after §6.10, for the same reason.)
 
 ## §7 Persisted artifacts (the compatibility contract)

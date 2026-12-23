@@ -6,10 +6,8 @@ is the prep's or a `merge_route.py` answer's. `<scratch>` is `facts.scratch`, `<
 
 ## 1. Before the card
 
-- **Nothing to merge** (no `queue` entry is `runnable`) → no up-front card. Run §6 for each `left_out` PR whose
-  `reason` is `merged`, then §7.
-- **The queue is one runnable `epic-integration` PR** → no up-front card either: §5's card shows it and asks. Go to
-  §3. A `left_out` PR whose `reason` is `merged` gets its §6 after that PR ends.
+- **Nothing to merge** (no `queue` entry is `runnable`) → no up-front card. Go to §3.
+- **The queue is one runnable `epic-integration` PR** → no up-front card either: §5's card shows it and asks. Go to §3.
 - Otherwise → §2.
 
 ## 2. The up-front card
@@ -32,7 +30,7 @@ Print its supporting block after the brief, one line per PR, each PR a link with
   ([`../references/passed-over.md`](../references/passed-over.md)).
 - **Not in the queue** — each `left_out` entry and its reason: `no-approval-fields` was approved by an older release
   that recorded no approval time or merge, so it needs a fresh evaluation; `draft`, `no-record` (no approval that
-  counts), `wrong-base` and `not-open` in plain words; `merged` is already in, and only what it still owes runs, after
+  counts), `wrong-base` and `not-open` in plain words; `merged` is already in, and only what it still owes runs, before
   the queue.
 - Every `attention` line, and every notice prep returned.
 
@@ -42,7 +40,10 @@ with the new facts: they may need another card, or none. "more" prints the evide
 
 ## 3. Each PR, in queue order
 
-Take every runnable entry in turn, and finish one before starting the next. An entry prep could not run is passed over
+**First, each `left_out` PR whose `reason` is `merged`**: run §6 for it. A run that stopped after its merge is finished this
+way, and before the queue because a story that waits for it is passed over until its record is written.
+
+Then take every runnable entry in turn, and finish one before starting the next. An entry prep could not run is passed over
 as the card said. For each, start at `check`:
 
 ```bash
@@ -147,10 +148,7 @@ card stands in for the up-front one, print §2's block with it.
 ## 6. After a merge
 
 Run [`../references/post-merge.md`](../references/post-merge.md) for the PR, then take the next one. It runs before
-the next PR so a session that stops later owes nothing for this one.
-
-After the last queued PR, run it for each `left_out` PR whose `reason` is `merged`: a run that stopped after its merge
-is finished this way.
+the next PR so a session that stops later owes nothing for this one, and so a story behind this one finds its record.
 
 ## 7. Ending the run
 
@@ -165,7 +163,7 @@ holds the checks an updated head still has to show, which the next run reads.
 
 **The summary**, in this order, leaving out what is empty:
 
-- **Merged** — each PR a read showed as merged, linked, with how it merged, or that it had merged outside this run, and what was filed or closed after it. One
+- **Merged** — each PR a read showed as merged, linked, with how it merged, or that it had merged outside this run, and what was recorded, closed or filed after it. One
   that merged on a `recheck` says so, in §3's words.
 - **Merge not confirmed** — each PR whose merge command succeeded but whose result could not be read: that it may be
   merged or only queued on GitHub, its approval kept, and `/ctrl-freaq:merger #<N>` once it has merged.
@@ -175,10 +173,11 @@ holds the checks an updated head still has to show, which the next run reads.
 - **Not in the queue** — each `left_out` PR but a `merged` one, with its reason in §2's words, and every `attention`
   line. Say it whether or not a card did.
 - **Not reached** — on a run that stopped early: which PRs, that their approvals stand, and why it stopped.
-- **Not done** — findings and open slices of a PR whose author is not trusted or could not be read, any item whose filing failed, and every other write that
-  failed, with its error: a slice still open, what a merged PR owes that could not be read, a PR body not updated (with the issue links), an approval that could not
+- **Not done** — the unrecorded story, findings and open slices of a PR whose author is not trusted or could not be read, any item whose filing failed, and every other write that
+  failed, with its error: a story merged but not recorded, so still open and holding the ones that wait for it, a slice still open, what a merged PR owes that could not be read, a PR body not updated (with the issue links), an approval that could not
   be removed and still stands.
 - **Not checked** — each script notice, in plain words, and a merge that only the declared checks tested, naming the
   commands that ran.
 - **Next** — what the operator does now: the commands above, and `/ctrl-freaq:workspace-close <branch>` for each merged
-  PR that still has a worktree. When nothing is needed, say that.
+  PR that still has a worktree. On an epic's branch, by the last `epic` read: `/ctrl-freaq:coordinator <epic>` while
+  `open_stories` is above zero or this run left a story open, else `/ctrl-freaq:resolver #<epic>`. When nothing is needed, say that.

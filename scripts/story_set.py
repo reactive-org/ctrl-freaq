@@ -108,6 +108,24 @@ def source(native, checklist):
     return None
 
 
+def tick(issue_body, story):
+    """``issue_body`` with ``story``'s line in the legacy ``## Stories`` checklist checked, every other byte kept, or
+    ``None`` when no unticked line names it. The lines are the ones ``parse.parse_stories_section`` reads."""
+    lines = issue_body.splitlines(keepends=True)
+    inside = False
+    for index, line in enumerate(lines):
+        if not inside:
+            inside = parse._is_stories_heading(line.rstrip("\r\n"))
+            continue
+        if parse._LEVEL2_HEADING_RE.match(line):
+            return None
+        filed_line = parse._STORY_FILED_RE.match(line.strip())
+        if filed_line and int(filed_line.group(2)) == story and filed_line.group(1) == " ":
+            lines[index] = line.replace("[ ]", "[x]", 1)
+            return "".join(lines)
+    return None
+
+
 def filed(entries):
     """The entries naming a filed issue — placeholders dropped."""
     return [entry for entry in entries if entry["number"] is not None]

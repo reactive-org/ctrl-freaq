@@ -38,7 +38,7 @@ this route supplies:
   story contradicts is declared in `## Deviations from project docs` instead. If this story must edit one
   anyway, an `## Architecture decisions` entry says why, citing the row.
 - **Reconcile contracts against what shipped (feedback edge).** Compare `facts.story.epic_delivery_log`
-  (what predecessors *actually* delivered — the evaluator's record, read-only; one entry per shipped
+  (what predecessors *actually* delivered — the merger's record, read-only; one entry per shipped
   story, already resolved across both tiers and staged as one document) against the epic plan's
   `## Story contracts` pinned shapes. On a mismatch the epic plan is stale — **stop and re-route to the
   planner on the epic in revise mode** (don't reshape the story to fit a wrong contract, don't run the

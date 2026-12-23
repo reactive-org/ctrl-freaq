@@ -37,7 +37,7 @@ epic after its issue had shipped.
 - **`- To file: <type> — <item>`** — one line per finding, or per `Note:` line that warrants an issue, that an approval leaves for after the merge (#287).
   `<type>` is one of [`follow-up-filing.md`](follow-up-filing.md)'s `Type:` values, and `<item>` is the finding on
   one line, in that file's item terms. The `evaluator` writes it when it approves a PR the `merger` merges, because
-  its own session ends before the merge. The `merger` files each one after the merge and replaces the line
+  its own session ends before the merge. The `merger` files each one after the merge, into any branch, and replaces the line
   with the `Filed:` line. An issue the item mentions is **not** a filed deferral. The writer keeps the bullet to one
   line; a reader takes indented text under it as part of the item, and the `Filed:` line replaces all of it.
 - **`- Note: <text>`** — a procedural note (`follow-up-tracking.md` "capture in PR body"): something
@@ -49,10 +49,8 @@ epic after its issue had shipped.
   them. An evaluation that approves again re-checks the `To file:` lines an earlier approval
   left when the `merger` merges the PR: it adds no second line for a finding, or for a `Note:` line that warrants an issue, that one already records, and removes one that no longer holds at head or that a
   `Filed:` line covers: the PR was reworked in between, and
-  the merger files what it finds without judging it. On a standard PR since retargeted to
-  another branch that is not an epic's, the `evaluator`'s residual filing after its own merge takes them (`evaluator/playbooks/standard.md`).
-  Retargeted onto an epic branch it is a story PR, whose route reads no `To file:` line: nothing files them and the epic's
-  residue does not list them, so they stay in the body for the operator to file, until the merger merges story PRs too (#290). A `Filed:` line is never removed when
+  the merger files what it finds without judging it. That holds whatever branch the PR is into, a PR retargeted after its
+  approval included: the merger reads the lines from the merged PR's body (#290). A `Filed:` line is never removed when
   its issue closes — the issue's state is the live fact, read at evaluation time.
 - **Writes go through the single write path** — the staged body through `gh_persist.py edit-pr-body`,
   or the resolver's staged `pr.md` on a fresh PR.

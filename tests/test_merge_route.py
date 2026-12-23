@@ -1287,6 +1287,7 @@ class PostMergeTests(MergerSandbox):
         pr = self.merged()
         owed = self.route("post-merge", pr)
         self.assertEqual((owed["merged"], owed["trusted"], owed["issues"]), (True, True, [101]))
+        self.assertEqual((owed["pr_type"], owed["story"], owed["epic"], owed["delivery"]), ("standard", None, None, None))
         self.assertEqual(owed["slices"], [{"number": 201, "title": "One", "parent": 101}])
         self.assertEqual([(i["type"], i["line"]) for i in owed["to_file"]],
                          [("bug", "- To file: bug — the timer keeps running (`x.py`), see #9")])
@@ -1352,6 +1353,217 @@ class PostMergeTests(MergerSandbox):
             owed = self.route("post-merge", pr)
             self.assertEqual((owed["merged"], owed["slices"], owed["to_file"], owed["polish_groups"]),
                              (False, [], [], []))
+
+
+class StoryPostMergeTests(MergerSandbox):
+    """What a merged story owes its epic (#290): story 101, merged by PR 1, with 102 still open."""
+
+    SHAPE = "`Clock.now()` returns UTC."
+
+    def setUp(self):
+        super().setUp()
+        self.open_epic()
+        self.pr = self.open_story(1)
+        self.pr.plan = "## Epic contract\n- Delivers: `clock`\n"
+        self.pr.sub_issues = [{"number": 201, "title": "One", "state": "OPEN"}]
+        self.epic.others = [102]
+
+    def merged(self, how="squash"):
+        self.merge(self.pr, how)
+        self.prep("1")
+        return self.route("post-merge", self.pr)
+
+    def entry(self, shape=SHAPE):
+        self.write(self.tmp, {"shape.txt": shape})
+        return self.route("delivery-entry", self.pr, "--shape-file", self.tmp / "shape.txt")
+
+    def line(self, pr=1, story=101, shape=SHAPE):
+        return "- #%d — delivered: %s @ `%s` (PR #%d, merged 2026-12-21)" % (story, shape, self.pr.merge_commit, pr)
+
+    def record(self, *args, **kwargs):
+        story = kwargs.get("story", 101)
+        return "<!-- epic-delivery-log:v2:story:%d -->\n%s" % (story, self.line(*args, **kwargs))
+
+    def notices(self, answer):
+        return [notice.split(":")[0] for notice in answer["notices"]]
+
+    def test_what_a_merged_story_owes(self):
+        owed = self.merged()
+        self.assertEqual((owed["pr_type"], owed["issues"], owed["notices"]), ("story", [101], []))
+        self.assertEqual(owed["slices"], [{"number": 201, "title": "One", "parent": 101}])
+        self.assertEqual(owed["story"], {"number": 101, "recorded": False})
+        self.assertEqual(owed["epic"], {"number": 9, "open_stories": 1, "total": 2, "tick_path": None})
+        delivery = owed["delivery"]
+        self.assertIsNone(delivery["previous_path"])
+        self.assertIn("+change 1", Path(delivery["diff_path"]).read_text(encoding="utf-8"))
+        self.assertIn("Delivers: `clock`", Path(delivery["plan_path"]).read_text(encoding="utf-8"))
+
+    def test_the_diff_is_the_storys_own_whatever_the_merge_made(self):
+        # The epic branch gains a commit, brought into the PR before the merge: it is no part of what the story delivered.
+        other = self.open_story(2)
+        self.merge(other)
+        worktree = self.worktree(self.pr)
+        git(["fetch", "-q", "origin"], worktree)
+        git(["merge", "-q", "--no-edit", "origin/" + self.epic.branch], worktree)
+        git(["push", "-q", "origin", self.pr.branch], worktree)
+        before = self.remote(self.epic.branch)
+        diffs = []
+        for how in ("squash", "merge"):
+            git(["update-ref", "refs/heads/" + self.epic.branch, before], self.origin.path)
+            git(["fetch", "-q", "origin", "+%s:refs/remotes/origin/%s" % (self.epic.branch, self.epic.branch)], self.root)
+            self.pr.state, self.pr.head = "OPEN", None
+            diffs.append(Path(self.merged(how)["delivery"]["diff_path"]).read_text(encoding="utf-8"))
+            self.route("release", None)
+        self.assertEqual(diffs[0], diffs[1])
+        self.assertIn("file1.txt", diffs[0])
+        self.assertNotIn("file2.txt", diffs[0])
+
+    def test_each_write_reaches_the_record_the_story_already_has(self):
+        self.merged()
+        entry = self.entry()
+        self.assertEqual({key: entry[key] for key in ("write", "comment_id", "epic", "story")},
+                         {"write": "comment", "comment_id": None, "epic": 9, "story": 101})
+        self.assertEqual(Path(entry["path"]).read_text(encoding="utf-8"), self.record())
+
+        self.epic.comments = ["a note", self.record(pr=77, shape="old")]
+        owed = self.route("post-merge", self.pr)
+        self.assertFalse(owed["story"]["recorded"])  # another PR's
+        self.assertEqual(Path(owed["delivery"]["previous_path"]).read_text(encoding="utf-8"), self.epic.comments[1])
+        entry = self.entry()
+        self.assertEqual((entry["write"], entry["comment_id"]), ("edit-comment", 901))
+        self.assertEqual(Path(entry["path"]).read_text(encoding="utf-8"), self.record())
+
+        legacy = "<!-- epic-delivery-log:v1 -->\n**Epic delivery log** — #9 Epic\n%s\n%s"
+        self.epic.comments = [legacy % (self.line(story=102), self.line(pr=77, shape="old"))]
+        owed = self.route("post-merge", self.pr)
+        self.assertEqual(Path(owed["delivery"]["previous_path"]).read_text(encoding="utf-8"),
+                         self.line(pr=77, shape="old"))
+        entry = self.entry()
+        self.assertEqual((entry["write"], entry["comment_id"]), ("replace-legacy", 900))
+        self.assertEqual(Path(entry["path"]).read_text(encoding="utf-8"), legacy % (self.line(story=102), self.line()))
+
+    def test_a_pr_already_recorded_writes_nothing_and_still_owes_the_rest(self):
+        for body in (self.record(), "<!-- epic-delivery-log:v1 -->\n%s" % self.line()):
+            self.epic.comments = [body]
+            owed = self.merged() if self.pr.state == "OPEN" else self.route("post-merge", self.pr)
+            self.assertEqual((owed["story"], owed["delivery"]), ({"number": 101, "recorded": True}, None))
+            self.assertEqual(len(owed["slices"]), 1)
+            entry = self.entry()
+            self.assertEqual((entry["write"], entry["path"]), ("none", None))
+
+    def test_an_epic_that_cannot_be_read_leaves_the_story_alone(self):
+        self.pr.body = "## Follow-ups\n- To file: bug — a finding\n"
+        self.merged()
+        self.gh_fail = [["issue", "view", "9"]]
+        owed = self.route("post-merge", self.pr)
+        self.assertEqual((owed["story"], owed["epic"], owed["delivery"], owed["slices"]), (None, None, None, []))
+        self.assertEqual((self.notices(owed), len(owed["to_file"]), owed["issues"]), (["EPIC_UNREAD"], 1, [101]))
+        entry = self.entry()
+        self.assertEqual((entry["write"], entry["story"], self.notices(entry)), (None, None, ["EPIC_UNREAD"]))
+
+    def test_a_diff_that_cannot_be_read_records_nothing(self):
+        self.merge(self.pr)
+        git(["update-ref", "-d", "refs/pull/1/head"], self.origin.path)
+        self.prep("1")
+        owed = self.route("post-merge", self.pr)
+        self.assertEqual((owed["delivery"], self.notices(owed)), (None, ["DELIVERY_DIFF_UNREAD"]))
+        self.assertEqual(owed["story"], {"number": 101, "recorded": False})
+
+    def test_a_story_recorded_twice_names_both_comments_and_takes_no_third(self):
+        self.epic.comments = [self.record(story=102), self.record(story=102), self.record(pr=5), self.record(pr=6)]
+        owed = self.merged()
+        self.assertEqual((owed["delivery"], self.notices(owed)), (None, ["DELIVERY_LOG_AMBIGUOUS"]))
+        for comment in (902, 903):
+            self.assertIn("issuecomment-%d" % comment, owed["notices"][0])
+        self.assertNotIn("issuecomment-900", owed["notices"][0])
+        entry = self.entry()
+        self.assertEqual((entry["write"], self.notices(entry)), (None, ["DELIVERY_LOG_AMBIGUOUS"]))
+        # Another story's two records are no reason to leave this one out.
+        self.epic.comments = self.epic.comments[:2]
+        self.assertIsNotNone(self.route("post-merge", self.pr)["delivery"])
+        self.assertEqual(self.entry()["write"], "comment")
+
+    def test_a_record_an_untrusted_author_posted_is_no_record(self):
+        self.epic.comments = [self.record()]
+        thread = self.epic.thread
+        self.epic.thread = lambda: [dict(comment, author_association="NONE") for comment in thread()]
+        owed = self.merged()
+        self.assertFalse(owed["story"]["recorded"])
+        self.assertEqual(self.notices(owed), ["MARKER_UNTRUSTED"])
+        self.assertEqual(self.entry()["write"], "comment")
+
+    def test_an_untrusted_authors_story_is_named_and_gets_nothing_to_write(self):
+        self.epic.native, self.epic.others = False, []
+        self.epic.body = "## Stories\n- [ ] #101 — Clock\n"
+        self.pr.author = "someone"
+        real = self._answers
+        self._answers = lambda: ((argv, "NONE" if ".author_association" in argv else answer) for argv, answer in real())
+        owed = self.merged()
+        self.assertEqual((owed["trusted"], owed["story"]), (False, {"number": 101, "recorded": False}))
+        self.assertEqual((owed["delivery"], owed["epic"]["tick_path"]), (None, None))
+
+    def test_a_legacy_epics_line_is_staged_ticked(self):
+        self.epic.native, self.epic.others = False, []
+        self.epic.body = "## Stories\n- [ ] #101 — Clock\n- [ ] #102 — Other\n- [x] #103 — Done\n"
+        epic = self.merged()["epic"]
+        self.assertEqual((epic["open_stories"], epic["total"]), (1, 3))
+        self.assertEqual(Path(epic["tick_path"]).read_text(encoding="utf-8"),
+                         self.epic.body.replace("- [ ] #101", "- [x] #101"))
+        self.epic.body = Path(epic["tick_path"]).read_text(encoding="utf-8")
+        self.assertIsNone(self.route("post-merge", self.pr)["epic"]["tick_path"])
+
+    def test_the_last_story_leaves_none_open(self):
+        self.epic.closed = {102}
+        self.assertEqual(self.merged()["epic"], {"number": 9, "open_stories": 0, "total": 2, "tick_path": None})
+
+    def test_a_pr_that_names_none_of_the_epics_stories_closes_nothing(self):
+        self.epic.native = False
+        owed = self.merged()
+        self.assertEqual((owed["story"], owed["delivery"], owed["slices"], owed["issues"]), (None, None, [], [101]))
+        self.assertEqual(owed["epic"]["number"], 9)
+        self.write(self.tmp, {"shape.txt": self.SHAPE})
+        refused = self.route_result("delivery-entry", self.pr, "--shape-file", self.tmp / "shape.txt")
+        self.assertEqual((refused.returncode, refused.stdout), (2, ""))
+        self.assertIn("merged no story", refused.stderr)
+
+    def test_a_pr_into_another_branch_owes_its_branch_issues_slices_and_no_record(self):
+        git(["push", "-q", "origin", "HEAD:refs/heads/release"], self.root)
+        self.target = "release"
+        pr = self.open_pr(3, branch="103-change", base="release")
+        pr.sub_issues = [{"number": 203, "title": "Three", "state": "OPEN"}]
+        self.merge(pr)
+        self.prep("3")
+        owed = self.route("post-merge", pr)
+        self.assertEqual((owed["pr_type"], owed["issues"], [s["number"] for s in owed["slices"]]),
+                         ("standard", [103], [203]))
+        self.assertEqual((owed["story"], owed["epic"], owed["delivery"]), (None, None, None))
+
+    def test_a_shape_that_is_no_delivered_paragraph_is_a_usage_error(self):
+        self.merged()
+        for shape in ("", " \n", "## Delivered\n`Clock`", "code: AMBIGUOUS\nno diff"):
+            self.write(self.tmp, {"shape.txt": shape})
+            result = self.route_result("delivery-entry", self.pr, "--shape-file", self.tmp / "shape.txt")
+            self.assertEqual((result.returncode, result.stdout), (2, ""), shape)
+        result = self.route_result("delivery-entry", self.pr, "--shape-file", self.tmp / "absent.txt")
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+
+    def test_a_shape_may_speak_of_a_refusal(self):
+        self.merged()
+        entry = self.entry("The `scan` verdict is one line, or `code: AMBIGUOUS`; see #9.")
+        self.assertEqual(entry["write"], "comment")
+
+    def test_an_untrusted_plan_comment_is_no_plan_and_is_said(self):
+        thread = self.pr.issue_thread
+        self.pr.issue_thread = lambda: [dict(comment, author_association="NONE") for comment in thread()]
+        owed = self.merged()
+        self.assertIsNone(owed["delivery"]["plan_path"])
+        self.assertIn("MARKER_UNTRUSTED", self.notices(owed))
+
+    def test_a_failed_read_writes_nothing(self):
+        self.merged()
+        self.gh_fail = [["pr", "view"]]
+        entry = self.entry()
+        self.assertEqual((entry["write"], self.notices(entry)), (None, ["POST_MERGE_UNREAD"]))
 
 
 class UsageTests(MergerSandbox):

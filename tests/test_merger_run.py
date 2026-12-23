@@ -352,6 +352,51 @@ class EpicTests(MergerRunCase):
         self.assertLessEqual({"file1.txt", "file2.txt"}, set(merged))
         self.assertNotIn("file1.txt", git(["ls-tree", "--name-only", "refs/heads/main"], self.origin.path))
 
+    def finish(self, pr):
+        """The post-merge calls and what their answers have the session write to the epic."""
+        owed = self.route("post-merge", pr)
+        if owed["delivery"] is None:
+            return owed
+        self.write(self.tmp, {"shape.txt": "`Clock` returns UTC."})
+        entry = self.route("delivery-entry", pr, "--shape-file", self.tmp / "shape.txt")
+        self.assertEqual(entry["write"], "comment")
+        self.epic.comments.append(Path(entry["path"]).read_text(encoding="utf-8"))
+        return owed
+
+    def test_a_merged_storys_own_record_releases_the_story_behind_it(self):
+        self.first.body += "\n## Follow-ups\n- To file: bug — the timer keeps running\n"
+        self.prep("--target", self.epic.branch)
+        self.assertRoutes(self.route("check", self.first), "route", "merge")
+        self.merge(self.first)
+        self.assertRoutes(self.route("check", self.second), "pass-over", None, ["waits-on"])
+        owed = self.finish(self.first)
+        self.assertEqual((owed["story"], owed["epic"]["open_stories"]), ({"number": 101, "recorded": False}, 1))
+        self.assertEqual([item["item"] for item in owed["to_file"]], ["the timer keeps running"])
+        self.assertRoutes(self.route("check", self.second), "update")
+        self.assertRoutes(self.update(self.second), "route", "merge")
+        self.merge(self.second)
+        self.epic.closed = {101}
+        self.assertEqual(self.finish(self.second)["epic"]["open_stories"], 0)
+        self.assertEqual(self.route("post-merge", self.first)["story"], {"number": 101, "recorded": True})
+
+    def test_a_story_merged_earlier_is_finished_before_the_one_that_waits_for_it(self):
+        self.merge(self.first)  # by a run that stopped before its record
+        facts = self.prep("1", "2")
+        self.assertEqual([(pr["number"], pr["reason"]) for pr in facts["left_out"]], [(1, "merged")])
+        self.assertRoutes(self.route("check", self.second), "pass-over", None, ["waits-on"])
+        self.finish(self.first)
+        self.assertRoutes(self.route("check", self.second), "update")
+
+    def test_a_story_that_could_not_be_recorded_holds_the_one_behind_it(self):
+        self.prep("--target", self.epic.branch)
+        self.merge(self.first)
+        git(["update-ref", "-d", "refs/pull/1/head"], self.origin.path)
+        self.assertEqual(self.finish(self.first)["story"], {"number": 101, "recorded": False})
+        self.assertEqual(self.epic.comments, [])
+        answer = self.route("check", self.second)
+        self.assertRoutes(answer, "pass-over", None, ["waits-on"])
+        self.assertEqual(answer["record"]["comment_id"], 2000)
+
     def test_a_story_whose_predecessor_left_the_queue_is_passed_over_with_its_approval_kept(self):
         self.prep("--target", self.epic.branch)
         self.first.rollup = RED

@@ -1,4 +1,7 @@
-"""delivery_log.py — the epic delivery log's read model (``skills/_shared/epic-delivery-log.md``).
+"""delivery_log.py — the epic delivery log's read model and its entry's bytes (``skills/_shared/epic-delivery-log.md``).
+
+The merger writes the log (#290): ``merge_route.py delivery-entry`` composes :func:`render_entry` and
+:func:`replace_line`, so no prompt assembles an entry.
 
 One deterministic mechanism, one home: given an epic issue's already-fetched comment thread, hand
 back what each shipped story delivered — resolved across the two tiers, ordered by merge order, and
@@ -60,6 +63,9 @@ SOURCE_MIXED = "mixed"
 # becomes a parser migration (the contract states this deliberately).
 _ENTRY_LINE_RE = re.compile(r"^-\s+#(\d+)\s+—\s+delivered:", re.MULTILINE)
 
+# Who an entry line says merged the story. The last thing on the line, since the shape before it is free text.
+_ENTRY_PR_RE = re.compile(r"\(PR #(\d+), merged [^()]*\)\s*$")
+
 _MARKER_V2_RE = re.compile(
     re.escape(MARKER_V2_PREFIX) + r"(\d+)" + re.escape(MARKER_V2_SUFFIX)
 )
@@ -79,6 +85,44 @@ def story_number_for(comment):
     body = (comment.get("body") or "") if comment else ""
     first_line = body.split("\n", 1)[0]
     match = _MARKER_V2_RE.fullmatch(first_line.strip())
+    return int(match.group(1)) if match else None
+
+
+def render_entry(story, shape, sha, pr, merged_date):
+    """The per-story comment recording ``story``: its marker line, then its one entry line.
+
+    ``shape`` is what the story delivered, in prose. Its whitespace collapses to single spaces, so whatever text it was
+    drawn from it stays on the one line and can open no second entry. Empty is a ``ValueError``."""
+    shape = " ".join(shape.split())
+    if not shape:
+        raise ValueError("an entry needs the shape the story delivered")
+    return "%s\n- #%d — delivered: %s @ `%s` (PR #%d, merged %s)" % (
+        entry_marker(story), story, shape, sha, pr, merged_date)
+
+
+def _entry_index(lines, story):
+    """Where the first entry line naming ``story`` is, or ``None``."""
+    return next((index for index, line in enumerate(lines) if _line_names_superseded_story(line, {story})), None)
+
+
+def replace_line(legacy_body, story, line):
+    """``legacy_body`` with ``story``'s entry line replaced by ``line``, every other byte kept. The body must record it."""
+    lines = legacy_body.splitlines(keepends=True)
+    index = _entry_index(lines, story)
+    lines[index] = line + lines[index][len(lines[index].rstrip("\r\n")):]
+    return "".join(lines)
+
+
+def entry_line(text, story):
+    """``story``'s entry line in ``text``, either tier's comment, or ``None``."""
+    lines = text.splitlines()
+    index = _entry_index(lines, story)
+    return None if index is None else lines[index]
+
+
+def recorded_pr(text, story):
+    """The PR that ``story``'s entry in ``text`` names, or ``None`` with no such entry or PR."""
+    match = _ENTRY_PR_RE.search(entry_line(text, story) or "")
     return int(match.group(1)) if match else None
 
 

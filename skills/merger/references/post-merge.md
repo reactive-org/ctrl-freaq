@@ -1,7 +1,7 @@
 # After a merge
 
-What one merged PR still owes: deliverable slices to close, and findings to file. It runs after each merge, and alone
-for a named PR that had already merged. Later merger stories add to this step.
+What one merged PR still owes: a story to record and close, deliverable slices to close, and findings to file. It runs
+after each merge, and alone for a named PR that had already merged.
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/scripts/merge_route.py post-merge <owner/repo> <N> --target <target> --token <lock.token> \
@@ -23,35 +23,48 @@ when it only added the PR to GitHub's own merge queue.
   `OPEN` → the PR is **not merged**. Say that GitHub took it but has not merged it, never list it as merged, leave its approval as it stands, and name `/ctrl-freaq:merger #<N>` for what it
   owes once it has merged. Then go on.
 - **`merged` false otherwise** → do nothing for it, and report the `state` and `base` it reads.
-- **`merged` true** → the trust test, then the two steps below.
+- **`merged` true** → the trust test, then the three steps below.
 
 A lost lock or a hard failure here leaves the PR as a second null does: report it by the same two cases. The summary also says what each notice
 left undone: `POST_MERGE_UNREAD`, `PR_AUTHOR_ASSOCIATION_UNAVAILABLE`, `SLICES_UNREAD`, `SLICES_ELSEWHERE`,
-`WORKTREE_UNREAD`.
+`WORKTREE_UNREAD`, `EPIC_UNREAD`, `DELIVERY_DIFF_UNREAD`, `DELIVERY_LOG_AMBIGUOUS`, `MARKER_UNTRUSTED`.
 
-The issue itself closes by GitHub's own auto-close.
+**Who closes the PR's issue** depends on the branch. On the default branch GitHub does, by its own auto-close. On an epic's
+branch step 1 closes the story. On any other branch the issue stays open: GitHub closes it when that branch reaches the
+default one.
 
-**`trusted` false → close no slice and file none.** The PR's author chose which issues it closes and wrote its body, and
-the repo does not trust that author's text. List each open slice, `To file:` item and polish group in the summary, for
-the operator to check and handle by hand, then go on to the next PR; with none of them, say nothing. With the notice
+**`trusted` false → record and close no story, close no slice and file none.** The PR's author chose which issues it closes and wrote its body, and
+the repo does not trust that author's text. List the `story` (unless `story.recorded`), each open slice, `To file:` item and polish group in the summary, for
+the operator to check and handle by hand, then go on to the next PR; with none of them, say nothing. A story left
+unrecorded holds the stories that wait for it: say that they stay held until the operator records it on the epic
+([`../../_shared/epic-delivery-log.md`](../../_shared/epic-delivery-log.md)) or names them to merge ahead of it. With the notice
 `PR_AUTHOR_ASSOCIATION_UNAVAILABLE` the author could not be read, twice: say that, not that they are untrusted, and name
 `/ctrl-freaq:merger #<N>` to try again.
 
-## 1. Close the slices left open
+## 1. Finish the story — `pr_type` `story` only
 
-GitHub closes the issue but not its sub-issues. The resolver closes each slice as its last phase ships, so this is the
+- **`story` set** → [`story-actions.md`](story-actions.md): record it, close it, close its slices, tick a legacy epic. It
+  covers step 2, so go on to step 3.
+- **`story` null with `EPIC_UNREAD`** → the epic could not be read, twice, so nothing is recorded or closed. List the PR in
+  the summary with `/ctrl-freaq:merger #<N>`, which finishes it, and go on to step 3.
+- **`story` null otherwise** → the PR names none of the epic's stories, as the up-front card said. There is nothing to
+  record or close: say so, and go on to step 3.
+
+## 2. Close the slices left open
+
+GitHub may close the issue but never its sub-issues. The resolver closes each slice as its last phase ships, so this is the
 backstop. For each entry of `slices` (never an epic's stories, which the script leaves out):
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py close <owner/repo> <slice> --reason completed
 ```
 
-A slice that will not close stops nothing: keep the error for the summary, then go on to the next slice and to step 2.
+A slice that will not close stops nothing: keep the error for the summary, then go on to the next slice and to step 3.
 `/ctrl-freaq:merger #<N>` tries it again.
 
 Tick none of its criteria: the resolver owns those.
 
-## 2. File what was left for after the merge
+## 3. File what was left for after the merge
 
 `to_file` is the PR body's `To file:` lines, the findings its approval left, and `polish_groups` the `## Polish`
 entries marked `file` that no issue covers yet. Both empty → nothing to file, and nothing to say.
@@ -68,7 +81,7 @@ If that search fails, file none for this PR, since an item could be filed twice.
 `/ctrl-freaq:merger #<N>` to try again, and go on.
 
 Then group what is left and file it through the shared protocol, [`../../_shared/follow-up-filing.md`](../../_shared/follow-up-filing.md): one
-sub-agent per group, all in one message, the parent reference this PR and its `issues`.
+sub-agent per group, all in one message, the parent reference this PR, its `issues` and, on a story, `epic.number`.
 
 - `to_file` — group related items of one `type`. An item with no `type` had one the reader does not know: choose it.
 - `polish_groups` — one issue per group, as `incomplete-feature`, briefed from the items and notes of its `entries`.

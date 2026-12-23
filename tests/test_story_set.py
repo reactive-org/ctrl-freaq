@@ -140,5 +140,20 @@ class ViewTests(unittest.TestCase):
         )
 
 
+
+class TickTests(unittest.TestCase):
+    BODY = ("- [ ] #7 — before\r\n## Stories\r\n- [ ] #70 — other [ ]\r\n  - [ ] #7 — mine [ ]\r\n- [x] #8 — done\r\n"
+            "- [ ] not filed, see #9\r\n## Notes\r\n- [ ] #10 — after\r\n")
+
+    def test_only_that_storys_line_is_ticked(self):
+        self.assertEqual(story_set.tick(self.BODY, 7),
+                         self.BODY.replace("  - [ ] #7 — mine [ ]", "  - [x] #7 — mine [ ]"))
+
+    def test_nothing_to_tick_is_none(self):
+        for story in (8, 9, 10, 11):
+            self.assertIsNone(story_set.tick(self.BODY, story))
+        self.assertIsNone(story_set.tick("", 7))
+
+
 if __name__ == "__main__":
     unittest.main()
