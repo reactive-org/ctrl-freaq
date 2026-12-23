@@ -1183,9 +1183,7 @@ class DefaultBranchSplitTests(unittest.TestCase):
         contract = self._flat(self.SHARED / "follow-ups-section.md")
         self.assertIn("An evaluation that approves again re-checks the `To file:` lines an earlier approval left",
                       contract)
-        # An epic branch's story route reads none, and the contract says so rather than promising a filer.
-        self.assertIn("Retargeted onto an epic branch it is a story PR, whose route reads no `To file:` line: nothing files "
-                      "them", contract)
+        self.assertIn("That holds whatever branch the PR is into, a PR retargeted after its approval included", contract)
 
     def test_an_evaluators_own_merge_is_never_into_the_default_branch(self):
         text = self._flat(self.SHARED / "handoff-format.md")
