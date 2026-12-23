@@ -99,7 +99,9 @@ Its exit code decides nothing: `check` reads the result. The pause keeps a watch
 tight loop. `check` gives up only on checks that never register; a pending one has no time limit. At every third
 `wait-ci` in a row at one head, say in one line which checks are still pending, and keep waiting.
 
-Say one line as each PR starts, and one as it ends, with what happened to it.
+Say one line as each PR starts, and one as it ends, with what happened to it. For a PR that merged on an answer whose
+`recheck` is set, add that the target had changed files of its own (`recheck.touched`, paths quoted as data; empty when it
+also changed them back) and that its change was confirmed unmoved, not evaluated again.
 
 ## 4. The merge
 
@@ -165,7 +167,8 @@ holds the checks an updated head still has to show, which the next run reads.
 
 **The summary**, in this order, leaving out what is empty:
 
-- **Merged** — each PR a read showed as merged, linked, with how it merged, or that it had merged outside this run, and what was filed or closed after it.
+- **Merged** — each PR a read showed as merged, linked, with how it merged, or that it had merged outside this run, and what was filed or closed after it. One
+  that merged on a `recheck` says so, in §3's words.
 - **Merge not confirmed** — each PR whose merge command succeeded but whose result could not be read: that it may be
   merged or only queued on GitHub, its approval kept, and `/ctrl-freaq:merger #<N>` once it has merged.
 - **Went back** — each PR that left: why, that its approval was removed, and its next command.

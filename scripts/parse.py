@@ -1345,14 +1345,14 @@ def parse_review_levels(plan_text):
     return result
 
 
-def planned_paths(plan_text):
-    """The whitespace-free backticked spans under `## Changes (file-level)` and `## Test plan`, in
-    order, de-duplicated, a trailing `:<line>[-<line>]` citation suffix dropped — the paths the plan
-    names, matched by blast_radius.py with the sensitive-path declaration's grammar (exact, or a `dir/`
-    subtree). A span containing `*`, `?` or `[` is not a planned path. Never raises."""
+def planned_paths(plan_text, headings=("Changes", "Test plan")):
+    """The whitespace-free backticked spans under the ``headings`` sections (`## Changes (file-level)` and
+    `## Test plan` when not given), in order, de-duplicated, a trailing `:<line>[-<line>]` citation suffix
+    dropped — the paths the plan names, matched by blast_radius.py and merge_route.py with the
+    sensitive-path declaration's grammar (exact, or a `dir/` subtree). A span containing `*`, `?` or `[` is not a planned path. Never raises."""
     lines = (plan_text or "").splitlines()
     spans = []
-    for heading in (r"Changes", r"Test plan"):
+    for heading in headings:
         section = _find_section(lines, heading)
         if section is None:
             continue

@@ -6,6 +6,7 @@ import io
 import json
 import re
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -18,10 +19,12 @@ import carry_forward  # noqa: E402
 import gh_pr_gather  # noqa: E402
 import merge_route  # noqa: E402
 import merger_lock  # noqa: E402
+import plan_parts  # noqa: E402
+import review_threads  # noqa: E402
 import rigor  # noqa: E402
 import workspace  # noqa: E402
 from pipelib import process  # noqa: E402
-from tests.support.mergersandbox import GREEN, REPO, MergerSandbox, git, issue_node  # noqa: E402
+from tests.support.mergersandbox import GREEN, REPO, VIEWER, MergerSandbox, git, issue_node  # noqa: E402
 
 HEAD = "a" * 40
 OTHER = "b" * 40
@@ -68,6 +71,10 @@ def _drop(facts, path):
 
 
 MOVED = {"carry_forward": {"holds": True, "reasons": []}}
+# The target changed a file of the PR's own, and the narrow re-check passed or failed (#288).
+RECHECKED = {"carry_forward": {"holds": False, "reasons": ["base-touches-pr-file"]}}
+PASSED = {"passed": True, "touched": ["a.py"], "moved": [], "tests": [], "plan": True}
+FAILED = dict(PASSED, passed=False, moved=["a.py"])
 FORCED = dict(MOVED, **{"config.sensitive_paths.forced_ask": True})
 RECORD = {"head": HEAD, "created_at": SINCE, "inputs": "d" * 64, "rigor": "full"}
 UNRECORDED = dict(RECORD, inputs=carry_forward.NO_INPUTS)
@@ -81,7 +88,8 @@ class RouteTableTests(unittest.TestCase):
         facts = clean_facts()
         for path, value in (changes or {}).items():
             _set(facts, path, value)
-        moved = facts["carry_forward"]["holds"] if facts["carry_forward"] else False
+        reasons = (facts["carry_forward"] or {}).get("reasons", ["same-head"])
+        moved = facts["pr_type"] == "standard" and "same-head" not in reasons
         args = dict(pass_reason=None, record=RECORD, conversation=[],
                     flags={"new": [], "untriaged": []} if moved else None, updates=0, unregistered=0,
                     cache_green=False, tip_missing=False, author_trusted=True)
@@ -143,10 +151,40 @@ class RouteTableTests(unittest.TestCase):
         self.assertEqual(self.derive({"pr.isDraft": True}), ("route", "leave", ["draft"]))
         self.assertEqual(self.derive(record=None), ("route", "leave", ["no-record"]))
         for reason in carry_forward.CARRY_REASONS:
-            if reason != "same-head":
+            if reason not in ("same-head", "base-touches-pr-file"):
                 self.assertEqual(self.derive({"carry_forward.reasons": [reason]}), ("route", "leave", [reason]))
         both = ["same-head", "inputs-changed"]
         self.assertEqual(self.derive({"carry_forward.reasons": both}), ("route", "leave", both))
+
+    def test_a_passed_re_check_covers_a_pr_whose_file_the_target_changed(self):
+        self.assertEqual(self.derive(RECHECKED, recheck=PASSED), ("route", "merge", []))
+        self.assertEqual(self.derive(RECHECKED, recheck=FAILED), ("route", "leave", ["recheck-failed"]))
+        for unread in (None, {"unread": "why"}):
+            self.assertEqual(self.derive(RECHECKED, recheck=unread), ("route", "leave", ["gate-unread"]))
+        for changes, answer in (({"merge_guard.base_moved": True}, ("update", None, [])),
+                                ({"ci.class": "red"}, ("route", "eject", ["ci-red"])),
+                                ({"ci.class": "pending"}, ("wait-ci", None, []))):
+            self.assertEqual(self.derive(dict(RECHECKED, **changes), recheck=PASSED), answer)
+            # Read first, so a PR that cannot merge is never updated or waited for.
+            self.assertEqual(self.derive(dict(RECHECKED, **changes), recheck=FAILED),
+                             ("route", "leave", ["recheck-failed"]))
+
+    def test_beside_any_other_reason_a_re_check_decides_nothing(self):
+        for other in carry_forward.CARRY_REASONS:
+            if other == "base-touches-pr-file":
+                continue
+            reasons = sorted(["base-touches-pr-file", other], key=carry_forward.CARRY_REASONS.index)
+            for recheck in (PASSED, FAILED, None):
+                self.assertEqual(self.derive({"carry_forward.reasons": reasons}, recheck=recheck),
+                                 ("route", "leave", reasons))
+        self.assertFalse(merge_route.needs_recheck([]))
+
+    def test_a_failed_re_check_says_which_comparison_failed_and_where(self):
+        said = merge_route._recheck_detail({"moved": ["a.py", "b.py"], "tests": ["t.py"], "plan": False})
+        self.assertIn("a.py, b.py", said)
+        self.assertIn("tests: t.py", said)
+        self.assertIn("no plan that could be read", said)
+        self.assertEqual(merge_route._recheck_detail(FAILED), "this PR's own change is not the one approved in a.py")
 
     def test_an_approval_with_no_inputs_covers_its_own_head_only(self):
         same, changed, none = "same-head", "inputs-changed", "no-inputs"
@@ -221,6 +259,13 @@ class RouteTableTests(unittest.TestCase):
                 # The gates are read before the base and CI: a PR that cannot merge is never told to update or wait.
                 late = dict(changes, **{"merge_guard.base_moved": True, "ci.class": "red"})
                 self.assertEqual(self.derive(late, **inputs), ("route", "leave", [reason]))
+                if "carry_forward" not in changes:
+                    continue
+                # A gate owed because the head moved is owed at a re-checked head too, and at the approved one never.
+                self.assertEqual(self.derive(dict(changes, **RECHECKED), recheck=PASSED, **inputs),
+                                 ("route", "leave", [reason]))
+                same = dict(changes, carry_forward={"holds": False, "reasons": ["same-head"]})
+                self.assertEqual(self.derive(same, **inputs), ("route", "merge", []))
 
     def test_what_the_live_gates_let_through(self):
         phase = {"phase": 2, "thread": None, "reviewed": True, "retired": None}
@@ -253,6 +298,8 @@ class RouteTableTests(unittest.TestCase):
     def test_unread_flags_fail_their_own_gate_and_no_earlier_rule(self):
         unread = {"flags": {"unread": "why"}}
         self.assertEqual(self.derive(MOVED, **unread), ("route", "leave", ["gate-unread"]))
+        for flags in (unread["flags"], None):
+            self.assertEqual(self.derive(RECHECKED, recheck=PASSED, flags=flags), ("route", "leave", ["gate-unread"]))
         self.assertEqual(self.derive(dict(MOVED, **{"design": {"check": "hold"}}), **unread),
                          ("route", "leave", ["design-hold", "gate-unread"]))
         self.assertEqual(self.derive(dict(MOVED, **{"review_threads.available": False}), flags=None),
@@ -325,7 +372,7 @@ class RouteTableTests(unittest.TestCase):
             "target", "target.state", "pr_type", "pr", "pr.headRefOid", "pr.isDraft", "pr.reviewDecision",
             "pr.mergeStateStatus", "ci", "ci.class", "merge_guard", "merge_guard.base_moved", "config",
             "config.static_checks", "config.merge_policy", "config.sensitive_paths",
-            "config.sensitive_paths.forced_ask", "carry_forward", "carry_forward.holds", "carry_forward.reasons",
+            "config.sensitive_paths.forced_ask", "carry_forward", "carry_forward.reasons",
             "review_threads", "review_threads.available", "review_threads.truncated", "review_threads.threads",
             "highlights", "highlights.phases", "security", "security.entries", "blocked_by", "design", "design.check",
             "workspace", "workspace.setup", "workspace.setup.succeeded",
@@ -803,6 +850,186 @@ class NewFlagTests(MergerSandbox):
         self.approve(pr, full_rules=True)
         self.prep()
         self.assertEqual(self.route("check", pr)["outcome"], "merge")
+
+
+class NarrowRecheckTests(MergerSandbox):
+    """`narrow_recheck` over a real worktree: PR 1 changes `src/a.py` and `tests/a_test.py`, and the target one of them."""
+
+    LINES = ["line %d" % n for n in range(1, 21)]
+
+    def text(self, **edits):
+        lines = list(self.LINES)
+        for number, line in edits.items():
+            lines[int(number[1:]) - 1] = line
+        return "\n".join(lines) + "\n"
+
+    def recheck(self, touched, *plans):
+        """The re-check once the target changed ``touched``, with one closing issue per plan (``None``: it has none)."""
+        self.push_to_main({"src/a.py": self.text(), "tests/a_test.py": self.text()})
+        pr = self.open_pr(1, {"src/a.py": self.text(l1="mine"), "tests/a_test.py": self.text(l1="mine")})
+        approved = self.remote(pr.branch)
+        self.push_to_main({touched: self.text(l20="theirs")})
+        worktree = self.worktree(pr)
+        git(["fetch", "-q", "origin"], worktree)
+        git(["merge", "-q", "--no-ff", "--no-edit", "origin/main"], worktree)
+        facts = {"workspace": {"path": str(worktree)}, "pr": {"baseRefName": "main", "closingIssuesReferences": []},
+                 "merge_guard": {"gated_head": git(["rev-parse", "HEAD"], worktree)}, "plans": {}}
+        for number, plan in enumerate(plans):
+            facts["pr"]["closingIssuesReferences"].append({"number": number})
+            path = self.tmp / ("plan-%d.md" % number)
+            path.write_text(plan or "", encoding="utf-8")
+            facts["plans"][str(number)] = {"present": plan is not None, "body_path": str(path)}
+        return merge_route.narrow_recheck(facts, {"head": approved})
+
+    def test_a_target_change_to_a_file_the_plan_calls_no_test_passes(self):
+        plan = "## Changes (file-level)\n- `src/a.py`\n## Test plan\n- `tests/a_test.py`\n"
+        self.assertEqual(self.recheck("src/a.py", plan), {
+            "passed": True, "touched": ["src/a.py"], "moved": [], "tests": [], "plan": True})
+
+    def test_a_target_change_to_the_prs_own_tests_fails(self):
+        self.assertEqual(self.recheck("tests/a_test.py", "## Test plan\n- `tests/a_test.py`\n"), {
+            "passed": False, "touched": ["tests/a_test.py"], "moved": [], "tests": ["tests/a_test.py"], "plan": True})
+
+    def test_a_test_folder_covers_its_files(self):
+        self.assertEqual(self.recheck("tests/a_test.py", "## Test plan\n- `tests/`\n")["tests"], ["tests/a_test.py"])
+
+    def test_a_test_the_plan_names_by_a_pattern_fails(self):
+        self.assertEqual(self.recheck("tests/a_test.py", "## Test plan\n- `tests/*_test.py`\n"), {
+            "passed": False, "touched": ["tests/a_test.py"], "moved": [], "tests": [], "plan": False})
+
+    def test_every_closing_issues_test_plan_counts(self):
+        other = "## Test plan\n- `tests/other_test.py`\n"
+        self.assertFalse(self.recheck("tests/a_test.py", other, "## Test plan\n- `tests/a_test.py`\n")["passed"])
+
+    def test_no_readable_plan_fails(self):
+        self.assertEqual(self.recheck("src/a.py", None), {
+            "passed": False, "touched": ["src/a.py"], "moved": [], "tests": [], "plan": False})
+
+
+class PlannedTestsTests(unittest.TestCase):
+    """Which plans say what a PR's tests are: a plan read without them must not read as naming none."""
+
+    READ = "## Test plan\n- `tests/a_test.py`\n"
+
+    def spans(self, *plans):
+        """``_planned_tests`` over one closing issue per plan: its text, ``None`` for no plan, or a facts entry."""
+        with tempfile.TemporaryDirectory() as tmp:
+            facts = {"pr": {"closingIssuesReferences": []}, "plans": {}}
+            for number, plan in enumerate(plans):
+                facts["pr"]["closingIssuesReferences"].append({"number": number})
+                if not isinstance(plan, dict):
+                    path = Path(tmp) / str(number)
+                    path.write_text(plan or "", encoding="utf-8")
+                    plan = {"present": plan is not None, "body_path": str(path)}
+                facts["plans"][str(number)] = plan
+            return merge_route._planned_tests(facts, ["src/a.py", "tests/a_test.py"])
+
+    def test_every_plan_that_was_read_counts(self):
+        self.assertEqual(self.spans(self.READ), ["tests/a_test.py"])
+        self.assertEqual(self.spans(None, self.READ, "## Test plan\n- By hand.\n"), ["tests/a_test.py"])
+        self.assertEqual(self.spans("## Test plan\n- By hand.\n"), [])
+
+    def test_a_plan_whose_tests_cannot_be_read_says_nothing(self):
+        stub = "## Test plan\n%s\n## Risks\n- none\n"
+        for name, plan in (("no plan", None), ("no test plan", "## Changes\n- `a.py`\n"), ("an empty one", stub % ""),
+                           ("a missing part", stub % plan_parts.stub_line("build", "https://x/1")),
+                           ("two plan comments", {"present": True, "ambiguous": True}), ("no text", {"present": True})):
+            with self.subTest(name):
+                self.assertIsNone(self.spans(plan))
+                if name != "no plan":  # beside another issue's plan, its own tests are still unknown
+                    self.assertIsNone(self.spans(self.READ, plan))
+
+    def test_a_plan_that_points_at_shipped_phase_records_says_nothing(self):
+        pointer = "- Phases 1–2 shipped on #9: entries in the shipped-phase records.\n"
+        for shipped in ({"present": False}, {"present": True, "body_path": "never read"}):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "plan"
+                path.write_text(self.READ + pointer, encoding="utf-8")
+                self.assertIsNone(self.spans({"present": True, "body_path": str(path), "shipped": shipped}))
+        self.assertEqual(self.spans("## Changes\n%s%s" % (pointer, self.READ)), ["tests/a_test.py"])
+
+    def test_a_test_named_by_anything_but_its_path_says_nothing(self):
+        for name in ("tests/*_test.py", "tests/{a,b}_test.py", "tests/<name>_test.py", "a_test.py",
+                     "tests/a_test.py::test_x[a b]", "a_test.py::test_x", "*_test.py", "{a,b}_test.py"):
+            for bullet in ("- `%s`\n", "- Unit, `%s`: it works\n"):
+                with self.subTest(name, bullet=bullet):
+                    self.assertIsNone(self.spans("## Test plan\n" + bullet % name))
+                    self.assertIsNone(self.spans(self.READ, "## Test plan\n" + bullet % name))
+        # A symbol or a grammar example beside the path names no test.
+        self.assertEqual(self.spans("## Test plan\n- `tests/a_test.py`: `F<m>`, `[`, `Foo::Bar`, "
+                                    "`threads[].design.adopted`, `facts.<key>.level`\n")[0], "tests/a_test.py")
+
+    def test_a_test_plan_is_read_to_its_end_and_no_further(self):
+        fenced = self.READ + "```\n## not a heading\n```\n- `tests/b_test.py`\n## Risks\n- `c.py`\n"
+        self.assertEqual(self.spans(fenced), ["tests/a_test.py", "tests/b_test.py"])
+        self.assertIsNone(self.spans("## Test plan\n%s\n\n_Authored by `x`._\n" % plan_parts.stub_line("build")))
+
+
+class MovedSiteTests(MergerSandbox):
+    """The approval's own `path:line` sites at a head where the target edited the same file above them (#288)."""
+
+    LINES = ["line %d\n" % n for n in range(1, 31)]
+    PLAN = "## Changes (file-level)\n- `a.py`\n## Test plan\n- `a_test.py`\n"
+
+    def check(self, key=None, **blocks):
+        """The answer once the target added six lines above both blocks the PR changed (lines 10-11 and 16). ``key``'s
+        thread, resolved by this account, sits on line 16."""
+        self.push_to_main({"a.py": "".join(self.LINES)})
+        mine = self.LINES[:9] + ["ten\n", "eleven\n"] + self.LINES[11:15] + ["sixteen\n"] + self.LINES[16:]
+        pr = self.open_pr(1, {"a.py": "".join(mine)})
+        pr.plan = self.PLAN
+        head = self.remote(pr.branch)
+        if key:
+            root = {"author": {"login": VIEWER}, "authorAssociation": "MEMBER", "createdAt": "2026-12-20T09:00:00Z",
+                    "body": review_threads.stamp_root(1, head, "a.py", "line", 16, 16, [key], "Look here."),
+                    "url": "https://github.com/%s/pull/1#discussion_r1" % REPO, "state": "SUBMITTED",
+                    "originalCommit": {"oid": head}}
+            pr.threads = [{"id": "T1", "isResolved": True, "resolvedBy": {"login": VIEWER}, "path": "a.py",
+                           "subjectType": "LINE", "line": 16, "startLine": None, "originalLine": 16,
+                           "originalStartLine": None, "root": {"nodes": [root]},
+                           "recent": {"totalCount": 1, "nodes": [root]}}]
+        self.approve(pr, blocks={name.replace("_", "-"): text for name, text in blocks.items()})
+        self.push_to_main({"a.py": "added\n" * 6 + "".join(self.LINES)})
+        self.prep()
+        after = self.route("update", pr)["after"]
+        answer = self.route("check", pr, "--after-push", after)
+        evidence = json.loads(Path(answer["evidence_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(evidence["recheck"], answer["recheck"])
+        self.assertTrue(answer["recheck"]["passed"])
+        return answer, evidence["flags"]
+
+    def test_a_judgment_site_an_accepted_thread_covers_is_no_new_flag(self):
+        judgment = "## Judgment\nverdict: raise\n- seam · a.py:16 — the retry seam\n"
+        answer, flags = self.check("judgment:seam:a.py", blast_radius_judgment=judgment)
+        self.assertEqual((answer["outcome"], flags), ("merge", {"new": [], "untriaged": []}), msg=str(answer))
+
+    def test_a_plan_thread_site_an_accepted_thread_covers_is_no_new_flag(self):
+        answer, flags = self.check("plan:a.py", plan_threads="a.py:16 — built another way\n")
+        self.assertEqual((answer["outcome"], flags), ("merge", {"new": [], "untriaged": []}), msg=str(answer))
+
+    def test_a_carried_judgment_no_thread_answers_is_still_a_new_flag(self):
+        judgment = "## Judgment\nverdict: raise\n- seam · a.py:16 — the retry seam\n"
+        answer, _flags = self.check(blast_radius_judgment=judgment)
+        self.assertEqual((answer["reasons"], answer["details"]), (["new-flags"], {"new-flags": "judgment:seam:a.py"}))
+
+    def test_a_record_with_no_blocks_still_reads_its_flags(self):
+        answer, flags = self.check()
+        self.assertEqual((answer["outcome"], flags), ("merge", {"new": [], "untriaged": []}), msg=str(answer))
+
+    def test_a_re_check_that_cannot_be_read_names_its_own_log(self):
+        self.check()
+        boom = carry_forward._GitFailure("the re-check's read")
+        with self.in_process(), mock.patch.object(carry_forward, "compare_change", side_effect=boom) as compare, \
+                mock.patch.object(merge_route, "rerun_flags", side_effect=RuntimeError("the flags")):
+            answer = merge_route.build_check(REPO, 1, "main", self.token, str(self.root), self.scratch / "pr-1")[0]
+        self.assertEqual((answer["reasons"], compare.call_count), (["gate-unread"], 2))
+        self.assertIn("the re-check's read", (self.scratch / "pr-1" / "unread.txt").read_text(encoding="utf-8"))
+
+    def test_a_site_that_cannot_be_moved_stays_as_written(self):
+        record = {"head": OTHER, "blocks": {"plan-threads": "a.py:16 — built another way\nnot a site\n"}}
+        staged = merge_route._carried_files(str(self.root), record, HEAD, self.tmp / "flags")
+        self.assertEqual(Path(staged["plan-threads"]).read_text(encoding="utf-8"), record["blocks"]["plan-threads"])
+        self.assertIsNone(staged["blast-radius-judgment"])
 
 
 class UpdateTests(MergerSandbox):

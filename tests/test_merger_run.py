@@ -10,6 +10,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
+import design_record  # noqa: E402
 from tests.support.mergersandbox import RED, MergerSandbox, git  # noqa: E402
 
 
@@ -110,15 +111,121 @@ class RuleOneTests(MergerRunCase):
         self.assertIsNone(failed["gate"])
         self.assertRoutes(self.route("check", pr, "--local-gate", "pass@" + answer["head"]), "route", "merge")
 
-    def test_a_base_change_to_the_prs_own_file_leaves(self):
-        lines = ["line %d" % n for n in range(30)]
-        self.push_to_main({"long.txt": "\n".join(lines) + "\n"})
-        pr = self.open_pr(1, {"long.txt": "\n".join(["mine"] + lines[1:]) + "\n"})
-        self.approve(pr)
-        self.push_to_main({"long.txt": "\n".join(lines[:-1] + ["theirs"]) + "\n"})
+
+class RuleTwoTests(MergerRunCase):
+    """The target changed a file of the PR's own (#288): it merges with no card on the narrow re-check, or leaves."""
+
+    LINES = ["line %d" % n for n in range(30)]
+    PLAN = "## Changes (file-level)\n- `long.txt`\n## Test plan\n- `long_test.txt`\n"
+
+    def text(self, edits):
+        return "\n".join(edits.get(n, line) for n, line in enumerate(self.LINES)) + "\n"
+
+    def open(self, number=1, plan=PLAN, files=None):
+        """A PR changing the first and the middle line of `long.txt`, and of each of ``files``."""
+        names = ["long.txt"] + (files or [])
+        self.push_to_main({name: self.text({}) for name in names})
+        pr = self.open_pr(number, {name: self.text({0: "mine", 15: "mine too"}) for name in names})
+        pr.plan = plan
+        return pr
+
+    def checked(self, pr, files):
+        """The answer once the target took ``files`` and they were brought into the PR."""
+        self.push_to_main(files)
         self.prep()
         self.assertRoutes(self.route("check", pr), "update")
-        self.assertRoutes(self.update(pr), "route", "leave", ["base-touches-pr-file"])
+        return self.update(pr)
+
+    def assertLeaves(self, answer, reasons, recheck=True):
+        self.assertRoutes(answer, "route", "leave", reasons)
+        self.assertIsNone(answer["merge"])
+        self.assertEqual(answer["record"]["comment_id"], 1000)
+        self.assertEqual(answer["recheck"] is not None, recheck)
+
+    def test_a_target_change_to_the_prs_own_file_merges_after_the_re_check(self):
+        pr = self.open()
+        self.approve(pr)
+        answer = self.checked(pr, {"long.txt": self.text({29: "theirs"})})
+        self.assertRoutes(answer, "route", "merge")
+        self.assertEqual(answer["recheck"], {"passed": True, "touched": ["long.txt"], "moved": [], "tests": [],
+                                             "plan": True})
+        # The target moves again: the change is compared again at the next head.
+        self.push_to_main({"long.txt": self.text({22: "theirs again", 29: "theirs"})})
+        self.assertRoutes(self.route("check", pr), "update")
+        answer = self.update(pr)
+        self.assertRoutes(answer, "route", "merge")
+        self.assertEqual(answer["recheck"]["touched"], ["long.txt"])
+        self.merge(pr)
+
+    def test_a_target_change_to_the_prs_tests_leaves(self):
+        pr = self.open(files=["long_test.txt"])
+        self.approve(pr)
+        answer = self.checked(pr, {"long_test.txt": self.text({29: "theirs"})})
+        self.assertLeaves(answer, ["recheck-failed"])
+        self.assertIn("long_test.txt", answer["details"]["recheck-failed"])
+
+    def test_a_target_that_took_part_of_the_change_leaves(self):
+        pr = self.open()
+        self.approve(pr)
+        answer = self.checked(pr, {"long.txt": self.text({0: "mine"})})
+        self.assertLeaves(answer, ["recheck-failed"])
+        self.assertEqual(answer["recheck"]["moved"], ["long.txt"])
+
+    def test_a_pr_with_no_plan_leaves(self):
+        pr = self.open(plan=None)
+        self.approve(pr)
+        answer = self.checked(pr, {"long.txt": self.text({29: "theirs"})})
+        self.assertLeaves(answer, ["recheck-failed"])
+        self.assertIn("no plan that could be read", answer["details"]["recheck-failed"])
+
+    def test_a_binding_doc_changed_too_leaves_with_both_reasons(self):
+        pr = self.open()
+        self.approve(pr)
+        answer = self.checked(pr, {"long.txt": self.text({29: "theirs"}), "docs/prd.md": "# PRD, revised\n"})
+        self.assertLeaves(answer, ["base-touches-pr-file", "base-touches-grounding-doc"], recheck=False)
+
+    def test_a_design_check_owed_at_the_new_head_leaves(self):
+        record = ("<!-- ux-design:v1 -->\n**Design record** — #101 Widgets — recorded 2026-12-01T09:00:00Z\n\n"
+                  "Prototype: prototypes/widgets/\n\n## States\n- `empty` — a prompt invites the first one — capture: "
+                  "![empty](https://github.com/user-attachments/assets/a1)\n\nApproval: approved 2026-12-01\n")
+        pr = self.open(plan=self.PLAN + "## UI decisions\n- Design target: https://github.com/octo/widgets/issues/101"
+                       "#issuecomment-10101 · fingerprint %s · approved 2026-12-01\n" % design_record.fingerprint(record))
+        pr.issue_comments = [record]
+        self.approve(pr)
+        self.prep()
+        self.assertRoutes(self.route("check", pr), "route", "merge")  # the evaluator checked this head itself
+        self.route("release", None)
+        self.assertLeaves(self.checked(pr, {"long.txt": self.text({29: "theirs"})}), ["design-check-owed"])
+
+    def test_a_new_review_flag_at_the_new_head_leaves(self):
+        self.push_to_main({"CLAUDE.md": "<!-- pr-evaluator-sensitive-paths -->\n- `long.txt`\n"
+                                        "<!-- /pr-evaluator-sensitive-paths -->\n"})
+        pr = self.open()
+        self.approve(pr, full_rules=True)
+        answer = self.checked(pr, {"long.txt": self.text({29: "theirs"})})
+        self.assertLeaves(answer, ["new-flags"])
+        self.assertEqual(answer["details"], {"new-flags": "sensitive:long.txt"})
+
+    def test_an_approval_that_recorded_no_inputs_leaves_before_any_push(self):
+        pr = self.open()
+        self.approve(pr, inputs="none")
+        self.push_to_main({"long.txt": self.text({29: "theirs"})})
+        head = self.remote(pr.branch)
+        self.prep()
+        self.assertLeaves(self.route("check", pr), ["same-head", "inputs-changed"], recheck=False)
+        self.assertEqual(self.remote(pr.branch), head)
+
+    def test_red_combined_ci_ejects_and_the_pr_behind_it_still_merges(self):
+        first, second = self.open(), self.open_pr(2)
+        self.approve(first, "2026-12-20T10:00:00Z")
+        self.approve(second, "2026-12-20T11:00:00Z")
+        self.push_to_main({"long.txt": self.text({29: "theirs"})})
+        self.prep()
+        self.assertRoutes(self.route("check", first), "update")
+        first.rollup = RED
+        self.assertRoutes(self.update(first), "route", "eject", ["ci-red"])
+        self.assertRoutes(self.route("check", second), "update")
+        self.assertRoutes(self.update(second), "route", "merge")
 
 
 class EjectTests(MergerRunCase):

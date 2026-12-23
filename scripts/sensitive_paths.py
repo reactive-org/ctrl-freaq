@@ -491,7 +491,8 @@ def _diff_from_merge_base(root, rev, head="HEAD"):
         return [], None, "git merge-base %s %s failed: %s" % (head, rev, _first_line(base.stderr))
     merge_base = base.stdout.strip()
     diff = process.run(
-        ["git", "diff", "--name-only", "--no-renames", "-z", merge_base, head], cwd=str(root)
+        ["git", "diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", merge_base, head],
+        cwd=str(root),
     )
     if diff.returncode != 0:
         return [], None, "git diff %s %s failed: %s" % (merge_base[:7], head, _first_line(diff.stderr))

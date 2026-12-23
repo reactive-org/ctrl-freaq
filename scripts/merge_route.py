@@ -17,8 +17,14 @@ Subcommands, all ``merge_route.py <subcommand> <owner/repo> [<PR>] --target <bra
 **Nothing merges on an unread fact.** ``merge`` is reached only by falling through every rule. (A merge state GitHub has not
 computed yet, ``UNKNOWN``, is not one: it falls through, and GitHub itself refuses a pinned merge it blocks.) A fact missing from the
 assembled block, and a read that failed twice, is ``leave``: as ``gate-unread``, or under the reason of the gate or step it
-feeds (``threads-unread``, ``rigor-raised``, ``forced-ask``, ``update-refused``). The evaluator's assembly turns some failed
+feeds (``threads-unread``, ``rigor-raised``, ``forced-ask``, ``update-refused``). The narrow re-check is such a read. The
+evaluator's assembly turns some failed
 reads into a strict value and a notice: those facts are assembled once more before they can cost an approval.
+
+**The narrow re-check** (#288). An approval whose only carry-forward failure is ``base-touches-pr-file`` still covers the
+PR when :func:`narrow_recheck` passes: its own change to every file is the one approved, and the target changed none of
+its tests. It compares and runs nothing: CI on the combined head, or the declared checks where there is no CI, is all that
+tests the two together. Every live gate a moved head owes is read there too.
 
 **Only ``leave`` and ``eject`` remove an approval**, and this script removes none itself: it writes nothing to GitHub
 but ``update``'s push. ``pass-over`` and ``gone`` leave the record standing.
@@ -55,9 +61,11 @@ import ci_rollup  # noqa: E402
 import gh_gather  # noqa: E402
 import merger_lock  # noqa: E402
 import parse  # noqa: E402
+import plan_parts  # noqa: E402
 import prep_evaluator  # noqa: E402
 import review_threads  # noqa: E402
 import rigor  # noqa: E402
+import sensitive_paths  # noqa: E402
 import workspace  # noqa: E402
 from pipelib import atomic, process, trust  # noqa: E402
 from pipelib.decisions import AUTH_REQUIRED, TARGET_LOCKED, WORKSPACE_MISMATCH, needs_decision  # noqa: E402
@@ -82,7 +90,11 @@ LEAVE_REASONS = (
     "draft", "no-record", "head-moved", "operator", "threads-unread", "threads", "security-open", "blocked-by",
     "changes-requested", "code-review-open", "design-hold", "design-check-owed", "highlight-owed", "new-flags",
     "forced-ask", "gate-unread", "blocked", "update-bound", "update-refused", "ci-not-registered", "merge-refused",
+    "recheck-failed",
 )
+
+# The carry-forward reasons a passed narrow re-check stands in for (#288). Any other one still leaves.
+RECHECK_REASONS = ("base-touches-pr-file",)
 
 # Why a PR goes back to the resolver.
 EJECT_REASONS = ("ci-red", "local-gate-red", "conflict", "base-moved")
@@ -363,12 +375,32 @@ def uncovered_reasons(reasons, inputs, tip_missing):
     return reasons
 
 
+def needs_recheck(reasons):
+    """Whether the narrow re-check decides for the approval: ``reasons`` (``facts.carry_forward.reasons``) is non-empty and
+    holds nothing outside :data:`RECHECK_REASONS`. Pure."""
+    return bool(reasons) and set(reasons) <= set(RECHECK_REASONS)
+
+
+def _recheck_detail(recheck):
+    """Which comparison of a failed re-check failed, and on which files."""
+    said = []
+    if recheck["moved"]:
+        said.append("this PR's own change is not the one approved in %s" % ", ".join(recheck["moved"]))
+    if recheck["tests"]:
+        said.append("the target changed this PR's tests: %s" % ", ".join(recheck["tests"]))
+    if not recheck["plan"]:
+        said.append("no plan that could be read in full says which files are this PR's tests")
+    return "; ".join(said)
+
+
 def _live_gates(facts, record, conversation, flags, author_trusted):
     """``[(reason, detail)]`` for every live gate that fails at this head: the evaluator's
     ``skills/evaluator/references/base-update.md`` §4 "Still run at the new head" list. A missing fact raises
     :class:`_Unread`."""
     failed = []
-    moved = _need(facts, "carry_forward", "holds") if facts["pr_type"] != EPIC_INTEGRATION else False
+    # `same-head` is listed whenever the approved head is this one, so this holds whichever rule let a moved head through.
+    # `holds` would not: it is false at a re-checked head, and every gate below would be skipped.
+    moved = facts["pr_type"] != EPIC_INTEGRATION and "same-head" not in _need(facts, "carry_forward", "reasons")
 
     threads = _need(facts, "review_threads")
     if not _need(threads, "available") or _need(threads, "truncated"):
@@ -431,30 +463,32 @@ def _live_gates(facts, record, conversation, flags, author_trusted):
 
 
 def derive_route(facts, *, pass_reason, record, conversation, flags, updates, unregistered, cache_green, tip_missing,
-                 author_trusted, late_checks=False, local_gate=None):
+                 author_trusted, late_checks=False, local_gate=None, recheck=None):
     """``(step, outcome | None, [(reason, detail)])``: the route table, the first rule that matches deciding.
 
     ``facts`` is ``prep_evaluator.assemble_facts``' block. The rest is what it does not carry: ``pass_reason`` from
     :func:`read_pass_reason`; ``record`` from ``carry_forward.approved_record`` over ``conversation``, this read's PR
-    comments; ``flags`` from :func:`rerun_flags`, or ``{"unread": why}``, ``None`` unless the approval carried to a
-    moved head; the two counts; ``cache_green``, whether the evaluator's health cache reads all green at this head;
+    comments; ``flags`` from :func:`rerun_flags`, or ``{"unread": why}``, ``None`` unless the approval may
+    still cover a moved head; ``recheck`` from :func:`narrow_recheck`, or ``{"unread": why}``, ``None`` unless
+    :func:`needs_recheck`; the two counts; ``cache_green``, whether the evaluator's health cache reads all green at this head;
     ``tip_missing``, whether the head lacks the target's tip as ``git`` just fetched it, since GitHub's compare can lag
     the merge before this one; ``author_trusted``, from :func:`_author_trusted`; ``late_checks``, whether a check of the
     head before the update was not registered yet (:func:`_late_checks`); ``local_gate``, the ``(result, head)`` the run
     passed back.
 
-    Rules 3 and 4 come before the base update and CI, so a PR that cannot merge is never told to update or to wait for
+    At rule 3 a passed re-check goes on to rule 4 like an approval that carried; a failed one is ``recheck-failed`` alone,
+    and one not read is ``gate-unread``. Rules 3 and 4 come before the base update and CI, so a PR that cannot merge is never told to update or to wait for
     CI. Reading its facts can still take one bounded wait for late checks (:func:`_late_checks`), before this table runs.
     Every later check reads them again, so they hold at the head that merges. Pure."""
     try:
         return _derive(facts, pass_reason, record, conversation, flags, updates, unregistered, cache_green,
-                       tip_missing, author_trusted, late_checks, local_gate)
+                       tip_missing, author_trusted, late_checks, local_gate, recheck)
     except _Unread as exc:
         return "route", "leave", [("gate-unread", str(exc))]
 
 
 def _derive(facts, pass_reason, record, conversation, flags, updates, unregistered, cache_green, tip_missing,
-            author_trusted, late_checks, local_gate):
+            author_trusted, late_checks, local_gate, recheck):
     # 1. No longer open.
     if _need(facts, "target", "state") != "OPEN":
         return "gone", None, []
@@ -487,7 +521,14 @@ def _derive(facts, pass_reason, record, conversation, flags, updates, unregister
     else:
         inputs = _need(record, "inputs")
         reasons = uncovered_reasons(_need(facts, "carry_forward", "reasons"), inputs, tip_missing)
-        if reasons:
+        if needs_recheck(reasons):
+            if recheck is None:
+                raise _Unread("the narrow re-check")
+            if "unread" in recheck:
+                return "route", "leave", [("gate-unread", recheck["unread"])]
+            if not recheck["passed"]:
+                return "route", "leave", [("recheck-failed", _recheck_detail(recheck))]
+        elif reasons:
             unrecorded = {"inputs-changed": _NO_INPUTS_DETAIL} if inputs == carry_forward.NO_INPUTS else {}
             return "route", "leave", [(reason, unrecorded.get(reason)) for reason in reasons]
 
@@ -549,13 +590,110 @@ def _plan_texts(facts):
             [Path(path).read_text(encoding="utf-8") for path in paths if path])
 
 
-def rerun_flags(facts, folder):
-    """``{"new", "untriaged"}`` at a head the approval carried to: the keys of every review thread the evaluator would
-    now post, and the out-of-plan files no carried triage covers. It runs the evaluator's own steps over the judgment,
-    triage and plan-threads files the record carried, and posts nothing. An unread diff raises :class:`_Unread`."""
+# A plan revised before 4.35.0 can keep a shipped phase's entries in a record comment, behind a bullet that says so.
+_SHIPPED_POINTER_RE = re.compile(r"\bshipped on #\d|\bshipped-phase record", re.IGNORECASE)
+
+
+# Forms a test plan can name a test in that `parse.plan_path_findings` does not report: a slashless file pattern in the
+# middle of a bullet, and a test runner's `path::id`. Each counts only against the PR's own files (an extension one of them
+# has, a name one of them has), since a field like `threads[].state` and a symbol like `Foo::Bar` have the same shape.
+_PATTERN_NAME_RE = re.compile(r"`[^`\s/]*[*?\[{}<>][^`\s/]*\.(\w+)(?=[`:])")
+_NODE_ID_RE = re.compile(r"`([^`\s:]+)::")
+
+
+def _planned_tests(facts, files):
+    """The spans every closing issue's plan names under ``## Test plan``, or ``None`` when any of that may be missing: no
+    closing issue has a plan, or one that has cannot be read, or its test plan is absent or empty, or holds a pointer
+    instead of its entries: the stub of a part comment that is missing or duplicated, or an old plan's bullet for a
+    shipped-phase record, or names a test in backticks by anything but its path: a pattern, a bare file name or a
+    ``path::id``. ``files``, the PR's own, tell these from a symbol or a field. No pattern is expanded: the plan's paths match
+    literally here as everywhere. An empty list says the plans were read whole and name no file."""
+    plans = [facts["plans"].get(str(issue.get("number"))) or {} for issue in facts["pr"]["closingIssuesReferences"]]
+    plans = [plan for plan in plans if plan.get("present")]
+    names = set(files) | {path.rsplit("/", 1)[-1] for path in files}
+    extensions = {name.rsplit(".", 1)[-1] for name in names if "." in name}
+    spans = []
+    for plan in plans:
+        if plan.get("ambiguous") or not plan.get("body_path"):
+            return None
+        # `plan_parts`' own reading of the sections: a heading inside a fence ends none, and the footer is in none.
+        sections = plan_parts._parse(Path(plan["body_path"]).read_text(encoding="utf-8"))[1]
+        bodies = [body for name, _heading, body in sections
+                  if plan_parts._ANNOTATION_RE.sub("", name).lower() == "test plan"]
+        if not bodies:
+            return None
+        for body in bodies:
+            lines = [line for line in body if line.strip()]
+            if not lines or any(plan_parts._is_stub([line]) or _SHIPPED_POINTER_RE.search(line) for line in lines):
+                return None
+            # Indented, so that no line of the body reads as the next section's heading.
+            text = "## Test plan\n" + "\n".join(" " + line for line in lines)
+            if (parse.plan_path_findings(text, files)["unreadable"]
+                    or extensions.intersection(_PATTERN_NAME_RE.findall(text))
+                    or names.intersection(_NODE_ID_RE.findall(text))):
+                return None
+            spans += parse.planned_paths(text, ("Test plan",))
+    return spans if plans else None
+
+
+def narrow_recheck(facts, record):
+    """``{"passed", "touched", "moved", "tests", "plan"}``: whether the approval ``record`` holds at this head though the
+    target changed files of the PR's own (#288).
+
+    It passes when the PR's own change is the one approved in every file (``moved`` empty, ``carry_forward.compare_change``)
+    and the target changed none of the PR's own tests (``tests``: the ``touched`` files a closing issue's plan names under
+    ``## Test plan``), so a green run still means what it meant at the approval. ``plan`` false fails it: the plans do not say
+    which files are the tests (:func:`_planned_tests`). Two edits to one file that clash in behaviour pass it: only
+    combined CI, or the declared checks where there is none, can catch those."""
+    change = carry_forward.compare_change(facts["workspace"]["path"], facts["pr"]["baseRefName"], record["head"],
+                                          facts["merge_guard"]["gated_head"])
+    spans = _planned_tests(facts, change["files"])
+    tests = [path for path in change["touched"]
+             if any(sensitive_paths.pattern_matches(span, path) for span in spans or [])]
+    return {"passed": spans is not None and not change["moved"] and not tests, "touched": change["touched"],
+            "moved": change["moved"], "tests": tests, "plan": spans is not None}
+
+
+def _move_sites(text, line_re, group, move):
+    """``text`` with the site (``line_re``'s ``group``) of every line that matches replaced by ``move(site)``."""
+    lines = []
+    for line in text.splitlines():
+        match = line_re.match(line.strip())
+        if match:
+            line = match.string[:match.start(group)] + move(match.group(group)) + match.string[match.end(group):]
+        lines.append(line + "\n")
+    return "".join(lines)
+
+
+def _carried_files(root, record, head, folder):
+    """The judgment, triage and plan-threads files of the approval ``record``, staged under ``folder``: name -> path, or
+    ``None`` for one it does not hold.
+
+    The judgment and the plan-threads list name ``path:line`` sites at the record's head, so each is moved to where that
+    code sits at ``head``. Left as written it would point at other code, outside the thread that already answers it, and
+    read as a new flag. A site that cannot be moved is left as it is, which can only add a flag. The triage names paths
+    alone."""
+    def move(site):
+        parsed = review_threads._site(site)
+        rng = parsed and review_threads.map_range_between(root, record["head"], head, *parsed)
+        return "%s:%d-%d" % (parsed[0], *rng) if rng else site
+
+    blocks = dict(record["blocks"])
+    for name, line_re, group in (("blast-radius-judgment", parse._BLAST_JUDGMENT_SIGNAL_RE, 2),
+                                 ("plan-threads", review_threads._PLAN_THREAD_RE, "site")):
+        if name in blocks:
+            blocks[name] = _move_sites(blocks[name], line_re, group, move)
+    return carry_forward._stage_blocks(blocks, folder)
+
+
+def rerun_flags(facts, folder, record):
+    """``{"new", "untriaged"}`` at a moved head the approval ``record`` may still cover: the keys of every review thread the
+    evaluator would now post, and the out-of-plan files no carried triage covers. It runs the evaluator's own steps over
+    the files the record carried (:func:`_carried_files`; ``facts.carry_forward.carried`` holds them only when the fact
+    does), and posts nothing. An unread diff raises :class:`_Unread`."""
     root, head = facts["workspace"]["path"], facts["merge_guard"]["gated_head"]
     level = "full" if facts["rigor"]["full_rules"] else facts["rigor"]["level"]
-    carried = facts["carry_forward"]["carried"]
+    carried = _carried_files(root, record, head, folder)
     plan_text, records = _plan_texts(facts)
     judgment = None
     if plan_text is not None and carried["blast-radius-judgment"]:
@@ -718,12 +856,14 @@ def _answer(number, step, outcome=None, reasons=(), **extra):
     """The one answer shape. ``reasons`` are the closed-set names; ``details`` says what each one found. ``record`` is
     the approval a ``leave`` or ``eject`` rewrites; with ``record_read`` false this call did not read it, and the PR's
     own queue entry holds the one to rewrite, so only ``record_read`` true makes a null ``record`` mean there is none.
-    ``issues`` are the closing issues in this repo; ``gate`` is :func:`_gate_fact`'s, at ``local-gate`` alone."""
+    ``issues`` are the closing issues in this repo; ``gate`` is :func:`_gate_fact`'s, at ``local-gate`` alone;
+    ``recheck`` is :func:`narrow_recheck`'s, ``None`` unless it was read: a PR that merges with one was compared, not
+    evaluated again."""
     answer = {
         "pr": number, "step": step, "outcome": outcome, "reasons": [reason for reason, _detail in reasons],
         "details": {reason: detail for reason, detail in reasons if detail}, "state": None, "head": None, "base": None,
         "issues": [], "ci": None, "gate": None, "worktree": None, "record": None, "record_read": False, "merge": None,
-        "evidence_path": None,
+        "evidence_path": None, "recheck": None,
     }
     answer.update(extra)
     return answer
@@ -798,15 +938,20 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
     facts, record = read["facts"], read["record"]
     head = facts["pr"]["headRefOid"]
     # Read apart from the facts: a failure here is one failed gate, and an earlier rule may still decide.
-    flags = None
-    if (facts["carry_forward"] or {}).get("holds") and facts["review_threads"].get("threads_path"):
-        flags, why = _read_twice(lambda: rerun_flags(facts, folder / "flags"), errors)
+    flags = recheck = None
+    reasons = (facts["carry_forward"] or {}).get("reasons")
+    if record is not None and (reasons == [] or needs_recheck(reasons)) and facts["review_threads"].get("threads_path"):
+        flags, why = _read_twice(lambda: rerun_flags(facts, folder / "flags", record), errors)
         flags = flags or {"unread": why}
+    # Second, since it decides first: the log a double failure leaves is then the one its reason names.
+    if record is not None and needs_recheck(reasons):
+        recheck, why = _read_twice(lambda: narrow_recheck(facts, record), errors)
+        recheck = recheck or {"unread": why}
     evidence = folder / "check.json"
-    _write_json(evidence, {"facts": facts, "notices": read["notices"], "flags": flags})
+    _write_json(evidence, {"facts": facts, "notices": read["notices"], "flags": flags, "recheck": recheck})
     extra.update(state=facts["target"]["state"], head=head, base=facts["pr"]["baseRefName"],
                  ci=facts["ci"]["class"], record=_record_fact(read["counted"]), record_read=True,
-                 evidence_path=str(evidence))
+                 evidence_path=str(evidence), recheck=recheck)
     if facts["target"]["state"] == "OPEN" and facts["pr"]["baseRefName"] != target:
         return _answer(number, "gone", **extra), read["notices"]
     state = _count_unregistered(folder, token, head, read["missing"])
@@ -814,7 +959,7 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
         facts, pass_reason=read["pass_reason"], record=record, conversation=read["conversation"], flags=flags,
         updates=state["updates"], unregistered=state["unregistered"], cache_green=read["cache_green"],
         tip_missing=read["tip_missing"], author_trusted=_author_trusted(facts, repo, number, root),
-        late_checks=read["late"], local_gate=local_gate,
+        late_checks=read["late"], local_gate=local_gate, recheck=recheck,
     )
     if outcome in ("merge", "ask"):
         extra["merge"] = _merge_fact(record, facts["merge_config"], folder,
