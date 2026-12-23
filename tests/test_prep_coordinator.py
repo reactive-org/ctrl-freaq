@@ -1412,7 +1412,7 @@ class ScriptTests(unittest.TestCase):
 
 
 class ApprovedPrTests(CoordinatorSandboxTestCase):
-    """#287, the whole prep: a ready PR's own conversation and GitHub's default branch decide who is offered."""
+    """#287, the whole prep: a ready PR's own conversation decides who is offered."""
 
     def _case(self, name, issue_pr, comments):
         """A copy of fixture case ``name`` whose PR ``issue_pr`` is ready and carries ``comments``."""

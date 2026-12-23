@@ -33,7 +33,7 @@ no branch in any body:
 **Load-bearing re-adjudication of the stories' deferrals.** Integration is the final accumulation
 point, and what the stories deferred never reaches this PR's body: each story's `## Polish` ledger and
 `## Follow-ups` stayed on its own PR. Prep reads them into `facts.epic.residue` — the PRs merged into
-the epic branch, each with its `story`, `polish` (every entry but `applied`) and `follow_ups`, under
+the epic branch, each with its `story`, `polish` (every entry but `applied`), `follow_ups` and `to_file` (findings nothing has filed), under
 `story_prs` (or the JSON at `story_prs_path` when spilled), and each follow-up's `kind`, `state` and the
 ledger entries it `covers` ([`../../_shared/follow-ups-section.md`](../../_shared/follow-ups-section.md))
 — so never fetch a story PR to find them. The spine's dimension-4 re-adjudication covers, against the
@@ -43,16 +43,18 @@ epic's `## Definition of done` and the in-scope `binding` grounding docs:
   `## Follow-ups` deferrals. A ledger entry the issue `covers` is judged through it, once;
 - every `file_polish` entry — a `file` entry no `Filed:` line ties to an issue (a story PR merged before
   4.37.0), judged on its item and anchor;
+- every `To file:` line of the PRs `to_file` names (#290): a finding an approval left that nothing filed, since the PR's
+  author was not trusted, the filing failed or the merger never finished that PR — judged on its text;
 - every `undecided_polish` entry (`attention` names them), none settled before its story merged: an `open` one
   nobody decided and an `apply` one decided (by the operator, or finalisation's `auto:` choice) but nobody fixed — both merged around its story's evaluation,
   since a merged story PR should carry neither — and an `unasked` one recorded on purpose by a story whose
   `steps.polish_card` asked no card (#198); judge each as a deferral.
 
-Re-check a `file_polish` or `undecided_polish` entry's claim at this PR's head first: nothing ties it
+Re-check a `file_polish` or `undecided_polish` entry's claim, or a `To file:` line's, at this PR's head first: nothing ties it
 to an issue whose state would say it shipped, so one whose claim no longer holds at head is resolved —
 note it, never block (a story adopted for it has landed on the epic branch). A deferral that maps to
 an epic DoD bullet or an in-scope binding-doc section blocks the integration → soft-reject, naming the
-bullet or doc section, the deferred-to issue (or story PR + ledger id) and the story it came from. The
+bullet or doc section, the deferred-to issue (or story PR + ledger id, or the `To file:` line's text) and the story it came from. The
 work lands on the epic branch only through a story, so this soft-reject routes to the **slicer** to
 adopt the issue as one (`## Handoff`). Closed follow-ups, a `kind: pull_request` reference and `drop`
 entries were decided at their story's merge: context, never a block. The story ledgers are **not** put back on a
@@ -73,7 +75,7 @@ Read [`../references/handoff-renderings.md`](../references/handoff-renderings.md
 carrying `/ctrl-freaq:merger #<PR>`, and a `Why:` saying the merger asks how to merge it — or **Approved with no verdict
 record** (`merge: skipped (no-record)`). `review:` is `APPROVE (operator)` (epic is always asked). When it stopped before approving, emit the rubric row for that stop: a skip's, the last-check row, or the merged-or-closed row.
 
-On any other **no-merge** exit, emit the matching rubric shape — **soft-reject → re-route** to
+On any other exit, emit the matching rubric shape — **soft-reject → re-route** to
 `/ctrl-freaq:resolver #<epic>` (or `/ctrl-freaq:planner revise #<epic>` when it carries
 an S4-untick, a plan-changing polish `apply`, or a thread reply that would reverse a locked plan decision
 (S4.6); or `/ctrl-freaq:slicer #<epic>` when it carries a

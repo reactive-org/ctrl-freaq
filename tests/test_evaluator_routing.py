@@ -366,6 +366,27 @@ class MergesNothingTests(unittest.TestCase):
         self.assertIn("this command asks before merging it ahead of them", row)
         self.assertIn("on `null`, that the epic could not be read, so the order is unknown", row)
 
+    def test_the_whole_queue_command_names_a_branch_that_is_not_the_default(self):
+        # With no number and no branch the merger takes the default branch's queue, which holds no story.
+        flat = " ".join((SKILL_DIR / "references" / "handoff-renderings.md").read_text(encoding="utf-8").split())
+        self.assertIn("**The whole-queue command names the branch** when it is not the default one", flat)
+        self.assertIn("The same command with no number merges every approved PR into `main`.", flat)
+
+    def test_a_storys_progress_is_counted_from_the_whole_story_set(self):
+        story = " ".join((PLAYBOOKS_DIR / "story.md").read_text(encoding="utf-8").split())
+        self.assertIn("counted from `facts.epic.stories`", story)
+        self.assertNotIn("sub_issues_summary", story)
+        self.assertIn("`open (progress unknown)` when `stories_source` is `unavailable`", story)
+
+    def test_no_other_skill_promises_an_evaluators_merge(self):
+        # Phase 4 rewrites the coordinator's prompts (#290).
+        for path in (REPO_ROOT / "skills").rglob("*.md"):
+            if "coordinator" in path.parts:
+                continue
+            text = " ".join(path.read_text(encoding="utf-8").split())
+            self.assertIsNone(re.search(r"APPROVE\W+merges|evaluator merges (?!nothing)|evaluator's residual step", text),
+                              path.relative_to(REPO_ROOT))
+
     def test_the_epic_route_files_no_story_bookkeeping(self):
         epic = (PLAYBOOKS_DIR / "epic-integration.md").read_text(encoding="utf-8")
         self.assertIn("files no story bookkeeping", epic)
@@ -724,7 +745,7 @@ class EpicResidueTests(unittest.TestCase):
     def test_the_route_reads_the_residue_fact_never_the_story_prs(self):
         self.assertIn("`facts.epic.residue`", self.epic)
         self.assertIn("never fetch a story PR to find them", self.epic)
-        for key in ("open_follow_ups", "file_polish", "undecided_polish", "story_prs_path"):
+        for key in ("open_follow_ups", "file_polish", "undecided_polish", "to_file", "story_prs_path"):
             self.assertIn("`%s`" % key, self.epic, key)
         self.assertIn("`EPIC_RESIDUE_UNAVAILABLE`", self.epic)
 
@@ -748,6 +769,12 @@ class EpicResidueTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             self.assertIn("follow-ups-section.md", text, path.name)
             self.assertIn("Filed:", text, path.name)
+
+    def test_a_finding_nothing_filed_is_judged_and_can_route_to_the_slicer(self):
+        self.assertIn("every `To file:` line of the PRs `to_file` names (#290)", self.epic)
+        self.assertIn("entry's claim, or a `To file:` line's, at this PR's head first", self.epic)
+        rubric = (SKILL_DIR / "references" / "handoff-renderings.md").read_text(encoding="utf-8")
+        self.assertIn("or a `To file:` line nothing filed) drops `adopt #<issue>`", rubric)
 
     def test_story_ledgers_are_judged_not_re_asked(self):
         self.assertIn("S5.5 adjudicates this PR's own ledger only", self.epic)

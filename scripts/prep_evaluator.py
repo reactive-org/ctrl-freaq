@@ -919,6 +919,8 @@ def _build_epic_residue(epic_branch, epic_number, stories, repo, scratch_dir, cw
                 "story": branching.story_for_pr(pr, story_numbers),
                 "polish": polish,
                 "follow_ups": follow_ups,
+                # What the approval left to file and nothing has filed: the merger replaces a line when it files it.
+                "to_file": [{"type": entry["type"], "item": entry["item"]} for entry in scan["to_file"]],
             }
         )
 
@@ -983,6 +985,9 @@ def _build_epic_residue(epic_branch, epic_number, stories, repo, scratch_dir, cw
             if e["disposition"] == "file" and "issue" not in e
         ],
         "undecided_polish": undecided,
+        # The PRs still carrying a `To file:` line (#290): its author was not trusted, its filing failed, or the
+        # merger never finished that PR. The lines are the PR's `to_file` in the detail below.
+        "to_file": [p["number"] for p in story_prs if p["to_file"]],
     }
     # The per-PR detail carries every ledger line, so a long epic crosses the inline threshold:
     # spill it as one JSON file (the summary keys above stay inline either way).
@@ -1211,7 +1216,8 @@ def _merge_guard(gated_head, head_sha, base):
     every later refresh; comparing it here, not in prose, is what lets the offline suite pin it.
 
     ``head-moved`` wins over ``base-moved``: a moved head needs a fresh session whatever the base
-    did. DIRTY/BLOCKED stay on ``pr.mergeStateStatus``; the spine ranks the guard ahead of both.
+    did. DIRTY/BLOCKED stay on ``pr.mergeStateStatus``; the spine ranks the guard ahead of DIRTY, and BLOCKED is only
+    a flag to it.
     """
     head_moved = gated_head != head_sha
     base_moved = base["behind_by"] > 0  # an int: _parse_base_compare refuses anything else

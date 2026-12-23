@@ -17,8 +17,8 @@ that one's handoff names the merger, which finishes it.
 ## Handoff
 
 Read [`../references/handoff-renderings.md`](../references/handoff-renderings.md). The heading is a `Story:` line and an
-`Epic:` line, its progress `open (K of M stories closed)` from `facts.epic.sub_issues_summary`, or on a legacy epic
-counted from `facts.epic.stories`. On **S7-queued**, emit **Approved — queued for the merger**: PR line `open`,
+`Epic:` line, its progress `open (K of M stories closed)` counted from `facts.epic.stories`, which holds every story whichever source
+lists it (GitHub's own rollup misses a legacy checklist's), or `open (progress unknown)` when `stories_source` is `unavailable`. On **S7-queued**, emit **Approved — queued for the merger**: PR line `open`,
 `merge: queued`, no Cleanup line, the fence carrying `/ctrl-freaq:merger #<PR>`. When `facts.epic.waits_on` names stories, the
 `Why:` names them: started on this PR, the merger's card asks whether to merge it ahead of them, and started on the epic
 branch, it holds this PR until they have merged. Or **Approved with no verdict record** (`merge: skipped (no-record)`).

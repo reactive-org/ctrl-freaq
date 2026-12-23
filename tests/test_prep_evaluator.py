@@ -1209,6 +1209,11 @@ class EpicIntegrationResidueTests(PrepEvaluatorSandboxTestCase):
         self.assertEqual(
             residue["undecided_polish"], [{"pr": 96, "id": "P1.1", "disposition": "open"}]
         )
+        # #290: a finding an approval left and nothing filed is a deferral no issue carries, so the PR is named and its
+        # line kept; an issue that line mentions is still no follow-up.
+        self.assertEqual(residue["to_file"], [97])
+        self.assertEqual(prs[97]["to_file"], [{"type": "bug", "item": "the importer drops a trailing row, as #61 asks"}])
+        self.assertEqual((prs[95]["to_file"], prs[96]["to_file"]), ([], []))
         self.assertNotIn("unmapped_prs", residue)
         self.assertTrue(any("#303" in n for n in envelope["notices"]))
         self.assertTrue(any("undecided polish" in a for a in envelope["attention"]))
