@@ -63,7 +63,7 @@ That comparison only works while the two sides stay independent. When an epic re
 
 ## Writing it (merger)
 
-**A script renders the entry; no prompt assembles one.** `merge_route.py delivery-entry` takes the delivered shape, written from the merged diff by a context-blind sub-agent (`skills/merger/references/delivery-entry-prompt.md`), and renders the marker, story, commit, PR and date around it (`delivery_log.render_entry`). The shape collapses to one line, so text drawn from a diff can open no second entry. It also answers which arm below applies, as `write` (`merge_route.WRITES`: `comment`, `edit-comment`, `replace-legacy`, or `none` when the record already names this PR).
+**A script renders the entry; no prompt assembles one.** `merge_route.py delivery-entry` takes the delivered shape, written from the merged diff by a context-blind sub-agent (`skills/merger/references/delivery-entry-prompt.md`), and renders the marker, story, commit, PR and date around it (`delivery_log.render_entry`). The shape collapses to one line, so text drawn from a diff can open no second entry. It also answers which arm below applies, as `write` (`merge_route.WRITES`: `comment`, `edit-comment`, `replace-legacy`, or `none` when the record already names this PR or one that merged later).
 
 Go through the single write path — never hand-roll `gh` (a raw `gh api` / `Write` + `gh` assembly re-opens the #626/#627 empty-body race). The staged file holds **this story's entry alone** (marker line first), or, for the legacy arm, the whole legacy body. The arm matches what already exists:
 
@@ -77,7 +77,7 @@ Go through the single write path — never hand-roll `gh` (a raw `gh api` / `Wri
 
 - **This story's line is in the legacy comment** (`replace-legacy`) → update the line in place inside a re-staged legacy body and repost it with `comment … --delete-marker-id <legacy-comment-id>`. Never leave one story recorded in both tiers: a second record with a possibly divergent shape is exactly what the idempotency rule exists to prevent, and the reader's precedence rule is a safety net, not a licence to create the conflict.
 
-**Idempotent, per story.** A story has exactly one record. A re-run for the PR it names writes nothing, and a later PR of the same story updates it; neither ever adds a second. A story that already has two is left as it is and named (`DELIVERY_LOG_AMBIGUOUS`): the operator deletes the stale one first.
+**Idempotent, per story.** A story has exactly one record. A re-run for the PR it names writes nothing, a later PR of the same story updates it, and an earlier one leaves it as it stands (`DELIVERY_NEWER`); none ever adds a second. A story that already has two, or a line in one of two legacy comments, is left as it is and named (`DELIVERY_LOG_AMBIGUOUS`): the operator deletes the stale one first.
 
 **Both write ops are required — `edit-comment` does not replace `comment`.** `comment` is the only op that can create the first record (there is no id to `PATCH` yet) and the only one that can collapse a duplicated marker, since `edit-comment` performs no delete. `edit-comment` is a single atomic `PATCH`: the comment URL stays stable and GitHub's own edit history becomes the supersession record.
 

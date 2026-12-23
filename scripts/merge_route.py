@@ -110,7 +110,7 @@ RECHECK_REASONS = ("base-touches-pr-file",)
 EJECT_REASONS = ("ci-red", "local-gate-red", "conflict", "base-moved")
 
 # How a story's record reaches its epic, one `gh_persist.py` command each: a new comment, its own comment rewritten, the
-# legacy comment reposted with its line changed, or nothing, since the record already names the PR.
+# legacy comment reposted with its line changed, or nothing, since the record names the PR or one that merged later.
 WRITES = ("comment", "edit-comment", "replace-legacy", "none")
 
 # Base updates of one PR in one run, and consecutive reads of one head with a check still missing.
@@ -134,7 +134,7 @@ _NO_INPUTS_DETAIL = ("the approval recorded no issue or plan, so it holds only a
 # A polish note's `group: <filing group>`, wherever the note's writer put it: after `auto: `, a `;`, a ` · ` or a ` — `.
 _GROUP_RE = re.compile(r"(?:^|[\s;])group:\s*(.+?)\s*(?:;| · | — |$)")
 
-_PR_FIELDS = ("number,title,url,state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,reviewDecision,"
+_PR_FIELDS = ("number,title,url,state,isDraft,isCrossRepository,baseRefName,baseRefOid,headRefName,headRefOid,reviewDecision,"
               "author,body,closingIssuesReferences,mergeCommit,mergedAt,statusCheckRollup")
 
 # What a composed core raises when a read fails. A programming error is none of these and stays a crash.
@@ -1215,8 +1215,10 @@ def _unfiled_polish(body, covers):
 def _read_epic(repo, pr, folder, errors, notices):
     """The epic whose branch ``pr`` merged into, read as its story's writer needs it, or ``None`` with an ``EPIC_UNREAD``
     notice. ``story`` is the one ``pr`` delivers (``None``: it names none of the epic's). ``record`` is that story's
-    record, as ``delivery_log.record_for_story`` finds it, with its comment's ``body``; ``pr`` the PR it names; and
-    ``ambiguous`` whether the story has two, which is also a ``DELIVERY_LOG_AMBIGUOUS`` notice."""
+    record, as ``delivery_log.record_for_story`` finds it, with its comment's ``body``; ``pr`` the PR it names; ``newer``
+    whether that PR merged after this one, so its record stands (``DELIVERY_NEWER``); and ``ambiguous`` whether the story
+    has two records, or a line in one of two legacy logs, neither of which counts (``DELIVERY_LOG_AMBIGUOUS``, which an
+    epic with two legacy logs gets whatever its story)."""
     number = int(prep_evaluator._EPIC_BRANCH_NUMBER_RE.match(pr["baseRefName"]).group(1))
     envelope, why = _read_twice(lambda: read_issue(number, repo, folder), errors)
     if envelope is None:
@@ -1226,6 +1228,7 @@ def _read_epic(repo, pr, folder, errors, notices):
     story = branching.story_for_pr(pr, {entry["number"] for entry in stories})
     thread = load_thread(envelope)
     log, _decision = delivery_log.collect(thread)
+    counted = [comment for comment in thread if trust.is_trusted_comment(comment)]
     untrusted = trust.untrusted_notice(log["untrusted"], delivery_log.MARKER_FAMILY, "epic #%d" % number)
     if untrusted:
         notices.append(untrusted)
@@ -1235,24 +1238,47 @@ def _read_epic(repo, pr, folder, errors, notices):
                                         if delivery_log.comment_rest_id(c) == record["comment_id"]))
     ambiguous = story in log["duplicated_stories"]
     if ambiguous:
-        urls = [c["url"] for c in thread if delivery_log.story_number_for(c) == story and trust.is_trusted_comment(c)]
+        urls = [c["url"] for c in counted if delivery_log.story_number_for(c) == story]
         notices.append("DELIVERY_LOG_AMBIGUOUS: epic #%d records story #%d %d times, so nothing was recorded: delete the "
                        "stale one first (%s)" % (number, story, len(urls), ", ".join(urls)))
+    legacy = [c for c in counted if c["body"].startswith(delivery_log.MARKER_V1)]
+    if len(legacy) > 1:
+        notices.append("DELIVERY_LOG_AMBIGUOUS: epic #%d carries %d legacy delivery logs, so no story recorded only there "
+                       "counts as merged: delete the stale one first (%s)"
+                       % (number, len(legacy), ", ".join(c["url"] for c in legacy)))
+        ambiguous = ambiguous or record is None and any(delivery_log.entry_line(c["body"], story) for c in legacy)
+    recorded = delivery_log.recorded_pr(record["body"], story) if record else None
+    newer = False
+    if recorded not in (None, pr["number"]):
+        other, why = _read_twice(lambda: read_pr(repo, recorded), errors)
+        if other is None:
+            notices.append("EPIC_UNREAD: epic #%d: its record of story #%d names #%d, which could not be read: %s"
+                           % (number, story, recorded, why))
+            return None
+        # GitHub's own UTC timestamps, so their text sorts as the times do.
+        newer = (other["mergedAt"] or "") > pr["mergedAt"]
+        if newer:
+            notices.append("DELIVERY_NEWER: epic #%d's record of story #%d names #%d, which merged after #%d, so it stands"
+                           % (number, story, recorded, pr["number"]))
     return {"number": number, "body": prep_evaluator._issue_body(envelope), "stories": stories, "story": story,
-            "tier": tier, "record": record, "ambiguous": ambiguous,
-            "pr": delivery_log.recorded_pr(record["body"], story) if record else None}
+            "tier": tier, "record": record, "ambiguous": ambiguous, "pr": recorded, "newer": newer}
 
 
 def _merged_diff(pr, root, path):
     """Write what merging ``pr`` added to its target to ``path``. The three-dot form starts at the last target commit the
-    PR's head contains, so a squash, a merge commit and a rebase read the same."""
-    commit = _need(pr, "mergeCommit", "oid")
+    PR's head contains, so a squash, a merge commit and a rebase read the same. A branch pushed straight onto the target
+    made no commit of its own: GitHub names one of the PR's, and the PR's recorded base is where it starts."""
+    commit, head = _need(pr, "mergeCommit", "oid"), pr["headRefOid"]
     _fetch(root, pr["baseRefName"], "refs/pull/%d/head" % pr["number"])
+    pushed = workspace._git(["merge-base", "--is-ancestor", commit, head], root)
+    start = pr["baseRefOid"] if pushed.returncode == 0 else commit + "^1"
     result = workspace._git(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--output=%s" % path,
-                             "%s^1...%s" % (commit, pr["headRefOid"])], root)
-    if result.returncode != 0:
-        sys.stderr.write(result.stderr)
+                             "%s...%s" % (start, head)], root)
+    if pushed.returncode not in (0, 1) or result.returncode != 0:
+        sys.stderr.write(pushed.stderr + result.stderr)
         raise _Unread("the merged diff could not be read")
+    if not path.stat().st_size:
+        raise _Unread("the merged diff is empty")
     return str(path)
 
 
@@ -1284,7 +1310,8 @@ def build_post_merge(repo, number, target, root, folder):
     there is none, or with a ``WORKTREE_UNREAD`` notice.
 
     Into an epic branch (``pr_type`` ``story``), ``story`` is the one to record and close, ``recorded`` when its record
-    already names this PR, ``None`` when the PR names none of the epic's; ``epic`` counts the stories that stay open beside
+    already names this PR, ``None`` when the PR names none of the epic's (one naming a PR that merged later stands too, and
+    is a ``DELIVERY_NEWER`` notice); ``epic`` counts the stories that stay open beside
     it, with a legacy ``## Stories`` checklist's body to write at ``tick_path``; and ``delivery`` is what its record is
     written from (:func:`_delivery`), ``None`` when none is to be written. An epic that could not be read leaves all three
     ``None``. Raises :class:`_Decision` on ``AUTH_REQUIRED``."""
@@ -1294,22 +1321,28 @@ def build_post_merge(repo, number, target, root, folder):
     errors = folder / "unread.txt"
 
     def read():
-        return (read_pr(repo, number, cwd=root), prep_evaluator._fetch_current_user(root),
-                read_default_branch(repo, root))
+        return read_pr(repo, number, cwd=root), prep_evaluator._fetch_current_user(root)
 
     owed, why = _read_twice(read, errors)
     if owed is None:
         return payload, ["POST_MERGE_UNREAD: #%d: %s" % (number, why)]
-    pr, (viewer, decision), default_branch = owed
+    pr, (viewer, decision) = owed
     if decision is not None:
         raise _Decision(decision)
     merged = pr["state"] == "MERGED" and pr["baseRefName"] == target
     payload.update(url=pr["url"], state=pr["state"], base=pr["baseRefName"], merged=merged,
-                   merge_commit=(pr["mergeCommit"] or {}).get("oid"), branch=pr["headRefName"],
-                   pr_type=prep_evaluator._detect_pr_type(pr["baseRefName"], pr["headRefName"], default_branch))
+                   merge_commit=(pr["mergeCommit"] or {}).get("oid"), branch=pr["headRefName"])
     notices = []
     if not merged:
         return payload, notices
+    # Apart from the PR's own read: a repo that could not be read never hides that the PR merged.
+    default_branch, why = _read_twice(lambda: read_default_branch(repo, root), errors)
+    pr_type = prep_evaluator._detect_pr_type(pr["baseRefName"], pr["headRefName"], default_branch)
+    if default_branch is not None or pr_type == STORY:  # an epic's branch says so by its name alone
+        payload["pr_type"] = pr_type
+    elif not pr["closingIssuesReferences"]:
+        notices.append("SLICES_UNREAD: the default branch could not be read, so whether #%d's issue is the one its branch "
+                       "names is unknown, and no open sub-issue was looked for: %s" % (number, why))
     trusted = (pr["author"] or {}).get("login") == viewer
     if not trusted:
         association = _association(repo, number, root)
@@ -1342,7 +1375,7 @@ def build_post_merge(repo, number, target, root, folder):
         if story is not None:
             payload["story"] = {"number": story, "recorded": recorded}
             ticked = story_set.tick(epic["body"], story) if trusted else None
-            if trusted and not recorded and not epic["ambiguous"]:
+            if trusted and not (recorded or epic["newer"] or epic["ambiguous"]):
                 payload["delivery"] = _delivery(pr, epic, envelopes.get(story), root, folder, errors, notices)
         if ticked is not None:
             atomic.write_text(folder / "epic-body-ticked.md", ticked, ".epic-body-")
@@ -1387,7 +1420,7 @@ def build_delivery_entry(repo, number, target, root, folder, shape):
     payload.update(epic=epic["number"], story=story)
     if epic["ambiguous"]:
         return payload, notices
-    if epic["pr"] == number:
+    if epic["pr"] == number or epic["newer"]:
         return dict(payload, write="none"), notices
     body = delivery_log.render_entry(story, shape, commit, number, pr["mergedAt"][:10])
     write = {None: "comment", delivery_log.SOURCE_ENTRIES: "edit-comment",

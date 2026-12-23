@@ -381,7 +381,7 @@ class PostMergeTests(unittest.TestCase):
         self.assertIn("say that, not that they are untrusted", self.flat)
         source = (REPO_ROOT / "scripts" / "merge_route.py").read_text(encoding="utf-8")
         for notice in ("POST_MERGE_UNREAD", "SLICES_UNREAD", "SLICES_ELSEWHERE", "WORKTREE_UNREAD", "EPIC_UNREAD",
-                       "DELIVERY_DIFF_UNREAD", "DELIVERY_LOG_AMBIGUOUS"):
+                       "DELIVERY_DIFF_UNREAD", "DELIVERY_LOG_AMBIGUOUS", "DELIVERY_NEWER"):
             self.assertIn(notice + ":", source)
             self.assertIn("`%s`" % notice, self.flat)
         self.assertIn("`PR_AUTHOR_ASSOCIATION_UNAVAILABLE`", self.flat)
@@ -438,6 +438,14 @@ class StoryActionsTests(unittest.TestCase):
         # The three ways step 1 ends without a record, the sub-agent's second refusal and the failed write.
         self.assertEqual(_section(self.flat, "## 1. Record", "## 2. Close").count('"Not recorded"'), 4)
         self.assertIn("**`story` null with `EPIC_UNREAD`**", _flat(POST_MERGE))
+
+    def test_a_newer_prs_record_stands_and_the_story_still_closes(self):
+        self.assertIn("**`delivery` null with a `DELIVERY_NEWER` notice** → another PR of this story merged later, and its "
+                      "record stands. Go to step 2.", self.flat)
+
+    def test_a_legacy_log_whose_old_copy_stayed_is_not_recorded(self):
+        self.assertIn("So does the third command when it exits 0 with a notice that the prior comment could not be deleted",
+                      self.flat)
 
     def test_the_diff_never_reaches_this_session(self):
         self.assertIn("Never read the diff yourself", self.flat)

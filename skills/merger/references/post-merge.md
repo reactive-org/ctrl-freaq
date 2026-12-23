@@ -27,7 +27,7 @@ when it only added the PR to GitHub's own merge queue.
 
 A lost lock or a hard failure here leaves the PR as a second null does: report it by the same two cases. The summary also says what each notice
 left undone: `POST_MERGE_UNREAD`, `PR_AUTHOR_ASSOCIATION_UNAVAILABLE`, `SLICES_UNREAD`, `SLICES_ELSEWHERE`,
-`WORKTREE_UNREAD`, `EPIC_UNREAD`, `DELIVERY_DIFF_UNREAD`, `DELIVERY_LOG_AMBIGUOUS`, `MARKER_UNTRUSTED`.
+`WORKTREE_UNREAD`, `EPIC_UNREAD`, `DELIVERY_DIFF_UNREAD`, `DELIVERY_LOG_AMBIGUOUS`, `DELIVERY_NEWER`, `MARKER_UNTRUSTED`.
 
 **Who closes the PR's issue** depends on the branch. On the default branch GitHub does, by its own auto-close. On an epic's
 branch step 1 closes the story. On any other branch the issue stays open: GitHub closes it when that branch reaches the

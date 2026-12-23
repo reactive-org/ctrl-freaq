@@ -1335,6 +1335,17 @@ class PostMergeTests(MergerSandbox):
         self.gh_fail = ()
         self.assertEqual(set(owed), set(self.route("post-merge", pr)))
 
+    def test_a_repo_that_cannot_be_read_hides_no_merge(self):
+        pr = self.merged()
+        self.gh_fail = [["api", "repos/%s" % REPO]]
+        owed = self.route("post-merge", pr)
+        self.assertEqual((owed["merged"], owed["pr_type"], len(owed["slices"]), len(owed["to_file"])), (True, None, 1, 1))
+        self.assertEqual(owed["notices"], [])
+        pr.unlinked = True
+        owed = self.route("post-merge", pr)
+        self.assertEqual((owed["merged"], len(owed["to_file"])), (True, 1))
+        self.assertTrue(owed["notices"][0].startswith("SLICES_UNREAD: the default branch"))
+
     def test_a_read_dropped_once_or_a_worktree_unread_costs_no_finding(self):
         pr = self.merged(author="someone")
         with self.in_process(), \
@@ -1425,7 +1436,8 @@ class StoryPostMergeTests(MergerSandbox):
                          {"write": "comment", "comment_id": None, "epic": 9, "story": 101})
         self.assertEqual(Path(entry["path"]).read_text(encoding="utf-8"), self.record())
 
-        self.epic.comments = ["a note", self.record(pr=77, shape="old")]
+        earlier = self.earlier_pr()
+        self.epic.comments = ["a note", self.record(pr=earlier, shape="old")]
         owed = self.route("post-merge", self.pr)
         self.assertFalse(owed["story"]["recorded"])  # another PR's
         self.assertEqual(Path(owed["delivery"]["previous_path"]).read_text(encoding="utf-8"), self.epic.comments[1])
@@ -1434,13 +1446,61 @@ class StoryPostMergeTests(MergerSandbox):
         self.assertEqual(Path(entry["path"]).read_text(encoding="utf-8"), self.record())
 
         legacy = "<!-- epic-delivery-log:v1 -->\n**Epic delivery log** — #9 Epic\n%s\n%s"
-        self.epic.comments = [legacy % (self.line(story=102), self.line(pr=77, shape="old"))]
+        self.epic.comments = [legacy % (self.line(story=102), self.line(pr=earlier, shape="old"))]
         owed = self.route("post-merge", self.pr)
         self.assertEqual(Path(owed["delivery"]["previous_path"]).read_text(encoding="utf-8"),
-                         self.line(pr=77, shape="old"))
+                         self.line(pr=earlier, shape="old"))
         entry = self.entry()
         self.assertEqual((entry["write"], entry["comment_id"]), ("replace-legacy", 900))
         self.assertEqual(Path(entry["path"]).read_text(encoding="utf-8"), legacy % (self.line(story=102), self.line()))
+
+    def test_a_pr_merged_behind_its_epic_shows_only_its_own_work(self):
+        self.merge(self.open_story(2))
+        self.merge(self.pr, behind=True)
+        self.prep("1")
+        diff = Path(self.route("post-merge", self.pr)["delivery"]["diff_path"]).read_text(encoding="utf-8")
+        self.assertIn("file1.txt", diff)
+        self.assertNotIn("file2.txt", diff)
+
+    def earlier_pr(self, at="2026-12-21T09:29:59Z"):
+        """PR 5, which delivered the story too and merged ``at``."""
+        other = self.open_pr(5, branch="101-change-v2", base=self.epic.branch)
+        other.issue, other.state, other.head, other.merged_at = 105, "MERGED", self.remote(other.branch), at
+        return other.number
+
+    def test_a_record_naming_a_pr_that_merged_later_stands(self):
+        self.epic.comments = [self.record(pr=self.earlier_pr("2026-12-21T09:30:01Z"))]
+        owed = self.merged()
+        self.assertEqual((owed["story"], owed["delivery"]), ({"number": 101, "recorded": False}, None))
+        self.assertEqual((self.notices(owed), len(owed["slices"])), (["DELIVERY_NEWER"], 1))
+        self.assertEqual(self.entry()["write"], "none")
+        self.gh_fail = [["pr", "view", "5"]]
+        owed = self.route("post-merge", self.pr)
+        self.assertEqual((owed["story"], self.notices(owed)), (None, ["EPIC_UNREAD"]))
+        self.assertIn("names #5, which could not be read", owed["notices"][0])
+
+    def test_two_legacy_logs_are_said_and_a_story_in_either_gets_no_third_record(self):
+        legacy = "<!-- epic-delivery-log:v1 -->\n%s"
+        self.epic.comments = [legacy % self.line(), legacy % self.line(story=102)]
+        owed = self.merged()
+        self.assertEqual((owed["delivery"], self.notices(owed)), (None, ["DELIVERY_LOG_AMBIGUOUS"]))
+        for comment in (900, 901):
+            self.assertIn("issuecomment-%d" % comment, owed["notices"][0])
+        self.assertIsNone(self.entry()["write"])
+        self.epic.comments[0] = legacy % self.line(story=103)
+        owed = self.route("post-merge", self.pr)
+        self.assertIsNotNone(owed["delivery"])
+        self.assertEqual(self.notices(owed), ["DELIVERY_LOG_AMBIGUOUS"])
+        self.assertEqual(self.entry()["write"], "comment")
+
+    def test_a_branch_pushed_onto_the_epics_is_read_whole(self):
+        self.commit(self.worktree(self.pr), {"later.txt": "a second commit\n"})
+        git(["push", "-q", "origin", self.pr.branch], self.worktree(self.pr))
+        diff = Path(self.merged("push")["delivery"]["diff_path"]).read_text(encoding="utf-8")
+        self.assertIn("file1.txt", diff)
+        self.assertIn("later.txt", diff)
+        self.pr.base_oid = self.pr.head
+        self.assertEqual(self.notices(self.route("post-merge", self.pr)), ["DELIVERY_DIFF_UNREAD"])
 
     def test_a_pr_already_recorded_writes_nothing_and_still_owes_the_rest(self):
         for body in (self.record(), "<!-- epic-delivery-log:v1 -->\n%s" % self.line()):

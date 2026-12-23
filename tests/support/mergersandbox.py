@@ -75,6 +75,8 @@ class PR:
         self.threads = []
         self.head = None  # set once merged, when the branch may be gone
         self.merge_commit = "c" * 40  # what GitHub names once it is merged
+        self.merged_at = "2026-12-21T09:30:00Z"
+        self.base_oid = None  # the base it merged onto
 
     def comment(self, body, at, author=VIEWER, association="MEMBER"):
         number = 1000 * self.number + len(self.comments)
@@ -215,15 +217,20 @@ class MergerSandbox(unittest.TestCase):
         args.update(fields)
         return pr.comment(carry_forward.render_record(self.remote(pr.branch), "APPROVE", **args), at)
 
-    def merge(self, pr, how="squash"):
+    def merge(self, pr, how="squash", behind=False):
         """What ``gh pr merge --squash`` (or ``--merge``) does to the origin, refused unless the PR's head contains its
-        base."""
+        base. ``push`` is the branch pushed straight onto its base, which GitHub reads as a merge too. ``behind`` is a
+        person merging a PR that lacks its base's tip, which GitHub allows and no merger run does."""
+        pr.base_oid = self.remote(pr.base)
         git(["fetch", "-q", "origin"], self.root)
-        git(["merge-base", "--is-ancestor", "origin/" + pr.base, "origin/%s" % pr.branch], self.root)
+        if not behind:
+            git(["merge-base", "--is-ancestor", "origin/" + pr.base, "origin/%s" % pr.branch], self.root)
         git(["checkout", "-q", "--detach", "origin/" + pr.base], self.root)
         if how == "squash":
             git(["merge", "-q", "--squash", "origin/%s" % pr.branch], self.root)
             git(["commit", "-q", "-m", pr.title], self.root)
+        elif how == "push":
+            git(["merge", "-q", "--ff-only", "origin/%s" % pr.branch], self.root)
         else:
             git(["merge", "-q", "--no-ff", "-m", pr.title, "origin/%s" % pr.branch], self.root)
         pr.merge_commit = git(["rev-parse", "HEAD"], self.root)
@@ -248,7 +255,7 @@ class MergerSandbox(unittest.TestCase):
             "mergeStateStatus": pr.merge_state, "mergeable": "MERGEABLE", "statusCheckRollup": pr.rollup,
             "url": "https://github.com/%s/pull/%d" % (REPO, pr.number), "labels": [],
             "mergeCommit": {"oid": pr.merge_commit} if pr.state == "MERGED" else None,
-            "mergedAt": "2026-12-21T09:30:00Z" if pr.state == "MERGED" else None,
+            "mergedAt": pr.merged_at if pr.state == "MERGED" else None, "baseRefOid": pr.base_oid,
         }
 
     def _issue(self, number, title, body, labels, blocked_by, sub_issues, thread):
