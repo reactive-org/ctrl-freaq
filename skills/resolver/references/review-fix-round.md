@@ -21,6 +21,8 @@ This is **not** a sub-agent prompt: no placeholders, no JSON return, and every g
   S5.2 and you hold the staged `<facts.scratch>/pr.md` instead; the originating issue and its parent epic (or none);
   `facts.audit_ref` (bare) as the integration target.
 - **Workspace**: `facts.workspace.path` — the cwd for every command you run.
+- **The §8 run** — its result once the join has taken it, or its task id while it is out ([`test-overlap.md`](test-overlap.md)). While it is
+  out, this round reads and plans but edits nothing and runs no test.
 - **Iteration number** — the 1-based index in S5.1's outer loop, and the **previous round's defect
   count** (S5.1 step 3 compares this round's against it).
 - **The record's counters** ([`../../_shared/review-loop-record.md`](../../_shared/review-loop-record.md)) —
@@ -323,8 +325,8 @@ adjacent findings none of them fits.
   settled, never filed.
 - **Refuted** — the finding is factually wrong or unreachable, shown by evidence you cite: a code read
   naming the guard or call site that makes it impossible, or a run or reproduction showing the claimed
-  failure does not occur. Settled, not addressed: no edit, no follow-up; the PR reply carries the
-  evidence. No evidence → not refuted, and the item stays in its default bucket. Disagreeing on taste is
+  failure does not occur (while the §8 run is out, a run or reproduction waits for the join, [`test-overlap.md`](test-overlap.md) §3).
+  Settled, not addressed: no edit, no follow-up; the PR reply carries the evidence. No evidence → not refuted, and the item stays in its default bucket. Disagreeing on taste is
   not refutation — that is polish.
 - **Deferred-by-plan** — the finding names a seam, consumer, or wiring that a **later** phase in
   `facts.phases` ships (a phase after the current cursor). Settled: cite the phase number and title in
@@ -353,7 +355,8 @@ materiality is never a defect. Under-tiering a claim skips the check, so the rec
 2. **Gates before any edit.** A Decision-required item → render the `Decision` card now. A
    Grounding-violation item that is **not** addressable on this PR → render the `Grounding` card now. When
    a finding matches **both**, render `Grounding` — a hard block outranks a soft approval gate. Act on the
-   answer within this round. (A Grounding-violation that *is* addressable was reclassified Addressable in
+   answer within this round. A card may render while the §8 tests run; a terminating answer stops that run
+   ("Guard rails — direct cards"). (A Grounding-violation that *is* addressable was reclassified Addressable in
    step 1 and is fixed in step 4; it is never filed as a follow-up.)
 3. **Deadlock check.** If any item in the current verdict matches a summary in the addressed-items list
    (same file, same surface, same suggested change with no acknowledgement of your prior fix), render the
@@ -493,6 +496,11 @@ materiality is never a defect. Under-tiering a claim skips the check, so the rec
    too: re-check its cited evidence — gone → classify fresh; still holds → the card, **Keep settled**
    recommended.
 
+   **The join.** While the §8 run is out, take its result here, before the first edit, a throwaway probe included
+   ([`test-overlap.md`](test-overlap.md) §4). Each failure left after the unrelated-failure triage is an **Addressable**, **introduced**
+   **defect** of this round: it counts in the defect count, gets a fix-plan line, and the set check runs again over
+   the whole list. It takes no finding line (step 8).
+
    Then fix every item the check left standing, applying `common-pitfalls.md`'s three fix-discipline
    bullets to each fix *before* writing it — "Don't fix the instance when the finding names a class",
    "Don't conform code to a stated invariant a finding contradicts", "Don't split an atomic call without
@@ -513,7 +521,8 @@ materiality is never a defect. Under-tiering a claim skips the check, so the rec
    dismissal check recorded any verdict or returned none for an item (the `Settled (not addressed):` block,
    the `Cold read:` line, and the round's finding lines, each checked one with its `check:` field or
    no-verdict note). Then step 9, then back to S5.1 step 3, whose zero-defect branch settles the loop —
-   whether or not the verdict's own line said approved.
+   whether or not the verdict's own line said approved. While the §8 run is out that settle is
+   provisional: a failed run is a fix round of its own, steps 4 and 6–8 over its failures ([`test-overlap.md`](test-overlap.md) §5).
 6. **Defect-inject** every new or changed assertion step 4 added, while the pass's `steps.defect_injection` is true
    (the `full` value; false → skip this step). An assertion written to catch a finding's
    defect does not count as coverage until an injection has made it fail: stage the fix first (the
@@ -526,17 +535,19 @@ materiality is never a defect. Under-tiering a claim skips the check, so the rec
    fail. Rewrite and re-inject, at most twice per assertion; still green after that, register the
    assertion as a `deferred-test` follow-up for the end-of-loop checkpoint — its description says the
    injection stayed green after two rewrites — instead of looping; it files `file-now` only when a skip
-   annotation in this round's commit needs its number, and the checkpoint card still lists it. Injection
+   annotation in this round's commit needs its number, and the checkpoint card still lists it. An injection is a
+   test run, so it always follows the join. Injection
    runs verify the test, not the diff, and do not count against the retry ladder's 3-run cap
    (`retry-ladder.md`).
 7. **Run the §10.6 pre-push verification gate** (static checks → main-conversation test selection → test
    execution). Select the tests yourself per [`pre-push-test-selection.md`](pre-push-test-selection.md) "§10.6",
    with no sub-agent: over `git diff` against current HEAD (`git rev-parse HEAD` in the workspace) plus untracked
-   files — your commits wait for step 8, so HEAD is still the last committed, gate-verified state and your fixes
-   are working-tree-only, which scopes selection to what this round actually changed — working its step-5
+   files — your commits wait for step 8, so HEAD is still the last commit the gate has a **result** for (it passed, or its
+   failures are named and this round's selection includes them) and your fixes are working-tree-only, which scopes selection to what this round actually changed — working its step-5
    checklist and printing its rationale before the command runs. Scope rationale and its accepted gap:
    `retry-ladder.md`'s "§10.6 selection scope". The retry ladder caps a single visit at 3 runs with a forced research breakpoint between cheap
-   and deep fixes. On escalation, render the `Tests red` card.
+   and deep fixes. In a round that carries a failed §8 run's failures, this gate continues that visit at **run 2**: it
+   re-runs every test that failed (known pre-existing failures excepted) as well as what the diff selects. On escalation, render the `Tests red` card.
 8. **Commit. Stage the reply** (one commit; finalisation's bounded round makes two, `finalisation.md` §4) — append this round's section to `<facts.scratch>/loop-comment.md`, under
    `### Round <k>`, in the record's format
    ([`../../_shared/review-loop-record.md`](../../_shared/review-loop-record.md) — the marker, headings,
@@ -593,6 +604,9 @@ materiality is never a defect. Under-tiering a claim skips the check, so the rec
    <path>:<symbol>` line: the round's commit and every defect fix's site, never a polish site. `<N>` is
    the phase number (in a revision run, the last code phase's — the ledger id rule), so the next
    session's resume seed (`facts.resume`) finds it.
+
+   A round that carried a failed §8 run's failures also has one `Test gate: failed @ <40-hex gate commit> — <tests>`
+   line in place of finding lines for them ([`test-overlap.md`](test-overlap.md) §5); their fix sites go on the `Defect fixes:` line.
 
    A round fed by the cold read (S5.1 step 4) also carries the `Cold read: phase <N> @ <sha>` line. A
    round that dispatched the fix design names the seam it re-derived in one line, so a reviewer sees why a
@@ -688,8 +702,8 @@ architectural path)
 is acted on inside this round, which then finishes normally. A **terminating** answer — **Re-plan** (from
 the `Decision`, `Grounding` or `Settled item` card, or the stall card's churn option) and
 **Restructure** (re-route to the planner), **Abort** and **Abort loop** — ends the round *and* S5.1 on
-the spot, except "The Re-plan independent-defect pass": stop fixing, run no further gate, and hand
-back to S5.2 (it pushes what is committed), then S7 — the end-of-loop checkpoint for the follow-ups this
+the spot, except "The Re-plan independent-defect pass": stop a §8 run still out ([`test-overlap.md`](test-overlap.md) §6), stop
+fixing, run no further gate, and hand back to S5.2 (it pushes what is committed), then S7 — the end-of-loop checkpoint for the follow-ups this
 loop registered, so a terminating exit never drops one — and then the routed playbook's handoff, quoting
 the trigger in the `Why:`. Don't try to satisfy a re-route inside the round; there is nothing here that can.
 
@@ -704,6 +718,10 @@ re-planned finding; both must hold:
   re-planned decision governs.
 
 When in doubt, it is **coupled**: fixing code the re-plan is about to reshape is wasted or conflicting.
+With anything independent to fix and the §8 run still out, take the join before the first edit instead of stopping
+the run. Its failures are defects of this round under the same test, coupled unless you can show they are independent.
+The pass's gate re-runs them all, but a coupled one still red does not count against it: it stands, listed in
+`## Known failures`, and the outcome is `failed` ([`test-overlap.md`](test-overlap.md) §7). With nothing independent to fix, stop the run.
 Where the answer arrives decides what is left to do:
 - **A `Decision` or `Grounding` card raised in step 2** (from the verdict, before any fix plan) → run
   **steps 4 and 6–8 for the independent subset**: step 4's dismissal check, fix plan with its set check,

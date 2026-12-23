@@ -116,6 +116,14 @@ Subcommands, each `<subcommand> <body-file>` except `security-coverage`:
         yet counts as `full` passes. Always `ok`; a bad `--pass`/`--phase` or an unreadable/unwritable file is
         a usage error (exit 2).
 
+    parse.py test-gate-line <pr-body-file> --outcome <outcome> --head <40-hex sha> --out <path>
+        Not a contract parser: the resolver's S5.2 writer for the PR body's `Test gate:` line (#301,
+        `skills/resolver/references/test-overlap.md` §7), run after `rigor-line`. Sets the line to
+        `<outcome>` (`TEST_GATE_OUTCOMES`) at `<sha>`, directly under a second-line `Rigor:`, writes the body to
+        `<path>`, and reports `{"line", "out", "test_gate"}` (`test_gate` the new line read back by
+        `scan_test_gate`). Always `ok`; a bad outcome or SHA, or an unreadable/unwritable file, is a usage
+        error (exit 2).
+
     parse.py security-coverage <changed-files> <findings>
         Not a contract parser: an always-`ok` post-staging check with no decision code
         (`skills/_shared/security-review.md` "The procedure" step 1). `<changed-files>` is the staged
@@ -2807,6 +2815,70 @@ def run_rigor_line(args):
     sys.exit(EXIT_OK)
 
 
+# ---------------------------------------------------------------------------
+# The PR body's `Test gate:` line (#301)
+# ---------------------------------------------------------------------------
+#
+# `Test gate: <outcome> @ <40-hex sha>`, directly under the `Rigor:` line, written by the resolver at each S5.2
+# (skills/resolver/references/test-overlap.md §7): the outcome of the pass's pre-push test gates, and the pushed
+# HEAD it holds for. Read by `prep_resolver.build_test_gate`: only a settled outcome at the workspace HEAD lets a
+# later session take the commits it finds as tested, so a line that fails the grammar reads as no line.
+TEST_GATE_OUTCOMES = ("passed", "none-selected", "accepted", "failed", "unfinished")
+TEST_GATE_SETTLED = ("passed", "none-selected", "accepted")
+_TEST_GATE_LINE_LIKE_RE = re.compile(r"^Test gate:")
+_TEST_GATE_LINE_RE = re.compile(r"^Test gate:\s*(%s)\s*@\s*([0-9a-f]{40})$" % "|".join(TEST_GATE_OUTCOMES))
+
+
+def scan_test_gate(pr_body_text):
+    """The PR body's `Test gate:` line (#301): `{"outcome", "sha"}`, or `None` when the body has no such line outside
+    a code fence. The first line led by `Test gate:` outside a fence is the one read; one that fails the grammar (an
+    unknown outcome, a SHA that is not 40 lowercase hex) reads as `None`, and no later line is tried. Never raises."""
+    for line in _blank_fenced_lines((pr_body_text or "").splitlines()):
+        stripped = line.strip()
+        if _TEST_GATE_LINE_LIKE_RE.match(stripped):
+            found = _TEST_GATE_LINE_RE.match(stripped)
+            return {"outcome": found.group(1), "sha": found.group(2)} if found else None
+    return None
+
+
+def test_gate_line_update(pr_body_text, outcome, sha):
+    """`(body, line)`: `pr_body_text` with its `Test gate:` line set to `outcome` at `sha` (#301). The line sits
+    directly under a second-line `Rigor:`, else is the second line. It replaces the line `scan_test_gate` reads, and a
+    `Test gate:`-led line already in that position; any other `Test gate:`-led line is a person's text and stays. The
+    body's line ending (CRLF or LF) is kept."""
+    line = "Test gate: %s @ %s" % (outcome, sha)
+    text = pr_body_text or ""
+    eol = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines()
+    if scan_test_gate(text) is not None:
+        visible = _blank_fenced_lines(lines)
+        del lines[next(i for i, seen in enumerate(visible) if _TEST_GATE_LINE_LIKE_RE.match(seen.strip()))]
+    at = min(len(lines), 1)
+    if len(lines) > 1 and _RIGOR_LINE_LIKE_RE.match(lines[1].strip()):
+        at = 2
+    if len(lines) > at and _TEST_GATE_LINE_LIKE_RE.match(lines[at].strip()):
+        del lines[at]
+    lines.insert(at, line)
+    trailing = eol if text.endswith(("\n", "\r")) or not text else ""
+    return eol.join(lines) + trailing, line
+
+
+def run_test_gate_line(args):
+    if args.outcome not in TEST_GATE_OUTCOMES or not re.fullmatch(r"[0-9a-f]{40}", args.head):
+        print("parse.py test-gate-line: --outcome is one of %s, and --head a 40-hex lowercase SHA"
+              % ", ".join(TEST_GATE_OUTCOMES), file=sys.stderr)
+        sys.exit(EXIT_USAGE_ERROR)
+    body, line = test_gate_line_update(_read_text_or_die(args.body_file), args.outcome, args.head)
+    try:
+        with open(args.out, "w", encoding="utf-8", newline="") as fh:
+            fh.write(body)
+    except OSError as exc:
+        print("parse.py test-gate-line: cannot write %s: %s" % (args.out, exc), file=sys.stderr)
+        sys.exit(EXIT_USAGE_ERROR)
+    emit_ok(payload={"line": line, "out": args.out, "test_gate": scan_test_gate(body)})
+    sys.exit(EXIT_OK)
+
+
 # ============================================================================================
 # The CI diagnosis verdict (#283) — import-only, NO subcommand and NO decision code
 # ============================================================================================
@@ -3279,6 +3351,12 @@ def build_parser():
     p_rigor.add_argument("--ticked", type=int, nargs="*", default=[])
     p_rigor.add_argument("--out", required=True)
 
+    p_test_gate = sub.add_parser("test-gate-line")
+    p_test_gate.add_argument("body_file")
+    p_test_gate.add_argument("--outcome", required=True)
+    p_test_gate.add_argument("--head", required=True)
+    p_test_gate.add_argument("--out", required=True)
+
     return parser
 
 
@@ -3302,6 +3380,8 @@ def main(argv):
         run_security_coverage(args)
     elif args.subcommand == "rigor-line":
         run_rigor_line(args)
+    elif args.subcommand == "test-gate-line":
+        run_test_gate_line(args)
     else:  # pragma: no cover — argparse's own subparser choices already exclude this
         parser.print_usage(sys.stderr)
         sys.exit(EXIT_USAGE_ERROR)

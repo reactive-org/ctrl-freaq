@@ -3,8 +3,9 @@
 How the resolver's two pre-push test gates choose what to run (#244). They used to share one mechanism, the
 test-selection sub-agent; now each gate uses the one its diff calls for:
 
-- **§8** (the spine's pre-push verification gate, once per phase, before the review loop): the diff is the whole
-  branch, which on a re-entry session this conversation did not write. The test-selection sub-agent
+- **§8** (the spine's pre-push verification gate, once per phase): its static checks and selection finish before the
+  review loop, and the command it selects then runs while the loop's first `code-review` does
+  ([`test-overlap.md`](test-overlap.md), #301). The diff is the whole branch, which on a re-entry session this conversation did not write. The test-selection sub-agent
   ([`test-selection-sub-agent.md`](test-selection-sub-agent.md)) keeps the diff hunks and grep output out of the
   main context — which the resolver's context rule (`phase_review.py`, 65% / 90% of the auto-compact point) ends
   sessions on — and its context-blind read guards against the author narrowing its own change. It is dispatched
@@ -50,7 +51,7 @@ delegation, the `Tests red` card on escalation, and never the full canonical sui
    §8 dispatch and carries no `model` pin: it maps named tests to a command rather than selecting from a diff.
 
    With no static checks declared, the dispatch is the only call, and the gate goes straight to step 5's print
-   and run once the verdict is in.
+   and hand-over once the verdict is in.
 
    On a host that returns an `Agent` dispatch at once and delivers its verdict later as a completion notice,
    the two calls still run concurrently but do not return together: wait for that notice before step 5, and take
@@ -61,11 +62,11 @@ delegation, the `Tests red` card on escalation, and never the full canonical sui
    even when the fix looks unrelated. Fix the failure, then restart this procedure at step 1.
 4. **The checks passed** → run `tree-state` again (the same command) and keep its `tree` as T1.
 5. **Compare**, with the sub-agent's verdict in hand. With no static checks declared there is nothing to compare:
-   print its `RATIONALE:` verbatim and run its `COMMAND:`. Otherwise, T0 and T1 both non-null and equal → print the sub-agent's `RATIONALE:` verbatim, then run its
-   `COMMAND:` in the workspace (skip on `(none)`). Otherwise — a static check rewrote the tree after the
+   print its `RATIONALE:` verbatim and hand over its `COMMAND:` the same way. Otherwise, T0 and T1 both non-null and equal → print the sub-agent's `RATIONALE:` verbatim, then hand its
+   `COMMAND:` to [`test-overlap.md`](test-overlap.md), which commits and runs it (`(none)` included). Otherwise — a static check rewrote the tree after the
    sub-agent read it, or either reading is null — discard the verdict, dispatch the sub-agent once more alone
-   (the same `model: "sonnet"`, no check running), and act on that verdict, never the discarded one's late notice: print its `RATIONALE:`, run its
-   `COMMAND:`. A null never counts as a match: it costs one more dispatch, never an unguarded verdict.
+   (the same `model: "sonnet"`, no check running), and act on that verdict, never the discarded one's late notice: print its `RATIONALE:`, hand over
+   its `COMMAND:`. A null never counts as a match: it costs one more dispatch, never an unguarded verdict.
 
 ## §10.6 — main-conversation selection
 
@@ -74,7 +75,10 @@ The main conversation selects tests itself, with no sub-agent dispatch. That giv
 evaluator's canonical run is the backstop — the argument `retry-ladder.md` makes for run 2.
 
 **Inputs.** The round's starting HEAD — `git rev-parse HEAD` in the workspace before the first fix edit; commits
-wait for step 8, so it is the last committed, gate-verified state — and `facts.config.test_target_raw`.
+wait for step 8, so it is the last commit the gate has a **result** for: it passed, or its failures are named and
+this round's selection includes them — and `facts.config.test_target_raw`. In the round that fixes a failed §8 run,
+also the tests that run left failing (known pre-existing ones excepted): the union takes every one of them, whatever
+the diff selects, and the whole §8 command when a build error named no tests ([`test-overlap.md`](test-overlap.md) §5).
 
 **The diff.** `git diff <round-start-sha>` (the working tree, staged and unstaged — no `...HEAD`, which would come
 back empty) plus `git ls-files --others --exclude-standard` (new untracked files), both in the workspace. Read
@@ -118,7 +122,7 @@ Selection (§10.6, main conversation):
 COMMAND: <the command, or (none) — <why>>
 ```
 
-One line per suite naming the heuristic or checklist item that picked it, one per widening trigger, one 5a answer
+One line per suite naming the heuristic or checklist item that picked it (`failed at §8` for a carried failure), one per widening trigger, one 5a answer
 per changed source file, then the command. Then run it in the workspace (skip on `(none)`). The same rules as
 the sub-agent apply: zero tests only for an empty or pure-docs diff, and a code change you cannot narrow with
 confidence widens rather than running nothing.

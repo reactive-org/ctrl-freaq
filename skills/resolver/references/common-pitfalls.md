@@ -43,14 +43,18 @@ its §review-loop, its S6 DoD projection) that carry the same numbering v1 used,
 - **Don't silently fix unrelated pre-existing failures.** If the baseline reveals broken tests outside the
   scope of this issue, surface them — don't fold the fix in without telling the user. It scope-creeps the
   PR and obscures what your change actually did.
-- **Don't push code without running the §8 pre-push verification gate.** The test gate runs at §8 (before
-  the review loop starts) AND at §10.6 (after addressing review feedback), both ahead of the phase's one
+- **Don't push code without running the §8 pre-push verification gate.** The test gate runs at §8 (its
+  selection before the review loop, its tests beside the loop's first review, `test-overlap.md`) AND at §10.6 (after addressing review feedback), both ahead of the phase's one
   S5.2 push. Both are mandatory pre-push gates. On a
   clean first-pass review approval, §10.6 never fires — the §8 gate is the only test invocation that runs
-  before the push that opens (or updates) the PR. Skipping §8's tests on the assumption that "review will catch it" or "the
+  before the push, and the loop is not settled until its result is in. It is the push that opens (or updates) the PR. Skipping §8's tests on the assumption that "review will catch it" or "the
   evaluator will catch it" is a bug: the `code-review` skill is a code-quality reviewer that does not run tests,
   and the evaluator runs at PR-readiness time *after* the PR is already open with possibly-broken code on
   the branch.
+- **Don't edit or test while the §8 tests run.** They run in this worktree while the first review does
+  (`test-overlap.md` §3). A suite may load a file before or after an edit, so an edit makes the result
+  meaningless, and a second test run can contend for the same database or other shared state. Read, classify and plan
+  until the join, then edit. A stopped or unread run is never reported as passed, however green its log looks.
 - **Don't run the full unit + integration suite at the §8/§10.6 story gates.** Those gates run targeted
   tests; the full canonical suite runs in the evaluator (for epic-integration and labelled PRs) and on CI.
   Reproducing the full suite at a story gate defeats the targeted-tests strategy and re-imposes the
@@ -127,7 +131,8 @@ its §review-loop, its S6 DoD projection) that carry the same numbering v1 used,
   most wrappers support targeted single-suite runs (e.g. `xcodebuild -only-testing <Suite>`,
   `bin/rails test path/to/foo_test.rb`, `pytest tests/x.py::TestY`), which typically run in well under a
   minute. Reserve the §8 invocation (which legitimately includes integration tests via the test-selection
-  sub-agent's widening rules) for the once-before-push integration check. Treating every code change as
+  sub-agent's widening rules) for the once-before-push integration check, run after the build is done and
+  overlapped with the first review. Treating every code change as
   "make change → §8 → react" turns a 30-second feedback cycle into a 20-minute one and is the most direct
   cause of the small-fix spiral.
 - **Don't read only the PR diff.** PR comments and code review threads are where decisions actually got
@@ -196,7 +201,8 @@ its §review-loop, its S6 DoD projection) that carry the same numbering v1 used,
   commit** — the next beat is re-invoking `Skill(skill="code-review")` with S5.1's Invocation arguments, not
   a recap of what you fixed. (c) **After the cold-read sub-agent returns** — the next beat is a fix round on
   its findings, or S6 when it found nothing. Treat every one of these as a step inside S5.1, not the end of
-  it.
+  it. The one wait that is not a stop: with the §8 tests still running and no read-only work left, the turn may end
+  at the join, since the run's completion notice resumes it (`test-overlap.md` §3).
 - **Don't post review feedback on the issue.** Review feedback on a PR goes on the PR, not on the
   originating issue.
 - **Don't mis-route comments between issue and PR.** Problem questions go on the issue, solution questions

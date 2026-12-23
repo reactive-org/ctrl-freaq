@@ -331,6 +331,12 @@ is no intermediary agent between a skill and its scripts (v1's mechanical execut
 lived under `agents/`, was retired at S20 — its eight rules landed on the scripts and the router,
 per [architecture.md §7](docs/architecture.md)'s mapping table).
 
+- **The resolver's first review overlaps its pre-push tests** (#301,
+  `skills/resolver/references/test-overlap.md`, a main-loop procedure). The §8 gate's static checks and selection
+  block; the phase is committed; the selected command then runs in the background, owned by the main loop, while the
+  first `code-review` and other read-only work run. The **join** takes the result before the first worktree edit, any
+  other test run, the loop's end or S5.2's push. A no-background host and the Apple builder delegation keep the serial
+  order. The outcome is the PR body's script-written `Test gate:` line.
 - **The facts block.** `prep_<skill>.py` assembles the session's entire starting state in **one
   call** and emits it as the envelope payload ([prd.md §9.2](docs/prd.md)): repo, scratch dir, root
   SHA, target, the state `vector`, `suggested_playbook`, workspaces, pinned config, parsed DoD,
@@ -586,7 +592,11 @@ per [architecture.md §7](docs/architecture.md)'s mapping table).
   `review_threads.py flags` its one reader. And `scan_rigor` / `rigor_of_phase` (#198) — the PR body's `Rigor:`
   line (`Rigor: <level>[ · phase <N> <passes>…]`, `!` marking a pass on `full` rules; never raising), which
   `review_report.py` and `prep_evaluator`'s `facts.rigor_record` read — plus `rigor-line`, the resolver's S5.2
-  writer subcommand for it, always `ok`. And `scan_design_comparison` (#206) — the design comparison's
+  writer subcommand for it, always `ok`. And `scan_test_gate` (#301) — the PR body's `Test gate: <outcome> @ <40-hex
+  sha>` line under it (`TEST_GATE_OUTCOMES`; `TEST_GATE_SETTLED` the three a push may carry on a normal exit; never
+  raising, a line off the grammar is no line), which `prep_resolver`'s `build_test_gate` joins with own-account trust and
+  the workspace HEAD into `facts.test_gate` — `settles_head` false makes a pass that builds nothing run the §8 gate
+  first — plus `test-gate-line`, its S5.2 writer, run after `rigor-line`. And `scan_design_comparison` (#206) — the design comparison's
   `## Comparison` verdict (`` - `<state-id>` · match `` / `` - `<state-id>` · differs `` lines over
   `DESIGN_VERDICTS`, each `differs` followed since #241 by one indented `- <aspect> — <difference>` line per
   difference, the aspect one of `DESIGN_ASPECTS` (`flow` / `state` / `copy` / `layout`), each reported in
@@ -1078,6 +1088,8 @@ now the same rule everything else follows rather than an exception.
   finalisation proposes `apply` for anything in scope, true at head and clearly right (applying costs a
   fix round), the evaluator only for the ledger's "Apply criteria" (applying costs a session). Never
   restate the card's options outside it.
+- (`Rigor:` and `Test gate:`, the PR body's second and third lines, are the resolver's own: `review-level.md` §4 and
+  `test-overlap.md` §7 in `skills/resolver/references/`, not `_shared` contracts.)
 - `security-review.md` — the security pass's PR-body `## Security review` record (a `Reviewed:` SHA plus
   `SEC-<n>` entries, `open` / `fixed (commit <sha>)` / `dismissed`) and the one procedure both callers
   run: stage the cumulative diff, dispatch the sub-agent, match findings to entries, re-check at head. Only

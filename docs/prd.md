@@ -241,6 +241,16 @@ ground these are produced by implementation step S1. Lettered items are individu
     the push it replies in each thread that round addressed; it opens threads only at a highlighted
     phase's review (§5.4(f), #257), posted like the evaluator's (§5.5(e)), and never resolves or unresolves one
     ([`skills/_shared/review-threads.md`](../skills/_shared/review-threads.md)).
+    The loop's first `code-review` runs while the pre-push tests do (#301): the static checks and the test
+    selection still finish first, the phase's work is committed, and the selected tests then run in the
+    background while the session only reads. It takes their result before its first edit, any other test run,
+    the end of the loop or the push, so nothing is edited under a running suite and nothing is pushed untested,
+    bar a re-plan or abort exit, which pushes what is committed and says so. Test failures join the first fix
+    round as defects. A host that cannot run a command in the background, or a test command delegated to a build
+    sub-agent, keeps the tests ahead of the review. The PR body's script-written `Test gate:` line records the
+    outcome (passed, none selected, accepted by the operator, failed or unfinished) at the pushed commit, and a
+    later session that builds nothing runs the gate itself unless a settled line names exactly the commit it
+    starts from ([`skills/resolver/references/test-overlap.md`](../skills/resolver/references/test-overlap.md)).
     None of these PR-side records but `## Decided deviations` and `## Design departures` is a §7 frozen
     artifact: each is defined by its contract file.
   - (f) Multi-phase issues ship their phases onto one PR, one push per phase (plus the CI step's fix pushes on the

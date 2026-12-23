@@ -3938,6 +3938,139 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class TestOverlapTests(unittest.TestCase):
+    """#301: the first `code-review` runs while the §8 gate's selected tests do. `test-overlap.md` owns the
+    procedure; the spine and the other references point at it. Each assertion fails against the pre-#301 text."""
+
+    @staticmethod
+    def _flat(text):
+        return " ".join(text.split())
+
+    def _ref(self, name, start=None, end=None):
+        text = (REFERENCES_DIR / name).read_text(encoding="utf-8")
+        if start is not None:
+            text = text.split(start, 1)[1]
+            text = text.split(end, 1)[0] if end is not None else text
+        return self._flat(text)
+
+    def setUp(self):
+        self.spine = self._flat((PLAYBOOKS_DIR / SPINE).read_text(encoding="utf-8"))
+        self.overlap = self._ref("test-overlap.md")
+
+    def test_the_spine_orders_front_half_commit_run_review(self):
+        gate = self.spine.split("**§8 pre-push verification gate**", 1)[1].split("**Stage the PR", 1)[0]
+        steps = ["run the static checks", "**test-selection sub-agent**", "Then commit the phase's work",
+                 "start the selected tests as a background run", "the loop's first `code-review` runs while they do"]
+        found = [gate.index(step) for step in steps]
+        self.assertEqual(found, sorted(found))
+        self.assertIn("references/test-overlap.md", gate)
+        self.assertNotIn("the only test invocation before the loop starts", self.spine)
+
+    def test_the_cases_that_keep_todays_order(self):
+        when = self._ref("test-overlap.md", "## §1 When", "## §2")
+        self.assertIn("**The front half of the §8 gate always blocks**", when)
+        self.assertIn("**The host has no background-command option** → today's order", when)
+        self.assertIn("`apple-platform-build-tools:builder`** → today's order too", when)
+        self.assertIn("**The selection is `(none)`** → nothing starts", when)
+
+    def test_the_run_is_owned_by_the_main_loop_and_never_polled(self):
+        start = self._ref("test-overlap.md", "## §2 Start", "## §3")
+        for needle in ("`run_in_background: true`", "this **main loop** owns", "`<facts.scratch>/test-gate.log`",
+                       "Never poll the run", "**run 1**"):
+            self.assertIn(needle, start)
+
+    def test_what_may_and_may_not_run_meanwhile(self):
+        during = self._ref("test-overlap.md", "## §3 While the tests run", "## §4")
+        allowed, forbidden = during.split("**Not allowed:**", 1)
+        for needle in ("the first `code-review`", "classification", "the dismissal check", "the fix design", "the cold read"):
+            self.assertIn(needle, allowed)
+        for needle in ("a worktree edit", "a commit", "a defect injection or a throwaway probe", "any other test run",
+                       "a push"):
+            self.assertIn(needle, forbidden)
+
+    def test_the_join_points_and_the_no_result_retry(self):
+        join = self._ref("test-overlap.md", "## §4 The join", "## §5")
+        for needle in ("- the first worktree edit;", "- any other test run;", "- the loop being done", "- S5.2's push.",
+                       "once more on the same commit", "the ladder does not count this re-run",
+                       "A second no-result asks the `Tests red` card", "A build error is a failure"):
+            self.assertIn(needle, join)
+
+    def test_a_failed_run_joins_the_round_and_always_gets_a_review(self):
+        failed = self._ref("test-overlap.md", "## §5 A failed run", "## §6")
+        for needle in ("**The failures join the first fix round.**", "**Their fix always gets a review.**",
+                       "`steps.cold_read` at `final-once`", "**A first review with nothing to fix settles provisionally.**",
+                       "**still counts for the phase**", "share one fix round", "only after a final settle"):
+            self.assertIn(needle, failed)
+        for needle in ("take the join before that edit", "provisionally while the §8 run is out",
+                       "it may run before the join, and still counts for the phase"):
+            self.assertIn(needle, self.spine)
+        self.assertIn("a loop settled only provisionally", self._ref("finalisation.md"))
+
+    def test_stopping_is_by_task_id(self):
+        stopping = self._ref("test-overlap.md", "## §6 Stopping", "## §7")
+        for needle in ("the host's own stop for its task id", "reported ended before going on",
+                       "Never stop by process name", "never a run this session did not start"):
+            self.assertIn(needle, stopping)
+
+    def test_the_outcomes_are_the_scripts_and_in_precedence_order(self):
+        import parse
+        record = (REFERENCES_DIR / "test-overlap.md").read_text(encoding="utf-8").split("## §7 The record", 1)[1]
+        listed = re.findall(r"^\d\. `([a-z-]+)` — ", record, re.M)
+        self.assertEqual(listed, ["unfinished", "failed", "accepted", "passed", "none-selected"])
+        self.assertEqual(sorted(listed), sorted(parse.TEST_GATE_OUTCOMES))
+        flat = self._flat(record)
+        settled = ", ".join("`%s`" % o for o in parse.TEST_GATE_SETTLED[:-1]) + " and `%s`" % parse.TEST_GATE_SETTLED[-1]
+        self.assertIn(settled + " are **settled**", flat)
+        self.assertIn("a red or a second no-result the operator accepted", flat)
+        self.assertIn("**A no-result whose re-run gives a verdict takes that verdict.**", flat)
+        self.assertIn("scripts/parse.py test-gate-line", flat)
+
+    def test_the_retry_ladder_continues_one_visit(self):
+        ladder = self._ref("retry-ladder.md")
+        self.assertIn("a §8 run in the background is **run 1**", ladder)
+        visit = self._ref("retry-ladder.md", "**A visit that began as a background run**", "The narrowing at run 2")
+        self.assertIn("**Run 2** is that round's §10.6 gate: every test that failed in run 1", visit)
+        self.assertIn("**plus** what the round's own diff selects", visit)
+        self.assertIn("**Run 3** is §10.6 main-conversation selection over the round's diff plus run 1's failed tests", visit)
+        self.assertIn("never the §8 sub-agent", visit)
+        self.assertIn("continues the §8 visit at run 2", ladder)
+
+    def test_the_restated_premise_and_the_failed_tests_rerun(self):
+        step = self._ref("review-fix-round.md", "7. **Run the §10.6", "8. **Commit.")
+        section = self._ref("pre-push-test-selection.md", "## §10.6")
+        for text in (step, section):
+            self.assertIn("the last commit the gate has a **result** for", text)
+        self.assertIn("re-runs every test that failed", step)
+        self.assertIn("the tests that run left failing", section)
+        for path in SKILL_DIR.rglob("*.md"):
+            self.assertNotIn("gate-verified", self._flat(path.read_text(encoding="utf-8")), path.name)
+
+    def test_a_pass_that_builds_nothing_owes_the_gate(self):
+        key = "`facts.test_gate.settles_head`"
+        self.assertIn(key, self._ref("test-overlap.md", "**The owed gate.**", "## §2"))
+        self.assertIn(key, self._ref("phase-continuation.md", "### 4.1", "### 4.2"))
+        self.assertIn(key, self._ref("phase-continuation.md", "### 4.3", "### 4.4"))
+        self.assertIn(key, self.spine.split("**Revision run**", 1)[1].split("## S5", 1)[0])
+
+    def test_the_wrap_up_stops_the_run_and_a_change_request_waits(self):
+        wrap = self._ref("phase-continuation.md", "**90% wrap-up**", "### 4.3")
+        self.assertIn("A §8 test run still out is stopped first", wrap)
+        self.assertIn("waits for the join", self._ref("phase-continuation.md", "### 4.4", "### The `## Session"))
+
+    def test_s52_pushes_only_on_a_settled_gate_or_a_terminating_answer(self):
+        s52 = self.spine.split("### S5.2", 1)[1].split("## S6", 1)[0]
+        self.assertIn("**It pushes only on a settled test gate** — `passed`, `none-selected`, or `accepted`", s52)
+        self.assertIn("or on a terminating answer, whose outcome may be `failed` or `unfinished`", s52)
+        self.assertLess(s52.index("`parse.py rigor-line`"), s52.index("`parse.py test-gate-line`"))
+
+    def test_the_reviewer_is_told_not_to_edit_or_test(self):
+        invocation = self.spine.split("**Invocation.**", 1)[1].split("**Tiers and progress.**", 1)[0]
+        sentence = re.search(r'"(Review by reading only: [^"]+)"', invocation).group(1)
+        self.assertIn("do not run its tests", sentence)
+        # A bare flag token would be read by `code-review` as its own option.
+        self.assertNotRegex(sentence, r"(^|\s)--\w")
+
+
 class RetiredReviewCardTokenTests(unittest.TestCase):
     """#257: the `Review` card and its stop retired with every artifact that encoded them. No skill under `skills/`
     names its continue answer, the `review owed:` milestone line or the provisional handoff line it carried."""

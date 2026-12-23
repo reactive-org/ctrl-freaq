@@ -15,7 +15,8 @@ session.
 
 ## 1. When it runs
 
-- **The exit.** S5.1 exited on a settle, a `budget` exit (the round limit a set `steps.review_rounds` sets ran
+- **The exit.** S5.1 exited on a settle (a final one: a loop settled only provisionally, its §8 tests still running,
+  has not exited, [`test-overlap.md`](test-overlap.md) §5), a `budget` exit (the round limit a set `steps.review_rounds` sets ran
   out — the spine's S5.1 "Limit"; finalisation still runs) or an **Accept current**. A terminating guard-rail answer
   (**Re-plan**, **Restructure**, **Abort**, **Abort loop**) skips it: the run is not handing the PR
   forward.

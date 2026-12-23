@@ -695,6 +695,9 @@ def _absent_pr_extras():
         "out_of_plan": dict(parse.absent_out_of_plan(), reasons_trusted=False),
         # #241: no PR, so no departure; a fresh first phase's `explain --trusted` is `true` (its own create-pr).
         "design_departures": dict(parse.absent_design_departures(), trusted=False, body_path=None),
+        # The `Test gate:` line's scan and whose PR it is on, for `build_test_gate` (#301); never emitted.
+        "test_gate_scan": None,
+        "own_pr": False,
         "review_at_head": False,
         "resume": _absent_resume(),
         # The trusted list `resume` staged, carried in memory for `build_interrupted`; never emitted.
@@ -736,6 +739,26 @@ def _stage_resume(comments, path):
             skipped += 1
     Path(path).write_text(json.dumps(kept, ensure_ascii=False, indent=1), encoding="utf-8")
     return {"present": True, "comments_path": str(path), "trusted": len(kept), "skipped": skipped}, kept
+
+
+def build_test_gate(scan, own_pr, head_sha):
+    """`facts.test_gate` (#301, `skills/resolver/references/test-overlap.md` §7): what the PR body's `Test gate:` line
+    says of the workspace's commits. `scan` is `parse.scan_test_gate`'s result, `own_pr` whether this account opened
+    the PR (the `## Polish` ledger's rule: anyone who can edit another account's body could have typed the line), and
+    `head_sha` the asserted workspace HEAD.
+
+    `settles_head` is the one key a gate decision reads: true only for a trusted, settled outcome at exactly that HEAD,
+    so every other case (no line, an older SHA, `failed`, `unfinished`) means "run the gate". With no `head_sha`
+    (`--refresh`) nothing can be settled, and the value is the empty one. Never raises."""
+    if not head_sha or not scan:
+        return {"outcome": None, "sha": None, "trusted": False, "settles_head": False}
+    trusted = bool(own_pr)
+    return {
+        "outcome": scan["outcome"],
+        "sha": scan["sha"],
+        "trusted": trusted,
+        "settles_head": trusted and scan["outcome"] in parse.TEST_GATE_SETTLED and scan["sha"] == head_sha,
+    }
 
 
 def _absent_revision():
@@ -1021,6 +1044,10 @@ def _build_tracker(prior_pr_fact, phases, repo, scratch_dir=None, cwd=None, curr
         # keeps: what `explain --trusted` reads at a build-check phase review, on the same terms as the records above.
         # `body_path` is null: the resolver's `explain` reads the body its own S5.2 posted, never this fetched one.
         "design_departures": dict(parse.scan_design_departures(pr_body), trusted=own_pr, body_path=None),
+        # The `Test gate:` line (#301), a settled gate only on this account's PR and at the asserted HEAD, which
+        # this fetch does not know: `build_test_gate` joins the three.
+        "test_gate_scan": parse.scan_test_gate(pr_body),
+        "own_pr": own_pr,
         # A soft-reject flips the PR back to draft; the evaluator's self-approval downgrade (an
         # APPROVE posted as a COMMENTED review on a self-authored PR) leaves it ready. The draft
         # flag is what tells the two apart — the review objects look the same.
@@ -1818,6 +1845,13 @@ def build_facts(issue_number, repo, root=".", scratch_dir=None, refresh=False, c
             current_user=current_user_login,
             branch=work_workspace_envelope["branch"] if work_workspace_envelope is not None else None,
         ),
+        # What the PR body's `Test gate:` line says of this HEAD (#301); null on an epic target, a gated row and a
+        # comment-only one, the empty value in fresh mode and on --refresh.
+        "test_gate": build_test_gate(
+            pr_extras["test_gate_scan"],
+            pr_extras["own_pr"],
+            work_workspace_envelope["sha"] if work_workspace_envelope is not None else None,
+        ) if _builds_phases(issue_type, mode, comment_only) else None,
         # The review threads and trusted conversation of the PR this run pushes to (#145): the
         # continued PR, or an epic target's open integration PR; `{present: false}` when there is
         # none, and on --refresh.

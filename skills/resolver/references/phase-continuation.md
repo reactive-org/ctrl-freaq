@@ -409,7 +409,8 @@ its notes as `reply_reason`), or chat notes named `<P>` (§4.4). It never stops 
    input ([`review-fix-round.md`](review-fix-round.md) "Resume hint").
 4. **A change that contradicts a locked plan decision** (`## Architecture decisions`, a `[user decision …]`)
    is the existing **Re-plan** re-route to the planner, quoting the decision.
-5. **Otherwise** S5.1 runs at `<P>`'s declared review level, at the phase-delta scope of the round itself — base = the
+5. **Otherwise**, first run the §8 gate when `facts.test_gate.settles_head` is false (the owed gate,
+   [`test-overlap.md`](test-overlap.md) §1): the round builds nothing, so nothing else tests the head it starts from. Then S5.1 runs at `<P>`'s declared review level, at the phase-delta scope of the round itself — base = the
    pushed head the round starts from, this pass's `facts.workspace.upstream_sha`, never `<P>`'s entry SHA (it now spans
    later phases' code) and never `facts.tracker.last_shipped` — with iteration 1's input the change set. The same base
    is the loop-entry `assess` range (`--phase <P> --since <base>`, [`review-level.md`](review-level.md) §2) and the
@@ -473,7 +474,9 @@ What each reading decides:
 - **No-usage path** — no milestone ends a session on usage: phases run as §2 decides, a highlight continuing as
   `continue` does.
 
-**90% wrap-up** — on a `wrap` reading mid-phase, stop without completing the phase:
+**90% wrap-up** — on a `wrap` reading mid-phase, stop without completing the phase. A §8 test run still out is stopped
+first ([`test-overlap.md`](test-overlap.md) §6), and `<where it stopped>` then says the tests did not finish; one that
+ended red says they failed:
 
 1. Commit every uncommitted edit locally — `wip: phase <N> interrupted at <share>%` — and never push.
 2. Append to `<facts.scratch>/loop-comment.md` (open it with the marker and the `## Review loop — phase <N>`
@@ -521,7 +524,9 @@ The next session's prep reports the record as `facts.interrupted`, and its first
 
 A session whose prep reports `facts.interrupted.active` resumes that phase first (spine S4: it overrides the
 tracker cursor and `facts.phase_changes`). Read the fact from the pass's **full** prep: a `--refresh` prep has no workspace, so it cannot
-retire a record by its closed PR or report `head_contains`.
+retire a record by its closed PR or report `head_contains`. A wrap-up pushes nothing and records no gate outcome, so
+every kind below runs the §8 gate before S5.1: a build always does, and the kinds that build nothing (a revision run, a
+changes round, a CI fix) do unless `facts.test_gate.settles_head` is true ([`test-overlap.md`](test-overlap.md) §1).
 
 - `kind: build` and `facts.revision.active` — the phase already shipped (every phase ticked, or a single-phase
   issue whose PR is open: spine S4's revision-run test), whatever `head_contains` says: the wrap-up landed in a revision run, which builds no phase → resume that revision run (spine S4 "Revision run"): nothing to build,
@@ -557,7 +562,8 @@ only a completed pass's S5.2 pushes past a wrap-up, so that head records the wor
 The operator may write in this chat (or, in a coordinator-started session, have a message relayed) while a phase
 builds. Act on it once the **current fix round finishes and commits** — or, before the loop starts, once the phase's
 build is committed — never by abandoning work in flight. A question is answered then and changes nothing; a change
-request becomes changes-required notes:
+request becomes changes-required notes. A change request also waits for the join while the §8 tests run
+([`test-overlap.md`](test-overlap.md) §4), since acting on it edits the worktree:
 
 - **On the current phase**, or naming no phase → the next S5.1 round's input, the way a finding is, classified by the
   rubric like any item ([`review-fix-round.md`](review-fix-round.md)); a loop that has settled re-opens on it as
