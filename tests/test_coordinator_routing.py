@@ -472,7 +472,7 @@ class MergerSessionTests(unittest.TestCase):
                       "offered once at least one of those entries has no unmet edge", epic)
         self.assertIn("offer `/ctrl-freaq:merger #<its pr.number>` from `routes.merger` instead, whose card names each "
                       "story that PR jumps", epic)
-        self.assertIn("One merger runs on the branch at a time, and none while a merge GitHub took is unconfirmed (spine §6), "
+        self.assertIn("One merger runs on the branch at a time, and none while GitHub may still make a merge it took (spine §6), "
                       "so offer one: a merged PR to finish first (spine §4), then "
                       "the branch, then a settled PR.", epic)
         self.assertIn("entries that name the same command as one start", self.spine)
@@ -527,11 +527,16 @@ class MergerSessionTests(unittest.TestCase):
 
     def test_a_merge_github_only_queued_is_waited_for(self):
         # Another run would push to, or send back, a PR GitHub is about to merge.
-        self.assertIn("**GitHub took the merge but has not made it, or nobody could confirm it** → a `Your step` card: "
-                      "`Done` once GitHub shows the PR merged", self.merger)
-        self.assertIn("never the merger before that", self.merger)
+        self.assertIn("**GitHub took the merge but has not made it, or nobody could confirm it** → a `Your step` card, the "
+                      "PR linked: `Done` once GitHub shows the PR merged", self.merger)
+        self.assertIn("Never the merger before `Done` while prep still reads the PR open and approved", self.merger)
+        # GitHub's queue can drop a merge, and prep reads a dropped one like a queued one: only the answer tells them apart.
+        self.assertIn("or shows it open and out of its merge queue, which means GitHub gave the merge up", self.merger)
+        self.assertIn("still open and approved, say GitHub dropped the merge and offer the merger again", self.merger)
+        self.assertIn("ask again on the next turn that would offer that merger", self.merger)
         # The branch form's queue would take the unconfirmed PR in, so it waits too, whoever else is ready (#290).
-        self.assertIn("On an epic's branch that holds the branch's one start too, whatever other story is ready", self.merger)
+        self.assertIn("On an epic's branch that holds the branch's one start too, whatever other story is ready, and ends "
+                      "with it", self.merger)
         stopped = self.merger[self.merger.index("stopped for another reason"):]
         self.assertNotIn("queued", stopped[:stopped.index(")")])
 

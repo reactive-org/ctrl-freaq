@@ -30,7 +30,7 @@ Prep derives every arrow; this is for telling the operator where the run is, nev
   start, offered once at least one of those entries has no unmet edge: the merger takes the rest in the plan's order, each only after the stories
   its edges name. An entry whose every unmet edge has a `condition` you settled as not holding is one it would still hold: offer
   `/ctrl-freaq:merger #<its pr.number>` from `routes.merger` instead, whose card names each story that PR jumps. An approved story with no worktree opens first.
-  One merger runs on the branch at a time, and none while a merge GitHub took is unconfirmed (spine §6), so offer one: a merged PR to finish first (spine §4), then the branch, then a settled PR.
+  One merger runs on the branch at a time, and none while GitHub may still make a merge it took (spine §6), so offer one: a merged PR to finish first (spine §4), then the branch, then a settled PR.
 - **The sync.** A story merge leaves the epic worktree behind (`next.sync_first`). The sync is
   fast-forward only, runs only as part of the go-ahead that names it, never while a planner this run
   started grounds there, and refuses dirty, ahead or diverged state with a card.
