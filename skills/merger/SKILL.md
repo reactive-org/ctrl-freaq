@@ -15,7 +15,8 @@ with a plain summary, not a `## Handoff`. **Progress updates** ([`voice.md`](../
 Run it from the project root: it works in several PRs' worktrees, so it runs inside none of them. The repo is this
 checkout's (`gh repo view --json nameWithOwner -q '.nameWithOwner'`). Pass the PR numbers the operator named, in
 their order, as bare digits; with none named, pass none. An argument that is no PR number is the branch: pass it as
-`--target`. One call:
+`--target`, once you have looked at it. Git allows `$(…)` and backticks in a branch name, and the shell runs them before the script can refuse
+them, so one holding anything but ASCII letters, digits, `.`, `_`, `/` and `-` goes on no command line: run nothing, and say that a person merges into that branch. One call:
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/scripts/prep_merger.py <owner/repo> [<PR>…] [--target <target>] [--token <lock.token> | --take-over <holder token>]

@@ -382,7 +382,7 @@ def _no_gates():
     return {"set": None, "start": None, "build": None, "merge": None}
 
 
-def concurrency_facts(plan_text, story_numbers, shipped, closed=()):
+def concurrency_facts(plan_text, story_numbers, shipped, closed=(), merged_pr=lambda story: None):
     """The epic plan's concurrency declaration, as ``(epic_level, per_story, attention)``.
 
     ``epic_level`` is the reader's own ``source`` / ``fallback_reason`` / ``sets`` / ``malformed``
@@ -400,7 +400,9 @@ def concurrency_facts(plan_text, story_numbers, shipped, closed=()):
     hold with no merge coming — its ``waits_on`` story outside the story set, or closed but not
     shipped in the log (closed as deferred, or its entry duplicated), which holds the waiter until
     the log records it or the epic plan is revised; a conditional edge's line also names its
-    condition, which the coordinator may settle as not holding. ``Condition`` text is
+    condition, which the coordinator may settle as not holding. ``merged_pr`` gives the number of a closed story's own
+    merged PR, or ``None``, asked only for one an open story is held by: the merger run on it writes the record (#290).
+    ``Condition`` text is
     passed through, never evaluated: there is no startable verdict here, and the coordinator judges
     what to offer from the edges."""
     if plan_text is None:
@@ -421,7 +423,8 @@ def concurrency_facts(plan_text, story_numbers, shipped, closed=()):
             if number in closed:
                 continue
             attention.append("story #%s is not in the epic plan's `## Story breakdown` — it has no gates and "
-                             "is offered no start until the epic plan is revised" % number)
+                             "is offered no start until the epic plan is revised, but the merger's once its PR is "
+                             "approved" % number)
             continue
         facts = {"set": entry["set"]}
         for gate in concurrency.GATES:
@@ -435,9 +438,11 @@ def concurrency_facts(plan_text, story_numbers, shipped, closed=()):
                     if merged is None:
                         why = "which is not one of the epic's stories — that edge's merged state is unknown"
                     else:
-                        why = ("which is closed but not shipped in the delivery log — the edge holds until the "
-                               "log records it, which %s does if its PR merged, or, for a story that was dropped, until "
-                               "the epic plan is revised" % _command("merger", "#<its PR>"))
+                        recorder = merged_pr(waits_on)
+                        why = "which is closed but not shipped in the delivery log — the edge holds until " + (
+                            "the log records it or the epic plan is revised" if recorder is None else
+                            "the log records it: its PR #%s merged, and %s writes the record"
+                            % (recorder, _command("merger", "#%s" % recorder)))
                     if edge["condition"]:
                         # A conditional edge is also released once the coordinator settles its condition
                         # as not holding (epic.md §2) — the line must not say the plan is the only way out.
@@ -554,9 +559,9 @@ class _Gatherer:
             self._cache[key] = value
         return self._cache[key]
 
-    def closed_prs(self, number):
-        return self._memo(("closed", number),
-                          lambda: branching.search_closed_prs(self.repo, number, cwd=self.cwd))
+    def closed_prs(self, number, fatal=True):
+        return self._memo(("closed", number, fatal),
+                          lambda: branching.search_closed_prs(self.repo, number, cwd=self.cwd, fatal=fatal))
 
     def pr_facts(self, pr_number):
         def fetch():
@@ -860,7 +865,7 @@ def gather_state(g, issue_number):
             return None, decision
         state["unit"] = unit
         state["parent_epic"] = parent
-        _unit_attention(unit, attention, story=bool(parent))
+        _unit_attention(g, unit, attention, parent and parent["number"])
         return state, None
 
     number = state["target"]["number"]
@@ -896,7 +901,8 @@ def gather_state(g, issue_number):
     state["epic"] = epic
     epic["concurrency"], state["story_concurrency"], lines = concurrency_facts(
         _plan_text(envelope), [s["number"] for s in stories], epic["shipped"],
-        closed=[s["number"] for s in stories if s["closed"]])
+        closed=[s["number"] for s in stories if s["closed"]],
+        merged_pr=lambda story: None if story in log["duplicated_stories"] else _merged_pr(g, story, number))
     attention.extend(lines)
     tip = _epic_tip(g, worktree, epic_branch)
     open_stories = [s for s in stories if not s["closed"]]
@@ -920,7 +926,7 @@ def gather_state(g, issue_number):
             attention.append("story #%s could not be read (%s: %s) — its entry is gated on that decision"
                              % (n, decision.get("code"), decision.get("summary")))
         elif record["unit"] is not None:
-            _unit_attention(record["unit"], attention, story=True)
+            _unit_attention(g, record["unit"], attention, number)
         story_units[n] = record
     state["story_units"] = story_units
     if not open_stories:
@@ -964,16 +970,36 @@ def _parent_epic_facts(root, parent_facts, branches):
             "branch": branch, "worktree": worktree, "behind": _behind(worktree) if worktree else False}
 
 
-def _unit_attention(unit, attention, story=False):
-    """A merged PR whose issue is still open. For a ``story`` the merger's finish is missing (#290): it records the story
-    in the epic's delivery log, then closes it, and closing it by hand alone would leave the stories behind it held. No
-    merger run closes any other issue: GitHub does, once the change reaches the default branch."""
+def _into_epic(g, pr_number, epic_number):
+    """Whether PR ``pr_number`` is into epic ``epic_number``'s branch, the only place a merger run records a story. A PR
+    that needs a sign-in to read counts as one: the run it is sent to says so itself."""
+    facts, decision = g.pr_facts(pr_number)
+    match = None if decision else branching.EPIC_BRANCH_NAME_RE.match(facts["baseRefName"])
+    return decision is not None or bool(match) and int(match.group(1)) == epic_number
+
+
+def _merged_pr(g, story, epic_number):
+    """The number of ``story``'s own PR that merged into epic ``epic_number``'s branch, or ``None``, a failed search
+    included: this only names a command in an attention line, so it never stops the run."""
+    prs = g.closed_prs(story, fatal=False)[0] or []
+    merged = [pr["number"] for pr in branching.prior_prs_for_issue(prs, story) if pr.get("mergedAt")]
+    return next((number for number in sorted(merged, reverse=True) if _into_epic(g, number, epic_number)), None)
+
+
+def _unit_attention(g, unit, attention, epic_number=None):
+    """A merged PR whose issue is still open. For a story of epic ``epic_number`` the merger's finish is missing (#290):
+    it records the story in the epic's delivery log, then closes it, and closing it by hand alone would leave the stories
+    behind it held. It records none for a PR into another branch. No merger run closes any other issue: GitHub does, once
+    the change reaches the default branch."""
     pr = unit.get("pr") or {}
     if not pr.get("merged") or unit.get("closed"):
         return
     line = "PR #%s merged but #%s is still open — " % (pr["number"], unit["number"])
     command = _command("merger", "#%s" % pr["number"])
-    if story:
+    if epic_number is not None and not _into_epic(g, pr["number"], epic_number):
+        line += ("it merged outside epic #%s's branch, so no merger run records the story: record and close it by hand, or "
+                 "the stories that wait for it stay held" % epic_number)
+    elif epic_number is not None:
         line += ("%s finishes it: it records the story in the epic's delivery log, then closes it. Do both by hand only "
                  "when that run's summary says the PR's author is not trusted; closing it alone leaves the stories that "
                  "wait for it held" % command)
@@ -1318,9 +1344,7 @@ def build(issue_number, repo, root=".", scratch_dir=None, open_issue=None,
         # first-run card's trigger and the target's own `rigor:*` labels — `rigor.offer`, so no prompt
         # compares levels.
         "rigor_offer": _rigor_offer(rigor_fact, derived["stage"], target["type"],
-                                    approved=bool(((state.get("unit") or {}).get("pr")
-                                                   or (state.get("epic") or {}).get("integration")
-                                                   or {}).get("approved"))),
+                                    approved=_any_approved(state)),
         "attention": attention,
     }
     gate = (payload["unit"] or {}).get("gate") or ((state.get("epic") or {}).get("integration") or {}).get("gate")
@@ -1329,6 +1353,15 @@ def build(issue_number, repo, root=".", scratch_dir=None, open_issue=None,
     if action is not None:
         payload["action"] = action
     return payload, g.notices, None
+
+
+def _any_approved(state):
+    """Whether a stricter `rigor:*` label written now would cost an approval that stands: the unit's PR's, the epic's
+    integration PR's, or any story PR's, since every story inherits its epic's label (#290)."""
+    epic = state.get("epic") or {}
+    prs = [(state.get("unit") or {}).get("pr"), epic.get("integration")]
+    prs += [entry.get("pr") for entry in epic.get("stories") or []]
+    return any((pr or {}).get("approved") for pr in prs)
 
 
 def _no_sync_target(issue_number):

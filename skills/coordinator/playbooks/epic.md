@@ -22,12 +22,12 @@ Prep derives every arrow; this is for telling the operator where the run is, nev
   (`needs-workspace` naming the story) and `resolving` start; `merge`, its merger, never its evaluator;
   each later step needs the earlier gates too (a `needs-workspace` naming the epic is planning, held
   by `start` only). An edge holds until `merged` unless you settle its `condition` as not holding;
-  one you can't settle holds, and a `None` gate offers no start. A `serial-fallback`
+  one you can't settle holds, and a `None` gate offers no start but the merger's. A `serial-fallback`
   `epic.concurrency.source` is said once (`fallback_reason`, `malformed`'s reasons); the stories then
   run in `## Story breakdown` order. Several stories' evaluators run at once: an evaluation moves no
   branch, so none waits for another or for a running merger. A ready story PR whose base moved is `pr-ready` too (`next.base_moved`): its evaluator brings the epic tip in itself (#255).
 - **One merger for the epic's branch** (#290). Every approved story's `next` is the same `/ctrl-freaq:merger <epic branch>`, so it is one
-  start, offered once at least one of those entries has no unmet edge: the merger takes the rest in the plan's order, each only after the stories
+  start, offered once at least one of those entries has no unmet edge (one the plan does not list has none): the merger takes the rest in the plan's order, each only after the stories
   its edges name. An entry whose every unmet edge has a `condition` you settled as not holding is one it would still hold: offer
   `/ctrl-freaq:merger #<its pr.number>` from `routes.merger` instead, whose card names each story that PR jumps. An approved story with no worktree opens first.
   One merger runs on the branch at a time, and none while GitHub may still make a merge it took (spine §6), so offer one: a merged PR to finish first (spine §4), then the branch, then a settled PR.

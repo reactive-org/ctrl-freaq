@@ -720,13 +720,22 @@ class GatherStateDeliveryLogTrustTests(unittest.TestCase):
 
 
 class _StubGatherer:
-    def __init__(self, decisions):
+    def __init__(self, decisions, bases=None, closed=None):
         self.root = ROOT
+        self.bases = bases or {}  # a PR's base branch, the epic's by default
+        self.closed = closed or {}
         self.decisions = decisions
         self.notices = []
 
     def _memo(self, _key, fetch):
         return fetch()
+
+    def pr_facts(self, number):
+        return {"baseRefName": self.bases.get(number, "epic/150-inbox")}, None
+
+    def closed_prs(self, number, fatal=True):
+        assert not fatal, "an attention line never stops the run"
+        return self.closed.get(number, []), None
 
     def issue(self, number):
         number = int(number)
@@ -745,7 +754,7 @@ class GatherStoryUnitsTests(unittest.TestCase):
                {"number": 152, "title": "b", "closed": False, "worktree": None},
                {"number": 153, "title": "c", "closed": False, "worktree": None}]
 
-    def _gather(self, decisions=None, refused=(), units=None):
+    def _gather(self, decisions=None, refused=(), units=None, bases=None):
         refusals = {n: {"reason": pc.REFUSAL_OQ_BLOCKED, "issue": n, "context": {}} for n in refused}
         units = units or {}
         patches = [
@@ -762,7 +771,7 @@ class GatherStoryUnitsTests(unittest.TestCase):
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
-        return pc.gather_state(_StubGatherer(decisions or {}), 150)
+        return pc.gather_state(_StubGatherer(decisions or {}, bases), 150)
 
     def test_a_storys_decision_gates_only_its_entry(self):
         decision = {"code": "MARKER_AMBIGUOUS", "summary": "dup", "context": {}, "options": []}
@@ -795,13 +804,35 @@ class GatherStoryUnitsTests(unittest.TestCase):
     def test_a_merged_pr_on_an_open_issue_outside_an_epic_promises_no_record(self):
         lines = []
         merged = _unit(100, pr={"number": 7, "draft": False, "merged": True})
-        pc._unit_attention(merged, lines)
+        pc._unit_attention(_StubGatherer({}), merged, lines)
         self.assertEqual(len(lines), 1)
         self.assertIn("PR #7 merged but #100 is still open — /ctrl-freaq:merger #7 finishes what the merge owes", lines[0])
         self.assertNotIn("delivery log", lines[0])
         for quiet in (dict(merged, closed=True), _unit(100), _unit(100, pr={"number": 7, "merged": False})):
-            pc._unit_attention(quiet, lines, story=True)
+            pc._unit_attention(_StubGatherer({}), quiet, lines, 150)
         self.assertEqual(len(lines), 1)
+
+    def test_a_story_merged_outside_its_epics_branch_is_promised_no_record(self):
+        merged = _unit(153, pr={"number": 163, "draft": False, "merged": True})
+        for base in ("main", "epic/151-other"):
+            state, _err = self._gather(units={153: merged}, bases={163: base})
+            line = next(line for line in state["attention"] if line.startswith("PR #163 merged"))
+            self.assertIn("it merged outside epic #150's branch, so no merger run records the story", line)
+            self.assertNotIn("/ctrl-freaq:merger", line)
+
+    def test_a_closed_storys_own_merged_pr_is_the_one_that_records_it(self):
+        def pr(number, branch="151-fix", merged_at="2026-12-01T00:00:00Z"):
+            return {"number": number, "headRefName": branch, "mergedAt": merged_at, "closingIssuesReferences": [],
+                    "state": "MERGED" if merged_at else "CLOSED"}
+
+        def found(*prs, **bases):
+            return pc._merged_pr(_StubGatherer({}, {int(k[1:]): v for k, v in bases.items()}, {151: list(prs)}), 151, 150)
+
+        self.assertEqual(found(pr(160), pr(161), pr(162, merged_at=None), pr(170, "152-other")), 161)
+        self.assertEqual(found(pr(160), pr(161), p161="main"), 160)
+        self.assertIsNone(found(pr(170, "152-other")))
+        self.assertIsNone(found())
+        self.assertIsNone(pc._merged_pr(_StubGatherer({}, closed={151: None}), 151, 150))  # the search failed
 
     def test_a_direct_run_on_a_merged_story_names_the_record_too(self):
         merged = _unit(153, pr={"number": 163, "draft": False, "merged": True})
@@ -827,6 +858,20 @@ class GatherStoryUnitsTests(unittest.TestCase):
         self.assertIsNone(state["epic"]["concurrency"])
         self.assertEqual(state["story_concurrency"][152],
                          {"set": None, "start": None, "build": None, "merge": None})
+
+
+class AnyApprovedTests(unittest.TestCase):
+    def test_a_storys_approval_counts_like_the_targets_own(self):
+        # A stricter label on the epic is inherited by every story, and costs an approval that stands (#290).
+        def epic(*approved, integration=None):
+            return {"epic": {"stories": [{"pr": None}] + [{"pr": {"approved": a}} for a in approved],
+                             "integration": integration}}
+
+        self.assertFalse(pc._any_approved(epic(False)))
+        self.assertTrue(pc._any_approved(epic(False, True)))
+        self.assertTrue(pc._any_approved(epic(integration={"approved": True})))
+        self.assertTrue(pc._any_approved({"unit": {"pr": {"approved": True}}, "epic": None}))
+        self.assertFalse(pc._any_approved({"unit": {"pr": None}, "epic": None}))
 
 
 class ConcurrencyFactsTests(unittest.TestCase):
@@ -910,12 +955,15 @@ class ConcurrencyFactsTests(unittest.TestCase):
         self.assertFalse(per_story[202]["build"][0]["merged"])
         self.assertEqual(sorted(line for line in attention if "#201" in line),
                          ["story #202's `build` gate waits on #201, which is closed but not shipped in the "
-                          "delivery log — the edge holds until the log records it, which /ctrl-freaq:merger #<its PR> does if "
-                          "its PR merged, or, for a story that was dropped, until the epic plan is revised; "
+                          "delivery log — the edge holds until the log records it or the epic plan is revised; "
                           "settling its condition as not holding releases it: #202 edits the layout",
                           "story #203's `start` gate waits on #201, which is closed but not shipped in the "
-                          "delivery log — the edge holds until the log records it, which /ctrl-freaq:merger #<its PR> does if "
-                          "its PR merged, or, for a story that was dropped, until the epic plan is revised"])
+                          "delivery log — the edge holds until the log records it or the epic plan is revised"])
+        # Its own PR merged: the merger run on that PR is what writes the record (#290).
+        _level, _per, attention = pc.concurrency_facts(self.DECLARED, [201, 202, 203], [], closed=[201],
+                                                       merged_pr={201: 211}.get)
+        self.assertIn("the edge holds until the log records it: its PR #211 merged, and /ctrl-freaq:merger #211 writes the "
+                      "record", attention[0])
         _level, _per, attention = pc.concurrency_facts(self.DECLARED, [201, 202, 203], [201], closed=[201])
         self.assertEqual(attention, [], "a shipped story's edges are merged, never held")
         _level, _per, attention = pc.concurrency_facts(self.DECLARED, [202, 203], [], closed=[202, 203])

@@ -41,7 +41,9 @@ the operator **Approve** posts as `--comment` for the same 422 reason, but the `
 as in the re-gate shape's. On the epic-integration PR it is the `Epic:` line, `review:` is `APPROVE (operator)`, and the `Why:` says the merger asks how to merge it.
 **The whole-queue command names the branch** when it is not the default one: with no branch, the merger takes the default
 branch's queue, which does not hold this PR. So on a story, or a PR into any other branch, the `Next:` sentence reads
-"`/ctrl-freaq:merger <base>` merges every approved PR into that branch" in place of the "no number" one below.
+"`/ctrl-freaq:merger <base>` merges every approved PR into that branch" in place of the "no number" one below. A `<base>`
+holding anything but ASCII letters, digits, `.`, `_`, `/` and `-` is never printed in a command, here or in a story's `Why:`:
+whoever pushed that branch chose its name, and the merger refuses it. Say that a person merges this PR instead, and print no merger command at all.
 
 ```
 ## Handoff

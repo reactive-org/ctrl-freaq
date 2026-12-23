@@ -33,8 +33,8 @@ BRIEF = SKILL_DIR / "references" / "stage-brief.md"
 
 # A new tool — no v1 counterpart, so no ≤half-v1 metric (prd §10's bar is a pipeline-stage bar).
 # Growth ceiling only, for the largest loaded set (router + spine + epic.md).
-# 264 → 269 with #290: one merger for an epic's branch is a rule of its own beside the gates.
-LOADED_SET_CEILING = 269
+# 264 → 270 with #290: one merger for an epic's branch, and an approval with no record, are rules of their own.
+LOADED_SET_CEILING = 270
 
 
 def _iter_md(dir_path):
@@ -469,7 +469,7 @@ class MergerSessionTests(unittest.TestCase):
         # #290: a branch has one lock, and naming the PRs would put the operator's order over the epic's edges.
         epic = _flat((PLAYBOOKS_DIR / "epic.md").read_text(encoding="utf-8"))
         self.assertIn("Every approved story's `next` is the same `/ctrl-freaq:merger <epic branch>`, so it is one start, "
-                      "offered once at least one of those entries has no unmet edge", epic)
+                      "offered once at least one of those entries has no unmet edge (one the plan does not list has none)", epic)
         self.assertIn("offer `/ctrl-freaq:merger #<its pr.number>` from `routes.merger` instead, whose card names each "
                       "story that PR jumps", epic)
         self.assertIn("One merger runs on the branch at a time, and none while GitHub may still make a merge it took (spine §6), "
@@ -493,11 +493,22 @@ class MergerSessionTests(unittest.TestCase):
 
     def test_a_merged_story_still_open_is_finished_before_its_close(self):
         close = self.spine[self.spine.index("- **`close`**"):self.spine.index("- **`open`**")]
-        self.assertIn("**A merged story that is still open** (its `attention` line names that command, with a worktree or "
+        self.assertIn("**A merged story with no record, open or closed** (its `attention` line names that command, with a worktree or "
                       "without) comes before its close: until it is recorded, every story that waits for it is held", close)
         self.assertIn("unless a merger is running on that branch", close)
-        self.assertIn("recording and closing the story is the operator's: a `Your step` card", close)
-        self.assertIn("after the start a merged story that is still open needs (`close`)", self.spine)
+        # What no run can finish is the operator's, and §6 sends its cases here rather than offering the run again.
+        self.assertIn("recording and closing the story is the operator's, a `Your step` card", close)
+        self.assertIn("a `Your step` card for the comment to delete, or the issue to make a sub-issue, then that command", close)
+        self.assertIn("once more, unless only the operator can finish it (§4 `close`)", self.merger)
+        self.assertIn("after the start a merged story with no record needs (`close`)", self.spine)
+
+    def test_an_approval_with_no_record_is_not_simply_restarted(self):
+        section = self.spine[self.spine.index("## 3. Reconcile"):self.spine.index("## 4. Offer")]
+        self.assertIn("**The evaluator approved but could write no record** (`merge: skipped (no-record)`)", section)
+        self.assertIn("a `Your step` card quoting that, `Done` (re-run prep, offer the evaluator)", section)
+        # The record that could not be voided still counts, so any run on the branch would merge the PR on it.
+        self.assertIn("no merger starts into that branch, an epic's shared start included, until prep reads the PR unapproved",
+                      section)
 
     def test_the_brief_can_start_it(self):
         head = (ROUTER.parent.parent / "merger" / "SKILL.md").read_text(encoding="utf-8").split("\n---", 1)[0]
@@ -522,7 +533,7 @@ class MergerSessionTests(unittest.TestCase):
         self.assertIn("passed over for anything else, a `Your step` card with what the summary says clears it", self.merger)
         self.assertIn("(after a merger run that left its PR approved, §6 comes first)", self.spine)
         # A merged PR whose slices or findings were never dealt with is finished before its worktree closes.
-        self.assertIn("offer `/ctrl-freaq:merger #<PR>` in `routes.merger` once more: on a merged PR it does only that",
+        self.assertIn("offer `/ctrl-freaq:merger #<PR>` in `routes.merger` once more",
                       self.merger)
 
     def test_a_merge_github_only_queued_is_waited_for(self):
@@ -661,7 +672,7 @@ class ConcurrentDrivingLanguageTests(unittest.TestCase):
                       "PR or a standard one)", self.spine)
         self.assertIn("naming the files its `Why:` names, or saying that GitHub reports a conflict and names none", self.spine)
         self.assertIn("Offer, on one card, a resolver re-entry in the PR's worktree", self.spine)
-        self.assertIn("but never one that stopped on a conflict, the next bullet's", self.spine)
+        self.assertIn("but never one that stopped on a conflict or could write no record", self.spine)
         self.assertIn("evaluator → resolver on an epic-integration PR (`base-moved` or `DIRTY`: the PR stays ready, so "
                       "`next` still reads the evaluator)", self.spine)
         epic = " ".join((SKILL_DIR / "playbooks" / "epic.md").read_text(encoding="utf-8").split())

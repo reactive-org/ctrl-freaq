@@ -124,7 +124,13 @@ class RouterStructureTests(unittest.TestCase):
         self.assertIn("One option per branch: run prep again with its PRs alone.", rule)
 
     def test_the_branch_is_passed_as_the_target_on_every_read(self):
-        self.assertIn("An argument that is no PR number is the branch: pass it as `--target`.", self.flat)
+        self.assertIn("An argument that is no PR number is the branch: pass it as `--target`, once you have looked at it.",
+                      self.flat)
+        # SEC-1: the shell expands `$(…)` before `target_arg` can refuse it, so the name is judged before it is typed.
+        self.assertIn("one holding anything but ASCII letters, digits, `.`, `_`, `/` and `-` goes on no command line: run "
+                      "nothing", self.flat)
+        self.assertTrue(merge_route.safe_target("epic/9-a_b.c"))
+        self.assertFalse(merge_route.safe_target("epic/9-$(x)"))
         self.assertIn("Both take `--target <facts.target>`, since the lock is that branch's", self.flat)
         (prep,) = _calls("prep_merger.py")
         self.assertIn("[--target <target>]", prep)
