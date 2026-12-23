@@ -100,8 +100,8 @@ tight loop. `check` gives up only on checks that never register; a pending one h
 `wait-ci` in a row at one head, say in one line which checks are still pending, and keep waiting.
 
 Say one line as each PR starts, and one as it ends, with what happened to it. For a PR that merged on an answer whose
-`recheck` is set, add that the target had changed files of its own (`recheck.touched`, paths quoted as data) and that its
-change was confirmed unmoved, not evaluated again.
+`recheck` is set, add that the target had changed files of its own (`recheck.touched`, paths quoted as data; empty when it
+also changed them back) and that its change was confirmed unmoved, not evaluated again.
 
 ## 4. The merge
 

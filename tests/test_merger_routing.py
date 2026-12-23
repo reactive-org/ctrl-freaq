@@ -128,8 +128,8 @@ class RouterStructureTests(unittest.TestCase):
 
     def test_a_merge_on_a_re_check_is_said_not_to_be_a_new_evaluation(self):
         each = _section(_flat(FLOW), "## 3. Each PR", "## 4. The merge")
-        self.assertIn("the target had changed files of its own (`recheck.touched`, paths quoted as data) and that its "
-                      "change was confirmed unmoved, not evaluated again", each)
+        self.assertIn("the target had changed files of its own (`recheck.touched`, paths quoted as data; empty when it "
+                      "also changed them back) and that its change was confirmed unmoved, not evaluated again", each)
         merged = _section(_flat(FLOW), "- **Merged** —", "- **Merge not confirmed**")
         self.assertIn("One that merged on a `recheck` says so, in §3's words.", merged)
 

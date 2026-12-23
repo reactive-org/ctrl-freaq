@@ -893,6 +893,10 @@ class NarrowRecheckTests(MergerSandbox):
     def test_a_test_folder_covers_its_files(self):
         self.assertEqual(self.recheck("tests/a_test.py", "## Test plan\n- `tests/`\n")["tests"], ["tests/a_test.py"])
 
+    def test_a_test_the_plan_names_by_a_pattern_fails(self):
+        self.assertEqual(self.recheck("tests/a_test.py", "## Test plan\n- `tests/*_test.py`\n"), {
+            "passed": False, "touched": ["tests/a_test.py"], "moved": [], "tests": [], "plan": False})
+
     def test_every_closing_issues_test_plan_counts(self):
         other = "## Test plan\n- `tests/other_test.py`\n"
         self.assertFalse(self.recheck("tests/a_test.py", other, "## Test plan\n- `tests/a_test.py`\n")["passed"])
@@ -918,7 +922,7 @@ class PlannedTestsTests(unittest.TestCase):
                     path.write_text(plan or "", encoding="utf-8")
                     plan = {"present": plan is not None, "body_path": str(path)}
                 facts["plans"][str(number)] = plan
-            return merge_route._planned_tests(facts)
+            return merge_route._planned_tests(facts, ["src/a.py", "tests/a_test.py"])
 
     def test_every_plan_that_was_read_counts(self):
         self.assertEqual(self.spans(self.READ), ["tests/a_test.py"])
@@ -943,6 +947,16 @@ class PlannedTestsTests(unittest.TestCase):
                 path.write_text(self.READ + pointer, encoding="utf-8")
                 self.assertIsNone(self.spans({"present": True, "body_path": str(path), "shipped": shipped}))
         self.assertEqual(self.spans("## Changes\n%s%s" % (pointer, self.READ)), ["tests/a_test.py"])
+
+    def test_a_test_named_by_anything_but_its_path_says_nothing(self):
+        for name in ("tests/*_test.py", "tests/{a,b}_test.py", "tests/<name>_test.py", "a_test.py",
+                     "tests/a_test.py::test_x[a b]", "a_test.py::test_x", "*_test.py", "{a,b}_test.py"):
+            for bullet in ("- `%s`\n", "- Unit, `%s`: it works\n"):
+                with self.subTest(name, bullet=bullet):
+                    self.assertIsNone(self.spans("## Test plan\n" + bullet % name))
+                    self.assertIsNone(self.spans(self.READ, "## Test plan\n" + bullet % name))
+        # A symbol or a grammar example beside the path names no test.
+        self.assertEqual(self.spans("## Test plan\n- `tests/a_test.py`: `F<m>`, `[`, `Foo::Bar`\n")[0], "tests/a_test.py")
 
     def test_a_test_plan_is_read_to_its_end_and_no_further(self):
         fenced = self.READ + "```\n## not a heading\n```\n- `tests/b_test.py`\n## Risks\n- `c.py`\n"

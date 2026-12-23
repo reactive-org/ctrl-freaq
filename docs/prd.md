@@ -771,7 +771,7 @@ merges anything.
   whose approval still covers it, with every live gate re-read at that head. When the target changed files of the PR's own
   and nothing else ended the approval, it still covers the PR on a narrow re-check (#288): a script finds the PR's own
   change line for line the one approved in every file, and none of the test files its plan names changed by the target. CI
-  on the combined head, still required, is what tests the two together. An epic-integration PR's base is never
+  on the combined head, or the declared checks where there is none, is all that tests the two together. An epic-integration PR's base is never
   brought in, and it merges only on the operator's answer to its own card.
   A PR the run cannot act on for a reason another evaluation would not fix (no usable worktree, a fork's branch,
   another person's review still owed, nothing to check it with) is **passed over** and keeps its approval. A PR

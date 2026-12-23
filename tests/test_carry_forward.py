@@ -911,6 +911,21 @@ class CompareChangeTests(_Sandbox):
         self.update(lambda: self.edit_line("app.py", 0, "line 1 (pr)\n"))
         self.assertEqual(self.compare()["moved"], ["app.py"])
 
+    def test_a_submodule_the_repo_ignores_is_still_a_changed_file(self):
+        def pin(digit):
+            self.git("update-index", "--add", "--cacheinfo", "160000,%s,lib" % (digit * 40))
+
+        self.write(".gitmodules", '[submodule "lib"]\n\tpath = lib\n\turl = ../lib\n\tignore = all\n')
+        self.git("add", ".gitmodules")
+        pin("1")
+        self.git("commit", "-q", "-m", "pin lib")
+        self.recorded = self.rev("HEAD")
+        tip = self.rev("refs/remotes/origin/main")
+        self.assertIn("lib", self.compare()["files"])
+        self.assertIn("lib", carry_forward._merge_sides(str(self.dir), self.recorded, tip)[0])
+        paths = carry_forward.sensitive_paths.changed_paths_since(str(self.dir), tip)[0]
+        self.assertIn("lib", paths)
+
     def test_a_read_that_fails_is_never_an_empty_answer(self):
         with self.assertRaises(carry_forward._GitFailure):
             self.compare(base="gone")

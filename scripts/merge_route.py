@@ -23,8 +23,8 @@ reads into a strict value and a notice: those facts are assembled once more befo
 
 **The narrow re-check** (#288). An approval whose only carry-forward failure is ``base-touches-pr-file`` still covers the
 PR when :func:`narrow_recheck` passes: its own change to every file is the one approved, and the target changed none of
-its tests. It compares and runs nothing: CI on the combined head, still required, runs the tests. Every live gate a moved
-head owes is read there too.
+its tests. It compares and runs nothing: CI on the combined head, or the declared checks where there is no CI, is all that
+tests the two together. Every live gate a moved head owes is read there too.
 
 **Only ``leave`` and ``eject`` remove an approval**, and this script removes none itself: it writes nothing to GitHub
 but ``update``'s push. ``pass-over`` and ``gone`` leave the record standing.
@@ -594,13 +594,22 @@ def _plan_texts(facts):
 _SHIPPED_POINTER_RE = re.compile(r"\bshipped on #\d|\bshipped-phase record", re.IGNORECASE)
 
 
-def _planned_tests(facts):
+# Forms a test plan can name a test in that `parse.plan_path_findings` does not report: a slashless file pattern in the
+# middle of a bullet, and a test runner's `path::id`.
+_PATTERN_NAME_RE = re.compile(r"`[^`\s/]*[*?\[{}<>][^`\s/]*\.\w+(?=[`:])")
+_NODE_ID_RE = re.compile(r"`([^`\s:]+)::")
+
+
+def _planned_tests(facts, files):
     """The spans every closing issue's plan names under ``## Test plan``, or ``None`` when any of that may be missing: no
     closing issue has a plan, or one that has cannot be read, or its test plan is absent or empty, or holds a pointer
     instead of its entries: the stub of a part comment that is missing or duplicated, or an old plan's bullet for a
-    shipped-phase record. An empty list says the plans were read whole and name no file."""
+    shipped-phase record, or names a test in backticks by anything but its path: a pattern, a bare file name or a
+    ``path::id``. ``files``, the PR's own, tell the last two from a symbol. No pattern is expanded: the plan's paths match
+    literally here as everywhere. An empty list says the plans were read whole and name no file."""
     plans = [facts["plans"].get(str(issue.get("number"))) or {} for issue in facts["pr"]["closingIssuesReferences"]]
     plans = [plan for plan in plans if plan.get("present")]
+    names = set(files) | {path.rsplit("/", 1)[-1] for path in files}
     spans = []
     for plan in plans:
         if plan.get("ambiguous") or not plan.get("body_path"):
@@ -616,7 +625,11 @@ def _planned_tests(facts):
             if not lines or any(plan_parts._is_stub([line]) or _SHIPPED_POINTER_RE.search(line) for line in lines):
                 return None
             # Indented, so that no line of the body reads as the next section's heading.
-            spans += parse.planned_paths("## Test plan\n" + "\n".join(" " + line for line in lines), ("Test plan",))
+            text = "## Test plan\n" + "\n".join(" " + line for line in lines)
+            if (parse.plan_path_findings(text, files)["unreadable"] or _PATTERN_NAME_RE.search(text)
+                    or names.intersection(_NODE_ID_RE.findall(text))):
+                return None
+            spans += parse.planned_paths(text, ("Test plan",))
     return spans if plans else None
 
 
@@ -627,11 +640,11 @@ def narrow_recheck(facts, record):
     It passes when the PR's own change is the one approved in every file (``moved`` empty, ``carry_forward.compare_change``)
     and the target changed none of the PR's own tests (``tests``: the ``touched`` files a closing issue's plan names under
     ``## Test plan``), so a green run still means what it meant at the approval. ``plan`` false fails it: the plans do not say
-    which files are the tests (:func:`_planned_tests`). Two edits to one file that clash in behaviour pass it, and combined CI
-    is what catches those."""
+    which files are the tests (:func:`_planned_tests`). Two edits to one file that clash in behaviour pass it: only
+    combined CI, or the declared checks where there is none, can catch those."""
     change = carry_forward.compare_change(facts["workspace"]["path"], facts["pr"]["baseRefName"], record["head"],
                                           facts["merge_guard"]["gated_head"])
-    spans = _planned_tests(facts)
+    spans = _planned_tests(facts, change["files"])
     tests = [path for path in change["touched"]
              if any(sensitive_paths.pattern_matches(span, path) for span in spans or [])]
     return {"passed": spans is not None and not change["moved"] and not tests, "touched": change["touched"],

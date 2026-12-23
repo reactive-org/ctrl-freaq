@@ -528,7 +528,7 @@ def _merge_sides(git_dir, p1, p2):
     merge_base = _git(git_dir, ["merge-base", p1, p2]).strip()
 
     def changed(tip):
-        out = _git(git_dir, ["diff", "--name-only", "--no-renames", "-z", merge_base, tip])
+        out = _git(git_dir, ["diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", merge_base, tip])
         return {path for path in out.split("\0") if path}
 
     return changed(p1), changed(p2)
@@ -543,7 +543,8 @@ def _base_tip(git_dir, base_ref):
 
 
 # What `compare_change` drops from a file's patch: where each hunk sits, with the enclosing line git prints beside it, and
-# the blob ids. No line of a hunk or of a binary patch can start like either.
+# the blob ids. No line git prints inside a hunk or a binary patch starts like either. The runner reads line endings as `\n`,
+# so a change to those alone is not seen; the clean merges that reach this comparison never make one.
 _HUNK_POSITION_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@.*$", re.MULTILINE)
 _INDEX_LINE_RE = re.compile(r"^index [0-9a-f]+\.\.[0-9a-f]+(?: \d+)?\n", re.MULTILINE)
 
