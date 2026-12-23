@@ -19,8 +19,8 @@ restated; the gates that still ran at the new head (`base-update.md` §4) are re
 
 Included **only** on an APPROVE that no verdict record could be written for
 ([`../../_shared/verdict-record.md`](../../_shared/verdict-record.md) "When the fallback is refused too"): one line, after
-the carried-forward line's place — `This approval has no verdict record: <why>. Nothing carries it forward<, and the merge
-queue cannot see it, so it needs another evaluation>.` — the bracketed part on a PR the merger merges.
+the carried-forward line's place — `This approval has no verdict record: <why>. Nothing carries it forward, and the merge
+queue cannot see it, so it needs another evaluation.`
 
 ## `## DoD verification` section
 

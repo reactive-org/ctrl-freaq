@@ -16,7 +16,7 @@ first" wording, when EXTRA local commits sit past it). That lookup is **lazy and
 agnostic**: the remove core runs first, and only a "clean but unpushed" ``AMBIGUOUS`` — the one
 outcome a merged PR can change — triggers ``branching.find_merged_pr_for_head`` and a re-run. The
 earlier version derived it only on the numeric path, which left the merged case unreachable from a
-branch name — the form every evaluator merge terminal hands the operator. Laziness also keeps the
+branch name — the form the merger's summary hands the operator. Laziness also keeps the
 gh-free property that makes this tool the offline reclamation path for an abandoned workspace: a
 clean, dirty, ``not_found``, or ``cwd_inside_target`` close from a branch name still calls no `gh`
 at all, and a failed lookup degrades to the generic gate with a

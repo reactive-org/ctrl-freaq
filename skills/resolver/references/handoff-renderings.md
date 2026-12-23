@@ -84,7 +84,7 @@ The default code-change outcome. For a story PR under an open epic, the `Issue:`
 
     /ctrl-freaq:evaluator #287
 
-**Why:** the evaluator runs the branch-health gate, checks the diff against the issue's acceptance criteria + the plan's locked decisions, and posts a formal review. A clean APPROVE merges a story PR, and hands a PR into the default branch to the merger.
+**Why:** the evaluator runs the branch-health gate, checks the diff against the issue's acceptance criteria + the plan's locked decisions, and posts a formal review. A clean APPROVE hands the PR to the merger, which merges it.
 ```
 
 ## Re-route — multi-phase, non-final code phase pushed

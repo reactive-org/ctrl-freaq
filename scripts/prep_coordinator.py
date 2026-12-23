@@ -85,7 +85,6 @@ import gh_pr_gather  # noqa: E402
 import parse  # noqa: E402
 import plan_parts  # noqa: E402
 import oq_tracker  # noqa: E402  (the open-question gate the resolver also composes)
-import prep_evaluator  # noqa: E402  (who merges a PR, and the repo's default branch, #287)
 import prep_workspace_close  # noqa: E402
 import prep_workspace_open  # noqa: E402
 import rigor  # noqa: E402  (the rigor level, #198)
@@ -189,7 +188,7 @@ def _close(branch):
 
 
 def _merger(pr_number, root):
-    """An approved PR into the default branch waits only on its merge: the merger, from the project root (#287).
+    """An approved PR waits only on its merge: the merger, from the project root (#287).
     The command names the PR, so one issue's run merges nobody else's."""
     return _session("merger", "#%s" % pr_number, root)
 
@@ -549,14 +548,6 @@ class _Gatherer:
             return payload, decision
         return self._memo(("pr", pr_number), fetch)
 
-    def default_branch(self):
-        """GitHub's own default branch, the one the evaluator's ``merged_by`` compares with — a clone's
-        ``origin/HEAD`` can be stale, and the two disagreeing would send a PR round between them."""
-        def fetch():
-            _config, branch, decision = prep_evaluator._fetch_repo_merge_config(self.repo, self.cwd)
-            return branch, decision
-        return self._memo(("default-branch",), fetch)
-
     def parent_facts(self, number, issue_type, native_parent):
         def fetch():
             facts, notices, decision = branching.resolve_parent_epic_branch(
@@ -667,18 +658,13 @@ def _add_notice(g, notice):
 
 
 def _approved(g, pr_number, viewer):
-    """Is this ready PR approved, and the merger's to merge (#287)? ``(bool, decision)``. "Approved" is
-    ``carry_forward.approved_record`` over the PR's whole conversation, exactly as the merger's queue reads it. A PR into
-    any other branch — a story PR — is ``False`` whatever its record says: its evaluator merges it."""
+    """Is this ready PR approved, and so the merger's to merge (#287), whatever branch it is into (#290)?
+    ``(bool, decision)``. "Approved" is ``carry_forward.approved_record`` over the PR's whole conversation, exactly as
+    the merger's queue reads it."""
     facts, decision = g.pr_facts(pr_number)
     if decision is not None:
         return None, decision
-    if carry_forward.approved_record(facts["thread"], viewer) is None:
-        return False, None
-    default, decision = g.default_branch()
-    if decision is not None:
-        return None, decision
-    return prep_evaluator._merged_by(facts["baseRefName"], default) == "merger", None
+    return carry_forward.approved_record(facts["thread"], viewer) is not None, None
 
 
 def build_unit(g, envelope, branches, base_tip=None):

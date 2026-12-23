@@ -3,8 +3,8 @@
 The `## Follow-ups` section of a PR body records what the PR deferred: one line per **filed** issue, one per
 finding still **to file**, plus any **procedural notes** the pipeline captured instead of filing. This file is the single source
 of truth for its line format. Three skills write it — the `resolver` (its URL weave,
-`resolver/references/follow-up-tracking.md`), the `evaluator` (its residual filing after a merge, or its
-`To file:` lines on an approval the merger will merge) and the `merger` (which files those lines) —
+`resolver/references/follow-up-tracking.md`), the `evaluator` (its
+`To file:` lines on an approval, #290) and the `merger` (which files those lines) —
 and one script reads it: `scripts/parse.py` `scan_follow_ups`, which `prep_evaluator` composes into an
 epic-integration PR's `facts.epic.residue` (the deferrals the epic's merged story PRs left).
 
@@ -36,7 +36,7 @@ epic after its issue had shipped.
   entries (a review-deferred defect, a retry-ladder deferral).
 - **`- To file: <type> — <item>`** — one line per finding, or per `Note:` line that warrants an issue, that an approval leaves for after the merge (#287).
   `<type>` is one of [`follow-up-filing.md`](follow-up-filing.md)'s `Type:` values, and `<item>` is the finding on
-  one line, in that file's item terms. The `evaluator` writes it when it approves a PR the `merger` merges, because
+  one line, in that file's item terms. The `evaluator` writes it when it approves a PR, because
   its own session ends before the merge. The `merger` files each one after the merge, into any branch, and replaces the line
   with the `Filed:` line. An issue the item mentions is **not** a filed deferral. The writer keeps the bullet to one
   line; a reader takes indented text under it as part of the item, and the `Filed:` line replaces all of it.
@@ -47,7 +47,7 @@ epic after its issue had shipped.
 
 - **Writers add, never rewrite.** Each filing appends its `Filed:` lines, except that one covering `To file:` lines replaces
   them. An evaluation that approves again re-checks the `To file:` lines an earlier approval
-  left when the `merger` merges the PR: it adds no second line for a finding, or for a `Note:` line that warrants an issue, that one already records, and removes one that no longer holds at head or that a
+  left: it adds no second line for a finding, or for a `Note:` line that warrants an issue, that one already records, and removes one that no longer holds at head or that a
   `Filed:` line covers: the PR was reworked in between, and
   the merger files what it finds without judging it. That holds whatever branch the PR is into, a PR retargeted after its
   approval included: the merger reads the lines from the merged PR's body (#290). A `Filed:` line is never removed when

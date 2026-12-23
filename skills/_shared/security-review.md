@@ -318,4 +318,4 @@ sections at the end of this file give each one's values.
   (an End session at S4.6's card writes nothing else). `Reviewed:` becomes the gated head when the pass
   completed, or when the carried skip ran, so the next base update in the chain finds `Reviewed:` at its recorded head. S4.6's thread dismissals and S5.5's dispositions are later writes, each restaged from the body
   last written, after their card answers and before the review posts; when they have none, S4.5's write
-  stands alone. A playbook's post-merge restage starts from the run's last pre-merge PR-body write.
+  stands alone.

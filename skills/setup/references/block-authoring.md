@@ -176,8 +176,8 @@ escalation labels, write the block empty (it documents the decision) or skip it.
 ### pr-evaluator-merge-policy
 
 Governs whether the evaluator's approval runs hands-free or routes through its
-**operator decision gate** (a human approves or rejects the PR). A story PR merges straight after the approval; a PR into
-the default branch joins the merge queue, and `/ctrl-freaq:merger` merges it after one card showing the queue. One list item per PR type,
+**operator decision gate** (a human approves or rejects the PR). The evaluator merges nothing: an
+approved PR joins the merge queue of the branch it is into, and `/ctrl-freaq:merger` merges it after one card showing the queue. One list item per PR type,
 `<pr-type>: <ask | auto>` — a small key/value list, not the command-list or prose-config shape:
 
 ```markdown
@@ -187,7 +187,7 @@ the default branch joins the merge queue, and `/ctrl-freaq:merger` merges it aft
 <!-- /pr-evaluator-merge-policy -->
 ```
 
-- **Keys** are `standard` and `story`. **Values** are `ask` (gate before merge — the operator must
+- **Keys** are `standard` and `story`. **Values** are `ask` (gate before the approval — the operator must
   Approve / Needs Revision / Reject) or `auto` (approve on a clean automated evaluation, with no question).
 - **Default is `ask`.** The evaluator treats an absent block — or a PR type omitted from a present
   block — as `ask`, so a repo gets human-in-the-loop approvals with no configuration at all. `auto` is
@@ -211,7 +211,7 @@ the default branch joins the merge queue, and `/ctrl-freaq:merger` merges it aft
 
 The paths whose changes always need a person's approval (#96). When a PR changes a path matching one of
 these patterns, the evaluator asks at its **operator decision gate** before it approves — whatever
-`pr-evaluator-merge-policy` says for the PR's type, and whether it or the merger then merges. One list item per pattern: a backtick-quoted
+`pr-evaluator-merge-policy` says for the PR's type. One list item per pattern: a backtick-quoted
 pattern, then optionally ` — ` and the reason a person must look:
 
 ```markdown

@@ -571,8 +571,7 @@ def _build_delivery_log_facts(envelope, scratch_dir, epic_number, story_number):
 
     if decision is not None:
         # A duplicate — the #34 wreckage itself, or a hand-posted second copy. NOT forwarded as a
-        # decision: the hierarchy is never a gate, and a merge already judged on its own gates must
-        # not stall on its log. Under per-story comments this no longer blocks the whole epic: the
+        # decision: an evaluation judged on its own gates must not stall on the epic's log. Under per-story comments this no longer blocks the whole epic: the
         # resolved half still comes back from `collect`, so a duplicate on story A leaves story B
         # recordable, and `duplicated_stories` says which stories are actually affected.
         context = decision.get("context") or {}
@@ -588,8 +587,9 @@ def _build_delivery_log_facts(envelope, scratch_dir, epic_number, story_number):
                 "comment_urls": context.get("comment_urls") or [],
             },
             untrusted_notices + [
-                "%d epic-delivery-log comments on #%s %s — expected one; this story's entry was "
-                "not recorded (skills/_shared/epic-delivery-log.md)" % (len(ids), epic_number, scope)
+                "%d epic-delivery-log comments on #%s %s — expected one; what they record does not count, and "
+                "the merger adds nothing to them, until the stale one is deleted "
+                "(skills/_shared/epic-delivery-log.md)" % (len(ids), epic_number, scope)
             ],
         )
 
@@ -603,11 +603,8 @@ def _build_delivery_log_facts(envelope, scratch_dir, epic_number, story_number):
         "ambiguous": False,
         "log_source": log["log_source"],
         "entry_count": log["entry_count"],
-        # Every resolved record, always — not just the one for `story_number`. When the PR names no
-        # story of the epic (below), this map is the only way the write can still find an
-        # existing record instead of defaulting to a create and posting a duplicate. The old
-        # single-comment design was idempotent without knowing the story number, because the whole
-        # body was staged; per-story writes have to be handed the same reach.
+        # Every resolved record, always — not just the one for `story_number`, which is null when the PR
+        # names no story of the epic (below).
         "entries": [
             {
                 "story": e["story"],
@@ -622,8 +619,8 @@ def _build_delivery_log_facts(envelope, scratch_dir, epic_number, story_number):
         facts["duplicated_stories"] = log["duplicated_stories"]
 
     notices = list(untrusted_notices)
-    # Which story this write targets. A PR that names none of the epic's stories yields no record to
-    # update — so say so rather than guessing which sibling to overwrite.
+    # Which story this PR delivers. A PR that names none of the epic's stories has no record to look
+    # up — so say so rather than guessing a sibling.
     facts["story_number"] = story_number
     if story_number is not None:
         tier, record = delivery_log.record_for_story(log, story_number)
@@ -636,15 +633,12 @@ def _build_delivery_log_facts(envelope, scratch_dir, epic_number, story_number):
     else:
         facts["story_recorded_in"] = None
         notices.append(
-            "this PR's closing issues and branch name none of epic #%s's stories, so the delivery-log "
-            "entry's story is not derivable from the PR — Action 3 resolves it against "
-            "`delivery_log.entries` and names the story it recorded "
-            "(skills/_shared/epic-delivery-log.md)" % epic_number
+            "this PR's closing issues and branch name none of epic #%s's stories, so the merger "
+            "records and closes no story for it (skills/_shared/epic-delivery-log.md)" % epic_number
         )
 
     if log["legacy"] is not None:
-        # The legacy body is staged because updating a story's line *inside* it is one of Action 3's
-        # arms — the tier a story is already recorded in is the tier that keeps it.
+        # The legacy body can be as long as a comment gets, so it is staged like every other section.
         facts["legacy"] = {
             "comment_id": log["legacy"]["comment_id"],
             "comment_url": log["legacy"]["comment_url"],
@@ -689,25 +683,19 @@ def _build_epic_facts(pr_envelope, repo, scratch_dir, envelope=None):
 
     The epic number comes from the PR's own base ref (``epic/<N>-<slug>``) — no search needed. The
     story set resolves per ``skills/_shared/epic-story-hierarchy.md`` and ``stories_source`` reports
-    which source answered (``sub-issues`` / ``checklist`` / ``mixed``), because that decides whether
-    the story route has a checkbox to project onto the epic body at all (native: none — GitHub
-    recomputes the rollup from issue state) and where its "do siblings remain" routing reads from.
-    A ``mixed`` epic is unioned, never halved — dropping either half would under-count siblings and
-    could route a merge to "last sibling closed" while stories remain open.
+    which source answered (``sub-issues`` / ``checklist`` / ``mixed``). A ``mixed`` epic is unioned,
+    never halved — dropping either half would under-count the siblings a handoff's ``Epic:`` line reports.
 
     The delivery log (``skills/_shared/epic-delivery-log.md``) rides on the SAME gather as
-    ``delivery_log``: where this story is already recorded and under which **numeric REST id** (the
-    only id space ``gh_persist.py edit-comment`` and ``comment --delete-marker-id`` can address), so
-    Action 3 updates the existing record instead of fetching it itself and passing a node id that
-    always 404s (#34).
+    ``delivery_log``: what the epic has recorded and where this story stands in it. Nothing here writes it: the
+    merger is the log's one writer, through its own read (``merge_route.py``, #290).
 
     It is read by scanning the gather's own already-paginated thread, not through a
     ``marker_prefix``. Two reasons, both structural (#41): a per-story log is a SET of comments and
     ``marker_prefix`` is a single-match lookup that calls more than one hit ``MARKER_AMBIGUOUS``;
     and an exact per-story lookup would need a story number this function does not have — it is
     built from the base ref alone, and a PR's closing-issue set can be empty (the ``Plan override``
-    case) or plural. Scanning also keeps the LEGACY tier visible, which is what stops a re-record
-    writing a second, divergent record for a story already recorded there. The thread is in the
+    case) or plural. Scanning also keeps the LEGACY tier visible. The thread is in the
     envelope either way, so this costs zero extra ``gh`` calls — and removes one, since the old
     ambiguity path re-gathered the whole issue a second time.
 
@@ -1278,13 +1266,6 @@ def _parse_closing_issue_dod(body_text, issue_number):
 # ---------------------------------------------------------------------------
 
 
-def _merged_by(base_ref_name, root_branch):
-    """Which skill merges this PR (#287): ``merger`` for one into the default branch, a standard and an
-    epic-integration PR alike, else ``evaluator``. Keyed on the base and never on ``pr_type``: a standard PR into
-    another branch is still the evaluator's to merge."""
-    return "merger" if base_ref_name == root_branch else "evaluator"
-
-
 def _suggested_playbook(pr_type, pr_state):
     """Map ``(pr_type, pr_state)`` to the suggested playbook filename (architecture.md §5: "Prep
     proposes (suggested_playbook); the router confirms against the table"). A closed/merged PR
@@ -1380,7 +1361,7 @@ def _blocker_attention(blocked_by_by_issue, what):
 
 
 def _build_attention(workspace_envelope, pr_envelope, blocked_by_by_issue=None, merge_guard=None,
-                     sensitive_paths_fact=None, merger_brings_base=False):
+                     sensitive_paths_fact=None, pr_type=None):
     attention = []
     if workspace_envelope is not None:
         setup = workspace_envelope.get("setup") or {}
@@ -1407,8 +1388,9 @@ def _build_attention(workspace_envelope, pr_envelope, blocked_by_by_issue=None, 
         attention.append(
             "%s is %s commit(s) ahead of this PR's head — %s" % (
                 base.get("ref"), base.get("behind_by"),
-                "the evaluation brings it in at its opening, and after that the merger does" if merger_brings_base else
-                "the merge will skip as base-moved until the branch is updated and re-gated")
+                "nothing approves or merges this PR until the epic branch is updated and evaluated again"
+                if pr_type == "epic-integration" else
+                "the evaluation brings it in at its opening, and after that the merger does")
         )
     if pr_envelope.get("mergeStateStatus") == "DIRTY":
         attention.append("Branch has conflicts — resolve before merging.")
@@ -1804,9 +1786,8 @@ def assemble_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, c
         plans_by_issue[str(issue_number)] = plan_facts
         issue_gather_notices.extend(plan_notices)
 
-    # 4b) `facts.epic`. A story PR: the parent epic's story set, which the story route needs to
-    #     decide whether progress projection has anything to write and to route on whether siblings
-    #     remain (skills/evaluator/playbooks/story.md Action 2 + handoff). An epic-integration PR: the
+    # 4b) `facts.epic`. A story PR: the parent epic's story set, for the handoff's `Epic:` line, and what
+    #     this story still waits on, which the merger gates on. An epic-integration PR: the
     #     epic's story set plus the residue its merged story PRs left (deferred follow-ups, polish
     #     ledgers), which the integration verdict re-adjudicates against the epic's DoD
     #     (skills/evaluator/playbooks/epic-integration.md). Built after PR-type detection (step 6).
@@ -1946,7 +1927,6 @@ def assemble_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, c
             "closingIssuesReferences": closing_issues,
         },
         "pr_type": pr_type,
-        "merged_by": _merged_by(pr_envelope["baseRefName"], root_branch),
         "review_issue": branch_issue,
         "ci": {"class": ci_class, "fail_checks": ci_fail_checks},
         "health_cache": health_cache,
@@ -1966,8 +1946,7 @@ def assemble_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, c
         "attention": _build_attention(
             workspace_envelope, pr_envelope, blocked_by_by_issue, merge_guard,
             gate_config.get("sensitive_paths"),
-            merger_brings_base=pr_type == "standard"
-            and _merged_by(pr_envelope["baseRefName"], root_branch) == "merger",
+            pr_type=pr_type,
         )
         + config_attention
         + _catalogue_attention(grounding_docs, DOC_CATALOGUE_ABSENT in catalogue_notices)

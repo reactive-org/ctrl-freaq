@@ -93,7 +93,8 @@ Then group what is left and file it through the shared protocol, [`../../_shared
 sub-agent per group, all in one message, the parent reference this PR, its `issues` and, on a story, `epic.number`.
 
 - `to_file` — group related items of one `type`. An item with no `type` had one the reader does not know: choose it.
-- `polish_groups` — one issue per group, as `incomplete-feature`, briefed from the items and notes of its `entries`.
+- `polish_groups` — one issue per group, as `incomplete-feature`, briefed from the items and notes of its `entries`. A note's
+  `narrowed:` claim replaces the item's: only that much was still true.
 
 **Record each issue in the PR body.** Write `<scratch>/pr-<N>/pr-body-filed.md` from the body at `body_path`, changing
 only its `## Follow-ups` section ([`../../_shared/follow-ups-section.md`](../../_shared/follow-ups-section.md)), added if

@@ -101,7 +101,7 @@ planned or built. Four pieces carry it, and your doc is the one they ground on:
   and compares them with the record's, posting each difference as a review thread. When that phase is
   not the last, the plan highlights it (`checkpoint: highlight · experience`, #257): the resolver posts the
   phase's review and keeps building, and the operator reviews the result when they choose, each thread
-  gating the merge until it is accepted. The evaluator compares again before merging.
+  gating the merge until it is accepted. The evaluator compares again before approving.
 - **Conventions flow back.** A reusable UX convention the operator states in a designer session or at
   that review — something worded to hold beyond the issue, about a flow, a state, copy or layout — is
   proposed, on a consent card, as a follow-up issue that updates this doc. It lands through that

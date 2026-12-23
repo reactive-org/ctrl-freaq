@@ -54,13 +54,12 @@ class VerdictRecordContractTests(unittest.TestCase):
         self.assertIn("reads a record carrying the #286 lines as no record", holds)
         self.assertIn("its COMMENT voids none", holds)
 
-    def test_the_write_point_is_after_s6_and_before_s7_post_timing(self):
+    def test_the_write_point_is_after_s6_and_just_before_the_review(self):
         when = _section(self.text, "## When it is written", "## The approval time")
         self.assertIn("**Every APPROVE writes one**, on every PR type", when)
         self.assertIn("**after S5.5**", when)
         self.assertIn("**after S6**", when)
-        self.assertIn("**before S7's post timing**", when)
-        self.assertLess(when.index("**after S6**"), when.index("before S7's post timing, so"))
+        self.assertIn("**It is written last** (#287), just before the review posts", when)
         self.assertIn("The one exception is an APPROVE whose record no comment can hold", when)
 
     def test_the_approval_time_rule(self):

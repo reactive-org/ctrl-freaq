@@ -41,22 +41,17 @@ nothing (§ "Voiding").
 ## When it is written
 
 **Every APPROVE writes one**, on every PR type: a carried APPROVE and an epic-integration PR's APPROVE included.
-The one exception is an APPROVE whose record no comment can hold even without its carried blocks or, on a PR the merger merges, one whose post failed twice: it writes none
+The one exception is an APPROVE whose record no comment can hold even without its carried blocks, or one whose post failed twice: it writes none
 and voids the counted record instead (§ "The `BODY_TOO_LONG` fallback", **When the fallback is refused too**).
-It is written once the verdict is settled and the merge is decided, and **before S7's post timing**:
+It is written once the verdict is settled and the merge is decided: **after S5.5**, whose answers can still turn the
+verdict, and **after S6**, whose strategy, subject and body the record holds, after any confirmation S6 asked.
 
-- **after S5.5**, whose answers can still turn the verdict;
-- **after S6**, whose strategy, subject and body the record holds, after any confirmation S6 asked;
-- before S7's post timing, so a `base-moved` refresh at S7-gate step 1, which posts no review, still finds it.
-
-**On a PR the merger merges, the record is written last** (#287), just before the review posts. A record puts the PR in
-the merge queue, and the evaluator's `Approve PR` card is the operator's only say on a standard one. So the record waits
+**It is written last** (#287), just before the review posts. A record puts the PR in
+the merge queue, and the evaluator's `Approve PR` card is the operator's only say on a standard or a story one. So the record waits
 for the operator's **Approve**, when that card is asked, and for a last refresh that still shows the gated head. A session
 that ends at the card, a last refresh that failed, a PR turned back to draft, a head that moved, a security dismissal its thread no longer confirms,
 a code review with issues nobody has judged, and a PR the merger could only send back all leave no new record. Nothing is
-lost by waiting: these PRs take no base update at the card.
-
-Nothing between S6 and S7's post timing can turn the verdict, and at the card only the operator can.
+lost by waiting: no PR takes a base update at the card.
 
 ## The approval time
 
@@ -70,9 +65,9 @@ APPROVE keeps it, whether or not the verdict was carried. A void resets it, beca
 again (§ "Which record counts"). The writer never composes a time, and never decides in prose whether to keep
 one.
 
-**Read it from the latest full prep.** Always take the value from the session's latest full prep. After a base
-update, that is the full prep at the new head, which reads the record this session just posted. Passing the
-opening prep's `null` after this session posted a record would stamp a second, later time.
+**Read it from the latest full prep.** Always take the value from the session's latest full prep: after a base
+update, the full prep at the new head. The `--refresh` just before the record reports `null`, and passing that would
+stamp a second, later time.
 
 ## The recorded merge
 
@@ -146,7 +141,7 @@ so it can be long enough on its own for the fallback record to pass the cap. A s
 record can be written for this APPROVE, and the writer handles it without a card: it voids the counted record, if
 there is one, as § "Voiding" says, so no older record outlives this verdict; and it says in the review body that
 this APPROVE has no verdict record, so nothing carries it and nothing merges on it, and the next evaluation runs in
-full. On a PR the merger merges, the evaluator hands off to another evaluation instead of the merger
-(`merge: skipped (no-record)`), naming the summary to shorten first. There, a record whose post failed twice voids the counted one the
+full. The evaluator hands off to another evaluation instead of the merger
+(`merge: skipped (no-record)`), naming the summary to shorten first. A record whose post failed twice voids the counted one the
 same way. A void that fails leaves the older APPROVE counting, so the handoff names that record and says a merger run
 could merge on it.

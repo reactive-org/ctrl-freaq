@@ -350,8 +350,8 @@ ground these are produced by implementation step S1. Lettered items are individu
     comment-only routes run no CI step
     ([`skills/resolver/references/ci-watch.md`](../skills/resolver/references/ci-watch.md)).
 - **§5.5 evaluator.**
-  - (a) The verdict authority for every PR, and the merge authority for every PR but one into the default
-    branch: the merger merges those (§6.11, #287), a standard PR and an epic's integration PR alike.
+  - (a) The verdict authority for every PR, and the merge authority for none: the merger merges every approved PR,
+    into any branch (§6.11, #287, #290).
   - (b) Runs the health gate (CI plus the consuming repo's configured checks), caching the
     result per head SHA in the `<!-- pr-evaluator-health-cache:v1 -->` comment (§7).
     When CI is still running at the opening, the evaluation, security review and review threads
@@ -428,44 +428,37 @@ ground these are produced by implementation step S1. Lettered items are individu
     site in the diff (the last a soft-reject to the resolver naming those states; the others hold at the
     approval). The pipeline never resolves
     or unresolves a thread ([`skills/_shared/review-threads.md`](../skills/_shared/review-threads.md)).
-  - (f) **A PR into the default branch** (#287) it approves and never merges. The per-PR-type policy decides
-    whether the approval waits on the operator's Approve card, which is that PR's operator gate.
+  - (f) **It approves a PR and never merges it** (#287, #290), whatever branch it is into. The per-PR-type policy
+    (default `ask`) decides whether the approval waits on the operator's Approve card, which is that PR's operator gate.
     After the answer it reads the PR once more and stops before approving one the merger
     would refuse, then writes the verdict record (§7), which is what queues the PR, posts the review and hands off
     to the merger as `merge: queued`. An approval no comment can record is not queued: `merge: skipped
-    (no-record)`, and it goes to a fresh evaluation. The rules below for bringing a moved base in apply to a standard
-    one at the evaluation's opening only; a base that moves later is the merger's to bring in, except where the
-    approval would record no issue, since the merger can never carry that one to a new head. The epic-integration
-    PR's `base-moved` and `DIRTY` still go to the resolver, before any approval. Findings to file after the merge
+    (no-record)`, and it goes to a fresh evaluation. It covers only the head it gated: a head that moved during the run stops it
+    (`head-moved`), and a fresh evaluator session re-gates the new one. Findings to file after the merge
     are left in the PR body as `To file:` lines (`skills/_shared/follow-ups-section.md`).
-    **Any other PR** it merges per the configured per-PR-type policy (default `ask`) and the strategy rules for
-    the PR's shape — and only the head SHA it gated and reviewed, and only when that head contained
-    the base tip at its last pre-merge refresh (`--match-head-commit` pins the head through the
-    merge; the base is not re-checked after that refresh, nor by the head-pinned manual command
-    printed for a BLOCKED or deferred merge); otherwise it skips the merge with a named reason
-    (`head-moved` / `base-moved`), and a fresh evaluator session re-gates the new head. On a standard
-    or story PR the evaluator brings a moved base in itself (#255): it merges the base into the PR
+    On a standard or story PR whose base has moved, the evaluator brings it in itself at the evaluation's opening
+    (#255): it merges the base into the PR
     branch in its own worktree (`workspace.py sync-base`, never a rebase), gates the new head — health,
     live review threads, the merge guard and policy — and reviews a **base-only update** by
     carry-forward: when a script fact proves every commit since the head this account approved is a
     clean merge of base commits touching none of the PR's files, with its issues, plans and rigor
     unchanged, the earlier evaluation is carried instead of repeated, recorded in an
-    `<!-- evaluator-verdict:v1 -->` PR comment (§7). It updates at most three times a session, so
-    `base-moved` ends one only past that bound or when the update cannot run. A conflicting
-    branch (`DIRTY`) clears the same way, once the conflict is resolved and pushed — on the
-    epic-integration PR, `base-moved` and `DIRTY` route through the resolver's epic drift
-    rectification first, with no base update and no carry. A PR whose changed paths match the repo's declared sensitive paths
-    (`<!-- pr-evaluator-sensitive-paths -->`), or that changes that declaration itself, merges only
-    through the operator gate, whatever its type's policy (#96); so does any PR when the declaration
+    `<!-- evaluator-verdict:v1 -->` PR comment (§7). It updates at most three times a session. A base that moves later is
+    the merger's to bring in, except where the approval would record no issue, since the merger can never carry that one
+    to a new head: it stops as `base-moved`, as an opening update that cannot run does. A conflicting
+    branch (`DIRTY`) stops it too, until the conflict is resolved and pushed. The epic-integration PR gets no base
+    update and no carry: its `base-moved` and `DIRTY` go to the resolver's epic drift rectification before any approval.
+    A PR whose changed paths match the repo's declared sensitive paths
+    (`<!-- pr-evaluator-sensitive-paths -->`), or that changes that declaration itself, is approved only
+    through the operator gate, whatever its type's policy (#96); so is any PR when the declaration
     cannot be read, or carries a line no pattern parses from, any PR that changes the rigor block
     (`<!-- ctrl-freaq-rigor -->`, §5.4(e), #198), and any PR that changes its own `<!-- ui-prototype -->`
     block (#241), whose fidelity level and reading prose the design check judges that PR's build by.
   - (g) Moved to the merger (§6.11, #290): recording a merged story in the epic delivery log and closing it. The letter stays, since
     §5.x letters are cited individually elsewhere.
-  - (h) Leaves the work workspace in place after merge and hands the operator the
-    `workspace-close` command (the one reclamation path — merged, abandoned, or mis-opened). After an approval of a
-    PR into the default branch it hands over none: the merger still works in that worktree, and gives the command
-    in its summary once the PR has merged (#287).
+  - (h) Leaves the work workspace in place and hands over no command to release it: the merger still works in that
+    worktree, and gives the `workspace-close` command (the one reclamation path — merged, abandoned, or mis-opened) in
+    its summary once the PR has merged (#287, #290).
 - **§5.6 slicer.** Appended after §5.5 rather than inserted at its conceptual position: §5.x numbers
   are cited individually elsewhere (e.g. §5.4(b), §5.5(f)), so renumbering would dangle those
   references. The conceptual order is drafter → researcher → **slicer** → planner.

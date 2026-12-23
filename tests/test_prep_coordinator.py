@@ -533,9 +533,9 @@ def _verdict(verdict="APPROVE", login="alice", **kw):
 
 
 class BuildUnitApprovedTests(unittest.TestCase):
-    """#287: `pr.approved` — the counted APPROVE the merger's queue reads, on a ready PR into the default branch."""
+    """#287: `pr.approved` — the counted APPROVE the merger's queue reads, on a ready PR into any branch (#290)."""
 
-    def _unit(self, comments, base="main", draft=False, worktree=True, pr_decision=None, default=("main", None)):
+    def _unit(self, comments, base="main", draft=False, worktree=True, pr_decision=None):
         fact = {"number": 160, "isDraft": draft, "headRefName": "152-date", "url": "u"}
         calls = self.calls = []
 
@@ -549,10 +549,6 @@ class BuildUnitApprovedTests(unittest.TestCase):
             def pr_facts(self, number):
                 calls.append(number)
                 return (None, pr_decision) if pr_decision else ({"thread": comments, "baseRefName": base}, None)
-
-            def default_branch(self):
-                calls.append("default")
-                return default
         with mock.patch.object(pc.branching, "partition_prs_for_issue", return_value=([fact], [])), \
                 mock.patch.object(pc.branching, "classify_prior_pr_row", return_value=("open-pr-yours", fact)), \
                 mock.patch.object(pc, "_worktree_for", return_value=_wt("152-date") if worktree else None):
@@ -563,12 +559,11 @@ class BuildUnitApprovedTests(unittest.TestCase):
         self.assertIsNone(decision)
         return unit["pr"]["approved"]
 
-    def test_a_counted_approval_into_the_default_branch_is_approved(self):
+    def test_a_counted_approval_is_approved_whatever_the_branch(self):
         self.assertIs(self._approved([_verdict()]), True)
         self.assertIs(self._approved([_verdict()], worktree=False), True)  # the folded open names its start
-
-    def test_a_story_pr_carrying_an_approval_is_not(self):
-        self.assertIs(self._approved([_verdict()], base="epic/150-inbox"), False)
+        for base in ("epic/150-inbox", "release/2"):
+            self.assertIs(self._approved([_verdict()], base=base), True, base)
 
     def test_nothing_the_merger_would_not_queue_is_approved(self):
         cases = {"no record": [], "a voided one": [_verdict("COMMENT")], "another account's": [_verdict(login="bob")],
@@ -576,7 +571,6 @@ class BuildUnitApprovedTests(unittest.TestCase):
         for name, comments in cases.items():
             with self.subTest(name):
                 self.assertIs(self._approved(comments), False)
-                self.assertEqual(self.calls, [160], "the default branch is read only for an approval")
 
     def test_a_draft_reads_no_approval(self):
         unit, _decision = self._unit([_verdict()], draft=True)
@@ -586,7 +580,6 @@ class BuildUnitApprovedTests(unittest.TestCase):
     def test_a_reads_decision_is_passed_through(self):
         auth = {"code": "AUTH_REQUIRED"}
         self.assertEqual(self._unit([], pr_decision=auth), (None, auth))
-        self.assertEqual(self._unit([_verdict()], default=(None, auth)), (None, auth))
 
 
 class BuildUnitResearchTrustTests(unittest.TestCase):
@@ -1421,7 +1414,7 @@ class ScriptTests(unittest.TestCase):
 class ApprovedPrTests(CoordinatorSandboxTestCase):
     """#287, the whole prep: a ready PR's own conversation and GitHub's default branch decide who is offered."""
 
-    def _case(self, name, issue_pr, comments, default="main"):
+    def _case(self, name, issue_pr, comments):
         """A copy of fixture case ``name`` whose PR ``issue_pr`` is ready and carries ``comments``."""
         dest = Path(self.scratch) / "fixtures"
         shutil.copytree(shimenv.fixture_case_dir(name), dest)
@@ -1433,10 +1426,6 @@ class ApprovedPrTests(CoordinatorSandboxTestCase):
         self.assertEqual(view["number"], issue_pr)
         view.update(isDraft=False, comments=comments, baseRefName="main")
         (dest / "pr_view.json").write_text(json.dumps(view), encoding="utf-8")
-        (dest / "repo.json").write_text(json.dumps({"default_branch": default}), encoding="utf-8")
-        manifest = json.loads((dest / "manifest.json").read_text(encoding="utf-8"))
-        manifest.append({"argv": ["api", "repos/octo/widgets"], "stdout_file": "repo.json"})
-        (dest / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         return str(dest)
 
     def _viewer(self):
@@ -1487,12 +1476,6 @@ class ApprovedPrTests(CoordinatorSandboxTestCase):
         self.assertEqual(envelope["stage"], pc.STAGE_NEEDS_WORKSPACE)
         self.assertIs(envelope["epic"]["integration"]["approved"], True)
         self.assertIs(envelope["rigor_offer"]["first_run"], False)
-
-    def test_the_default_branch_is_githubs_not_the_clones(self):
-        # The clone's origin/HEAD still says `main`; the evaluator, which asks GitHub, would merge this PR itself.
-        self._add_worktree("100-fix-the-widget")
-        fixtures = self._case("prep_coordinator_draft_phases", 58, [_verdict(login=self._viewer())], default="trunk")
-        self.assertEqual(self._envelope(100, fixtures)["next"]["skill"], "evaluator")
 
     def test_an_approved_integration_pr_offers_the_merger_from_the_root(self):
         self._add_worktree("epic/150-inbox", push=True)

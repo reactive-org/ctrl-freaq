@@ -2,7 +2,7 @@
 
 Route for `vector.type == epic-integration` (head matches `epic/<N>-<slug>`, base `main`). One PR that
 lands the accumulated diff of every child story onto `main` in a single merge — a qualitatively larger
-risk surface than a single-issue PR. This session never merges it (`facts.merged_by` is always `merger` here, #287): it
+risk surface than a single-issue PR. This session never merges it (#287): it
 ends at the posted verdict, and the merger asks the operator how to merge it before it does.
 
 **Run the spine first.** Read [`evaluate-spine.md`](evaluate-spine.md) and execute it end to end.
