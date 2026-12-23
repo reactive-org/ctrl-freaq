@@ -168,6 +168,21 @@ class EpicQueueTests(MergerSandbox):
             self.assertFalse(merger_lock.lock_path(REPO, self.epic.branch, self.locks).exists())
 
 
+    def test_a_sign_in_failure_on_the_epic_is_the_decision_and_gives_the_lock_back(self):
+        self.stories(1)
+        self.auth_fail = [["issue", "view", "9"]]
+        answer = self.envelope(self.prep_result("1"))
+        self.assertEqual((answer["status"], answer["decision"]["code"]), ("needs_decision", "AUTH_REQUIRED"))
+        self.assertFalse(merger_lock.lock_path(REPO, self.epic.branch, self.locks).exists())
+
+    def test_a_branch_no_open_pr_is_into_is_said(self):
+        self.stories(1)
+        self.prs[1].base = "epic/9-widgetz"
+        facts = self.prep("--target", "main")
+        self.assertEqual(facts["queue"], [])
+        self.assertEqual(facts["attention"], ["no open PR is into main: check the branch's name if you expected some"])
+
+
 class LockTests(MergerSandbox):
     def setUp(self):
         super().setUp()

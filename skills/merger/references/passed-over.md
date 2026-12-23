@@ -11,5 +11,5 @@ evaluation would not fix any of these. Read it when a queue entry or a `check` c
 | `stale-worktree` | pull the PR's branch in its worktree |
 | `fork` | a person merges it on GitHub: this run cannot push to a fork's branch |
 | `review-required` | the review another person still owes on GitHub |
-| `waits-on` | the stories the epic plan puts before it, which the detail (or the entry's `waits_on`) names, merging first; or naming this PR (`/ctrl-freaq:merger #<N>`), whose card then asks to merge it ahead of them |
+| `waits-on` | every story the detail (or the entry's `waits_on`) names having its record in the epic's delivery log, which its own merge writes. Not merged yet: it merges first. Merged with no record, or with two: `/ctrl-freaq:merger #<its PR>` writes a missing one, and a second one has to be deleted. Or name this PR (`/ctrl-freaq:merger #<N>`): its card then asks to merge it ahead of them |
 | `no-checks` | CI, or static checks declared through `/ctrl-freaq:setup`: nothing here can test the merged result |

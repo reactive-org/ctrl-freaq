@@ -112,15 +112,18 @@ def _entry(pr, record, root, default_branch):
 
 def _read_waits(repo, target, queue, prs, root, scratch):
     """Fill each entry's ``story`` and ``waits_on`` from the epic whose branch ``target`` is, and return the attention lines.
-    The epic is gathered once. Exits 1 when it, or its one plan, cannot be read."""
+    The epic is gathered once. Raises ``merge_route._Decision`` on ``AUTH_REQUIRED``, and exits 1 when the epic, or its one
+    plan, cannot be read."""
     match = prep_evaluator._EPIC_BRANCH_NUMBER_RE.match(target)
     if match is None or not queue:
         return []
     epic = int(match.group(1))
-    folder = str(merge_route.trusted_dir(Path(scratch) / ("epic-%d" % epic)))
-    envelope = prep_evaluator._gather_epic(epic, repo, folder) or prep_evaluator._gather_epic(epic, repo, folder)
+    path = merge_route.trusted_dir(Path(scratch) / ("epic-%d" % epic))
+    folder = str(path)
+    envelope, why = merge_route._read_twice(lambda: merge_route.read_issue(epic, repo, folder), path / "unread.txt")
     if envelope is None:
-        sys.stderr.write("prep_merger: epic #%d could not be read, so the order of its stories is unknown\n" % epic)
+        sys.stderr.write("prep_merger: epic #%d could not be read, so the order of its stories is unknown: %s\n"
+                         % (epic, why))
         sys.exit(1)
     attention = []
     for entry in queue:
@@ -174,6 +177,9 @@ def _read_queue(repo, target, named, root, scratch, viewer, default_branch):
     if len(listed) >= LIST_LIMIT:
         attention.append("%d open PRs into %s listed, the limit; an older approved one may be missing — name it to "
                          "merge it" % (len(listed), target))
+    if not listed:
+        # Any branch is a target, and GitHub answers a name it does not know with an empty list.
+        attention.append("no open PR is into %s: check the branch's name if you expected some" % target)
     by_number = {pr["number"]: pr for pr in listed}
     if named:
         candidates = [by_number.get(number) or merge_route.read_pr(repo, number, cwd=root) for number in named]

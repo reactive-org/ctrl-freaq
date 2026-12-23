@@ -216,6 +216,19 @@ def read_pr(repo, number, cwd=None):
     return json.loads(result.stdout)
 
 
+def read_issue(number, repo, folder):
+    """One issue's ``gh_gather`` envelope, its spills in ``folder``. Raises :class:`_Decision` on ``AUTH_REQUIRED``, and
+    ``RuntimeError`` on any other failed read, a number that is no issue included."""
+    _code, envelope = gh_gather.run(str(number), repo, scratch_dir=str(folder), stream=prep_evaluator._DiscardStream())
+    if envelope is None:
+        raise RuntimeError("#%s could not be read" % number)
+    if envelope["status"] == "needs_decision":
+        if envelope["decision"]["code"] == AUTH_REQUIRED:
+            raise _Decision(envelope["decision"])
+        raise RuntimeError(envelope["decision"]["summary"])
+    return envelope
+
+
 def read_pass_reason(root, pr, expected_head=None):
     """``(worktree path | None, reason | None)``: every :data:`PASS_REASONS` condition but ``no-checks`` and ``waits-on``, for ``pr``
     (its ``isCrossRepository``, ``headRefName``, ``headRefOid`` and ``reviewDecision``).

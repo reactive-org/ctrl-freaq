@@ -543,7 +543,9 @@ def _design_source(closing_issues, plans_by_issue, issue_envelopes, branch_issue
         sys.stderr.write("prep_evaluator: gh_gather on branch issue #%s failed (exit %d)\n" % (branch_issue, issue_exit))
         sys.exit(1)
     plan_facts, plan_notices = _build_plan_facts(envelope, scratch_dir, branch_issue, pr_number)
-    notices.extend(trust.untrusted_notices(envelope.get("notices") or []))
+    # All of them, as for a closing issue: `facts.blocked_by` is read from this gather, so a host that serves no
+    # dependencies has to be said (`DEPS_UNSUPPORTED`).
+    notices.extend(envelope.get("notices") or [])
     notices.extend(plan_notices)
     return ([{"number": branch_issue}], {str(branch_issue): plan_facts}, {branch_issue: envelope}), None
 

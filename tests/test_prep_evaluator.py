@@ -2763,6 +2763,13 @@ class CarryForwardFactTests(PrepEvaluatorSandboxTestCase):
         self.assertTrue(any(line.startswith("this branch's issue #43 has 1 open native blocker")
                             for line in envelope["attention"]))
 
+    def test_a_story_pr_says_when_its_branch_issues_blockers_cannot_be_read(self):
+        envelope = {"status": "ok", "thread": "[]", "thread_mode": "inline", "notices": ["DEPS_UNSUPPORTED"]}
+        notices = []
+        with mock.patch.object(prep_evaluator.gh_gather, "run", return_value=(0, envelope)):
+            prep_evaluator._design_source([], {}, {}, 43, True, "octo/widgets", self.scratch, 88, notices)
+        self.assertEqual(notices, ["DEPS_UNSUPPORTED"])
+
     def test_a_default_base_pr_with_no_closing_reference_reads_no_inputs(self):
         envelope = self._run_mutated("prep_evaluator_default_base_no_closing", self._add_record("a" * 40, "f" * 64))
         fact = envelope["carry_forward"]
