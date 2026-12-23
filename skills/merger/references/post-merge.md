@@ -27,7 +27,7 @@ when it only added the PR to GitHub's own merge queue.
 
 A lost lock or a hard failure here leaves the PR as a second null does: report it by the same two cases. The summary also says what each notice
 left undone: `POST_MERGE_UNREAD`, `PR_AUTHOR_ASSOCIATION_UNAVAILABLE`, `SLICES_UNREAD`, `SLICES_ELSEWHERE`,
-`WORKTREE_UNREAD`, `EPIC_UNREAD`, `DELIVERY_DIFF_UNREAD`, `DELIVERY_LOG_AMBIGUOUS`, `DELIVERY_NEWER`, `MARKER_UNTRUSTED`.
+`WORKTREE_UNREAD`, `EPIC_UNREAD`, `DELIVERY_DIFF_UNREAD`, `DELIVERY_PLAN_UNREAD`, `DELIVERY_LOG_AMBIGUOUS`, `DELIVERY_NEWER`, `MARKER_UNTRUSTED`.
 
 **Who closes the PR's issue** depends on the branch. On the default branch GitHub does, by its own auto-close. On an epic's
 branch step 1 closes the story. On any other branch the issue stays open: GitHub closes it when that branch reaches the
@@ -35,9 +35,16 @@ default one.
 
 **`trusted` false → record and close no story, close no slice and file none.** The PR's author chose which issues it closes and wrote its body, and
 the repo does not trust that author's text. List the `story` (unless `story.recorded`), each open slice, `To file:` item and polish group in the summary, for
-the operator to check and handle by hand, then go on to the next PR; with none of them, say nothing. A story left
-unrecorded holds the stories that wait for it: say that they stay held until the operator records it on the epic
-([`../../_shared/epic-delivery-log.md`](../../_shared/epic-delivery-log.md)) or names them to merge ahead of it. With the notice
+the operator to check and handle by hand, then go on to the next PR; with none of them, say nothing. For the story, by what
+the epic's log already holds:
+
+- `story.counted` true → another PR's record stands and holds nothing. The operator edits that record if this PR changed
+  what it says, and never adds a second.
+- `story.counted` false with a `DELIVERY_LOG_AMBIGUOUS` notice naming it → the operator deletes the stale record, adding none.
+- `story.counted` false otherwise → the stories that wait for it are held: say that they stay held until the operator records it on the epic
+  ([`../../_shared/epic-delivery-log.md`](../../_shared/epic-delivery-log.md)) or names them to merge ahead of it.
+
+With the notice
 `PR_AUTHOR_ASSOCIATION_UNAVAILABLE` the author could not be read, twice: say that, not that they are untrusted, and name
 `/ctrl-freaq:merger #<N>` to try again.
 
@@ -47,8 +54,10 @@ unrecorded holds the stories that wait for it: say that they stay held until the
   covers step 2, so go on to step 3.
 - **`story` null with `EPIC_UNREAD`** → the epic could not be read, twice, so nothing is recorded or closed. List the PR in
   the summary with `/ctrl-freaq:merger #<N>`, which finishes it, and go on to step 3.
-- **`story` null otherwise** → the PR names none of the epic's stories, as the up-front card said. There is nothing to
-  record or close: say so, and go on to step 3.
+- **`story` null otherwise** → the PR's issue (`issues`) is not among the epic's stories, so nothing is recorded or closed.
+  Say so and name the issue. If it is one, it stays open, and any story the epic plan makes wait for it stays held: the
+  operator makes it a sub-issue of epic `<epic.number>` on GitHub, then runs `/ctrl-freaq:merger #<N>`, which finishes it. If
+  it is no story, nothing is owed. Go on to step 3.
 
 ## 2. Close the slices left open
 

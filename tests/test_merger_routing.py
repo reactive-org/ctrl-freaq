@@ -331,7 +331,7 @@ class ApprovalAndLockTests(unittest.TestCase):
             if path not in (LEAVING, STORY):  # a story's own delivery-log comment is the other one rewritten in place
                 self.assertFalse([c for c in _commands(path) if "edit-comment" in c], path.name)
         self.assertIn("**Only `leave` and `eject` remove an approval.**", _flat(ROUTER))
-        self.assertIn("**Cancel** → §7: nothing was merged and every approval stands", _flat(FLOW))
+        self.assertIn("**Cancel** → §7: this run merged nothing and every approval stands", _flat(FLOW))
 
     def test_the_three_writes_come_in_order_and_a_failed_void_stops_there(self):
         commands = _commands(LEAVING)
@@ -381,7 +381,7 @@ class PostMergeTests(unittest.TestCase):
         self.assertIn("say that, not that they are untrusted", self.flat)
         source = (REPO_ROOT / "scripts" / "merge_route.py").read_text(encoding="utf-8")
         for notice in ("POST_MERGE_UNREAD", "SLICES_UNREAD", "SLICES_ELSEWHERE", "WORKTREE_UNREAD", "EPIC_UNREAD",
-                       "DELIVERY_DIFF_UNREAD", "DELIVERY_LOG_AMBIGUOUS", "DELIVERY_NEWER"):
+                       "DELIVERY_DIFF_UNREAD", "DELIVERY_PLAN_UNREAD", "DELIVERY_LOG_AMBIGUOUS", "DELIVERY_NEWER"):
             self.assertIn(notice + ":", source)
             self.assertIn("`%s`" % notice, self.flat)
         self.assertIn("`PR_AUTHOR_ASSOCIATION_UNAVAILABLE`", self.flat)
@@ -451,9 +451,21 @@ class StoryActionsTests(unittest.TestCase):
         self.assertIn("Never read the diff yourself", self.flat)
 
     def test_a_pr_merged_earlier_is_finished_before_the_queue(self):
-        each = _section(_flat(FLOW), "## 3. Each PR", "## 4. The merge")
-        self.assertLess(each.index("each `left_out` PR whose `reason` is `merged`"), each.index("take every runnable entry"))
+        before = _section(_flat(FLOW), "## 1. Before the card", "## 2. The up-front card")
+        finish = before.index("Run §6 for each, once per run, before any card.")
+        self.assertLess(finish, before.index("run prep again with the same PRs, `--target <target>` and `--token <lock.token>`"))
+        self.assertLess(finish, before.index("**Nothing to merge**"))
         self.assertNotIn("After the last queued PR", _flat(FLOW))
+
+    def test_only_a_story_with_no_record_that_counts_is_said_to_hold_others(self):
+        self.assertIn("With `story.counted` false, or two legacy logs left by the third command, the stories that wait", self.flat)
+        self.assertIn("**Not done**", _flat(FLOW))
+        self.assertIn("holding the ones that wait for it unless `story.counted`", _flat(FLOW))
+        self.assertIn("`story.counted` true → another PR's record stands and holds nothing.", _flat(POST_MERGE))
+
+    def test_a_story_not_linked_to_its_epic_is_named_with_its_remedy(self):
+        self.assertIn("makes it a sub-issue of epic `<epic.number>` on GitHub, then runs `/ctrl-freaq:merger #<N>`",
+                      _flat(POST_MERGE))
 
     def test_the_summary_names_the_epics_next_step(self):
         end = _section(_flat(FLOW), "- **Next** —")

@@ -50,8 +50,8 @@ Exit 2 is a usage error (fix the arguments and re-run). Any other non-zero exit 
 `merge_route.py` is a hard failure with no envelope: report its stderr verbatim. A number that is an issue, not a PR,
 fails the prep, and `MERGER_TARGET_UNSAFE: <PR>` names a PR into a branch no command can carry safely: a person merges
 it. An epic that cannot be read, or has two plans, fails it too: the order of its stories is unknown. A prep that failed gives back the lock it took itself; one run with `--token`, and every
-`merge_route.py` call, leaves the lock with this run. When that failed prep was re-reading the queue for a set the
-operator typed, the queue in hand still holds: report the error and ask the up-front card again over it. After any
+`merge_route.py` call, leaves the lock with this run. When that failed prep was re-reading the queue
+under `--token`, the queue in hand still holds: report the error and ask the up-front card again over it. After any
 other hard failure, go to the playbook's "Ending the run".
 
 **No other command's failure ends the run.** `gh_persist.py` answering `BODY_TOO_LONG` or `EMPTY_BODY_FILE` is a

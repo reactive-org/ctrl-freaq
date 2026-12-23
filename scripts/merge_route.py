@@ -234,14 +234,14 @@ def waits_unread(epic):
 
 def read_issue(number, repo, folder):
     """One issue's ``gh_gather`` envelope, its spills in ``folder``. Raises :class:`_Decision` on ``AUTH_REQUIRED``, and
-    ``RuntimeError`` on any other failed read, a number that is no issue included."""
+    :class:`_Unread` on any other failed read, a number that is no issue included."""
     _code, envelope = gh_gather.run(str(number), repo, scratch_dir=str(folder), stream=prep_evaluator._DiscardStream())
     if envelope is None:
-        raise RuntimeError("#%s could not be read" % number)
+        raise _Unread("#%s could not be read" % number)
     if envelope["status"] == "needs_decision":
         if envelope["decision"]["code"] == AUTH_REQUIRED:
             raise _Decision(envelope["decision"])
-        raise RuntimeError(envelope["decision"]["summary"])
+        raise _Unread(envelope["decision"]["summary"])
     return envelope
 
 
@@ -1170,21 +1170,14 @@ def _in_this_repo(nodes, home, notices):
     return local
 
 
-def _open_slices(repo, home, issues, folder, notices):
+def _open_slices(repo, home, issues, folder, errors, notices):
     """``(slices, envelopes)``: the open sub-issues of each non-epic issue, its deliverable slices, which GitHub's
     auto-close misses, and the gather of every issue that could be read, by number."""
     slices, envelopes = [], {}
-    for issue in issues:
-        number = issue["number"]
-        code, envelope = gh_gather.run(str(number), repo, scratch_dir=str(folder),
-                                       stream=prep_evaluator._DiscardStream())
-        if envelope is not None and envelope.get("status") == "needs_decision":
-            if envelope["decision"]["code"] == AUTH_REQUIRED:
-                raise _Decision(envelope["decision"])
-            notices.append("SLICES_UNREAD: #%s: %s" % (number, envelope["decision"]["summary"]))
-            continue
-        if code != 0:
-            notices.append("SLICES_UNREAD: #%s could not be read; close its open sub-issues by hand" % number)
+    for number in [issue["number"] for issue in issues]:
+        envelope, why = _read_twice(lambda: read_issue(number, repo, folder), errors)
+        if envelope is None:
+            notices.append("SLICES_UNREAD: #%s: %s; close its open sub-issues by hand" % (number, why))
             continue
         envelopes[number] = envelope
         if not envelope["subissues_available"]:
@@ -1216,7 +1209,8 @@ def _read_epic(repo, pr, folder, errors, notices):
     """The epic whose branch ``pr`` merged into, read as its story's writer needs it, or ``None`` with an ``EPIC_UNREAD``
     notice. ``story`` is the one ``pr`` delivers (``None``: it names none of the epic's). ``record`` is that story's
     record, as ``delivery_log.record_for_story`` finds it, with its comment's ``body``; ``pr`` the PR it names; ``newer``
-    whether that PR merged after this one, so its record stands (``DELIVERY_NEWER``); and ``ambiguous`` whether the story
+    whether that PR merged after this one, so its record stands (``DELIVERY_NEWER``); ``counted`` whether the log counts the
+    story as merged, whichever PR its record names, which is what releases the stories that wait for it; and ``ambiguous`` whether the story
     has two records, or a line in one of two legacy logs, neither of which counts (``DELIVERY_LOG_AMBIGUOUS``, which an
     epic with two legacy logs gets whatever its story)."""
     number = int(prep_evaluator._EPIC_BRANCH_NUMBER_RE.match(pr["baseRefName"]).group(1))
@@ -1228,7 +1222,7 @@ def _read_epic(repo, pr, folder, errors, notices):
     story = branching.story_for_pr(pr, {entry["number"] for entry in stories})
     thread = load_thread(envelope)
     log, _decision = delivery_log.collect(thread)
-    counted = [comment for comment in thread if trust.is_trusted_comment(comment)]
+    trusted = [comment for comment in thread if trust.is_trusted_comment(comment)]
     untrusted = trust.untrusted_notice(log["untrusted"], delivery_log.MARKER_FAMILY, "epic #%d" % number)
     if untrusted:
         notices.append(untrusted)
@@ -1238,10 +1232,10 @@ def _read_epic(repo, pr, folder, errors, notices):
                                         if delivery_log.comment_rest_id(c) == record["comment_id"]))
     ambiguous = story in log["duplicated_stories"]
     if ambiguous:
-        urls = [c["url"] for c in counted if delivery_log.story_number_for(c) == story]
+        urls = [c["url"] for c in trusted if delivery_log.story_number_for(c) == story]
         notices.append("DELIVERY_LOG_AMBIGUOUS: epic #%d records story #%d %d times, so nothing was recorded: delete the "
                        "stale one first (%s)" % (number, story, len(urls), ", ".join(urls)))
-    legacy = [c for c in counted if c["body"].startswith(delivery_log.MARKER_V1)]
+    legacy = [c for c in trusted if c["body"].startswith(delivery_log.MARKER_V1)]
     if len(legacy) > 1:
         notices.append("DELIVERY_LOG_AMBIGUOUS: epic #%d carries %d legacy delivery logs, so no story recorded only there "
                        "counts as merged: delete the stale one first (%s)"
@@ -1261,7 +1255,8 @@ def _read_epic(repo, pr, folder, errors, notices):
             notices.append("DELIVERY_NEWER: epic #%d's record of story #%d names #%d, which merged after #%d, so it stands"
                            % (number, story, recorded, pr["number"]))
     return {"number": number, "body": prep_evaluator._issue_body(envelope), "stories": stories, "story": story,
-            "tier": tier, "record": record, "ambiguous": ambiguous, "pr": recorded, "newer": newer}
+            "tier": tier, "record": record, "ambiguous": ambiguous, "pr": recorded, "newer": newer,
+            "counted": story in {entry["story"] for entry in log["entries"]}}
 
 
 def _merged_diff(pr, root, path):
@@ -1284,15 +1279,26 @@ def _merged_diff(pr, root, path):
 
 def _delivery(pr, epic, envelope, root, folder, errors, notices):
     """What the delivered shape is written from, each a path or ``None``: the merged diff, the story's plan and its earlier
-    record. ``None``, with a ``DELIVERY_DIFF_UNREAD`` notice, when there is no diff to read."""
+    record. ``None``, with a ``DELIVERY_DIFF_UNREAD`` notice, when there is no diff to read. A plan that could not be read
+    whole is a ``DELIVERY_PLAN_UNREAD`` notice, so a ``None`` ``plan_path`` without one means the story has none."""
     diff, why = _read_twice(lambda: _merged_diff(pr, root, folder / "merged.diff"), errors)
     if diff is None:
         notices.append("DELIVERY_DIFF_UNREAD: #%d: %s" % (pr["number"], why))
         return None
-    plan, previous = {}, None
-    if envelope is not None:
+    plan, previous, missing = {}, None, None
+    if envelope is None:
+        missing = "it could not be read"
+    else:
         plan, found = prep_evaluator._build_plan_facts(envelope, str(folder), epic["story"], pr["number"])
-        notices += [note.replace("closing issue #", "issue #") for note in trust.untrusted_notices(found)]
+        untrusted = trust.untrusted_notices(found)
+        notices += [note.replace("closing issue #", "issue #") for note in untrusted]
+        if plan.get("ambiguous"):
+            missing = "it carries %d plan comments (%s)" % (len(plan["comment_urls"]), ", ".join(plan["comment_urls"]))
+        elif len(found) > len(untrusted):
+            missing = "a part of its plan could not be read"
+    if missing:
+        notices.append("DELIVERY_PLAN_UNREAD: #%d: story #%d: %s, so its record may not say where what merged differs from "
+                       "the plan: check it by hand" % (pr["number"], epic["story"], missing))
     if epic["record"] is not None:
         previous = folder / "previous-entry.md"
         text = epic["record"]["body"]
@@ -1311,7 +1317,7 @@ def build_post_merge(repo, number, target, root, folder):
 
     Into an epic branch (``pr_type`` ``story``), ``story`` is the one to record and close, ``recorded`` when its record
     already names this PR, ``None`` when the PR names none of the epic's (one naming a PR that merged later stands too, and
-    is a ``DELIVERY_NEWER`` notice); ``epic`` counts the stories that stay open beside
+    is a ``DELIVERY_NEWER`` notice), ``counted`` when the log counts it as merged whichever PR its record names; ``epic`` counts the stories that stay open beside
     it, with a legacy ``## Stories`` checklist's body to write at ``tick_path``; and ``delivery`` is what its record is
     written from (:func:`_delivery`), ``None`` when none is to be written. An epic that could not be read leaves all three
     ``None``. Raises :class:`_Decision` on ``AUTH_REQUIRED``."""
@@ -1368,12 +1374,12 @@ def build_post_merge(repo, number, target, root, folder):
         # An epic's branch takes only its stories: with none identified, nothing says whose slices these are.
         owners = [{"number": epic["story"]}] if epic is not None and epic["story"] is not None else []
         issues = owners or issues
-    slices, envelopes = _open_slices(repo, home, owners, folder, notices)
+    slices, envelopes = _open_slices(repo, home, owners, folder, errors, notices)
     if epic is not None:
         story, ticked = epic["story"], None
         recorded = epic["pr"] == number
         if story is not None:
-            payload["story"] = {"number": story, "recorded": recorded}
+            payload["story"] = {"number": story, "recorded": recorded, "counted": epic["counted"]}
             ticked = story_set.tick(epic["body"], story) if trusted else None
             if trusted and not (recorded or epic["newer"] or epic["ambiguous"]):
                 payload["delivery"] = _delivery(pr, epic, envelopes.get(story), root, folder, errors, notices)

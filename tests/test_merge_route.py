@@ -1402,7 +1402,7 @@ class StoryPostMergeTests(MergerSandbox):
         owed = self.merged()
         self.assertEqual((owed["pr_type"], owed["issues"], owed["notices"]), ("story", [101], []))
         self.assertEqual(owed["slices"], [{"number": 201, "title": "One", "parent": 101}])
-        self.assertEqual(owed["story"], {"number": 101, "recorded": False})
+        self.assertEqual(owed["story"], {"number": 101, "recorded": False, "counted": False})
         self.assertEqual(owed["epic"], {"number": 9, "open_stories": 1, "total": 2, "tick_path": None})
         delivery = owed["delivery"]
         self.assertIsNone(delivery["previous_path"])
@@ -1439,7 +1439,7 @@ class StoryPostMergeTests(MergerSandbox):
         earlier = self.earlier_pr()
         self.epic.comments = ["a note", self.record(pr=earlier, shape="old")]
         owed = self.route("post-merge", self.pr)
-        self.assertFalse(owed["story"]["recorded"])  # another PR's
+        self.assertEqual(owed["story"], {"number": 101, "recorded": False, "counted": True})  # another PR's
         self.assertEqual(Path(owed["delivery"]["previous_path"]).read_text(encoding="utf-8"), self.epic.comments[1])
         entry = self.entry()
         self.assertEqual((entry["write"], entry["comment_id"]), ("edit-comment", 901))
@@ -1471,7 +1471,7 @@ class StoryPostMergeTests(MergerSandbox):
     def test_a_record_naming_a_pr_that_merged_later_stands(self):
         self.epic.comments = [self.record(pr=self.earlier_pr("2026-12-21T09:30:01Z"))]
         owed = self.merged()
-        self.assertEqual((owed["story"], owed["delivery"]), ({"number": 101, "recorded": False}, None))
+        self.assertEqual((owed["story"], owed["delivery"]), ({"number": 101, "recorded": False, "counted": True}, None))
         self.assertEqual((self.notices(owed), len(owed["slices"])), (["DELIVERY_NEWER"], 1))
         self.assertEqual(self.entry()["write"], "none")
         self.gh_fail = [["pr", "view", "5"]]
@@ -1506,7 +1506,7 @@ class StoryPostMergeTests(MergerSandbox):
         for body in (self.record(), "<!-- epic-delivery-log:v1 -->\n%s" % self.line()):
             self.epic.comments = [body]
             owed = self.merged() if self.pr.state == "OPEN" else self.route("post-merge", self.pr)
-            self.assertEqual((owed["story"], owed["delivery"]), ({"number": 101, "recorded": True}, None))
+            self.assertEqual((owed["story"], owed["delivery"]), ({"number": 101, "recorded": True, "counted": True}, None))
             self.assertEqual(len(owed["slices"]), 1)
             entry = self.entry()
             self.assertEqual((entry["write"], entry["path"]), ("none", None))
@@ -1527,12 +1527,13 @@ class StoryPostMergeTests(MergerSandbox):
         self.prep("1")
         owed = self.route("post-merge", self.pr)
         self.assertEqual((owed["delivery"], self.notices(owed)), (None, ["DELIVERY_DIFF_UNREAD"]))
-        self.assertEqual(owed["story"], {"number": 101, "recorded": False})
+        self.assertEqual(owed["story"], {"number": 101, "recorded": False, "counted": False})
 
     def test_a_story_recorded_twice_names_both_comments_and_takes_no_third(self):
         self.epic.comments = [self.record(story=102), self.record(story=102), self.record(pr=5), self.record(pr=6)]
         owed = self.merged()
         self.assertEqual((owed["delivery"], self.notices(owed)), (None, ["DELIVERY_LOG_AMBIGUOUS"]))
+        self.assertFalse(owed["story"]["counted"])
         for comment in (902, 903):
             self.assertIn("issuecomment-%d" % comment, owed["notices"][0])
         self.assertNotIn("issuecomment-900", owed["notices"][0])
@@ -1559,7 +1560,7 @@ class StoryPostMergeTests(MergerSandbox):
         real = self._answers
         self._answers = lambda: ((argv, "NONE" if ".author_association" in argv else answer) for argv, answer in real())
         owed = self.merged()
-        self.assertEqual((owed["trusted"], owed["story"]), (False, {"number": 101, "recorded": False}))
+        self.assertEqual((owed["trusted"], owed["story"]), (False, {"number": 101, "recorded": False, "counted": False}))
         self.assertEqual((owed["delivery"], owed["epic"]["tick_path"]), (None, None))
 
     def test_a_legacy_epics_line_is_staged_ticked(self):
@@ -1581,6 +1582,9 @@ class StoryPostMergeTests(MergerSandbox):
         owed = self.merged()
         self.assertEqual((owed["story"], owed["delivery"], owed["slices"], owed["issues"]), (None, None, [], [101]))
         self.assertEqual(owed["epic"]["number"], 9)
+        self.epic.native = True  # linked, the same command finishes it
+        self.assertEqual(self.route("post-merge", self.pr)["story"]["number"], 101)
+        self.epic.native = False
         self.write(self.tmp, {"shape.txt": self.SHAPE})
         refused = self.route_result("delivery-entry", self.pr, "--shape-file", self.tmp / "shape.txt")
         self.assertEqual((refused.returncode, refused.stdout), (2, ""))
@@ -1618,6 +1622,43 @@ class StoryPostMergeTests(MergerSandbox):
         owed = self.merged()
         self.assertIsNone(owed["delivery"]["plan_path"])
         self.assertIn("MARKER_UNTRUSTED", self.notices(owed))
+
+    def test_a_plan_that_could_not_be_read_whole_is_said_and_no_plan_is_not(self):
+        self.merged()
+        real, calls = merge_route.read_issue, []
+
+        def flaky(number, *args):
+            calls.append(number)
+            if number == 101 and calls.count(101) <= failures:
+                raise merge_route._Unread("dropped")
+            return real(number, *args)
+
+        def owed():
+            calls.clear()
+            with self.in_process(), mock.patch.object(merge_route, "read_issue", flaky):
+                payload, notices = merge_route.build_post_merge(REPO, 1, self.target, str(self.root),
+                                                                self.scratch / "pr-1")
+            return payload["delivery"]["plan_path"] is not None, [notice.split(":")[0] for notice in notices]
+
+        failures = 1
+        self.assertEqual(owed(), (True, []))
+        failures = 2
+        self.assertEqual(owed(), (False, ["SLICES_UNREAD", "DELIVERY_PLAN_UNREAD"]))
+        failures = 0
+        self.pr.issue_comments = [self.pr.plan_body]
+        self.assertEqual(owed(), (False, ["DELIVERY_PLAN_UNREAD"]))
+        said = self.route("post-merge", self.pr)["notices"][0]
+        self.assertIn("carries 2 plan comments", said)
+        self.assertIn("issuecomment-10101", said)
+        self.pr.plan, self.pr.issue_comments = None, []
+        self.assertEqual(owed(), (False, []))
+
+    def test_two_records_beside_a_legacy_line_do_not_count(self):
+        self.epic.comments = [self.record(pr=5), self.record(pr=6), "<!-- epic-delivery-log:v1 -->\n%s" % self.line(pr=4)]
+        self.earlier_pr()
+        self.prs[4] = self.prs[5]
+        self.prs[4].number = 4
+        self.assertFalse(self.merged()["story"]["counted"])
 
     def test_a_failed_read_writes_nothing(self):
         self.merged()

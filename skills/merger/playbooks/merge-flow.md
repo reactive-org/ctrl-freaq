@@ -6,7 +6,10 @@ is the prep's or a `merge_route.py` answer's. `<scratch>` is `facts.scratch`, `<
 
 ## 1. Before the card
 
-- **Nothing to merge** (no `queue` entry is `runnable`) → no up-front card. Go to §3.
+- **A `left_out` PR whose `reason` is `merged`** still owes what a stopped run left. Run §6 for each, once per run, before any
+  card. Then, when a `queue` entry has a `waits_on`, run prep again with the same PRs, `--target <target>` and `--token
+  <lock.token>`, and go on with the new facts: a record just written has cleared a wait the card would ask about.
+- **Nothing to merge** (no `queue` entry is `runnable`) → no up-front card. Go to §7.
 - **The queue is one runnable `epic-integration` PR** → no up-front card either: §5's card shows it and asks. Go to §3.
 - Otherwise → §2.
 
@@ -30,20 +33,16 @@ Print its supporting block after the brief, one line per PR, each PR a link with
   ([`../references/passed-over.md`](../references/passed-over.md)).
 - **Not in the queue** — each `left_out` entry and its reason: `no-approval-fields` was approved by an older release
   that recorded no approval time or merge, so it needs a fresh evaluation; `draft`, `no-record` (no approval that
-  counts), `wrong-base` and `not-open` in plain words; `merged` is already in, and only what it still owes runs, before
-  the queue.
+  counts), `wrong-base` and `not-open` in plain words; `merged` was already in, and what it owed has been run.
 - Every `attention` line, and every notice prep returned.
 
-**The answers.** **Merge in this order** → §3. **Cancel** → §7: nothing was merged and every approval stands. A set or
+**The answers.** **Merge in this order** → §3. **Cancel** → §7: this run merged nothing and every approval stands. A set or
 an order typed in Other → run prep again with those PRs, `--target <target>` and `--token <lock.token>`, then start again at §1
 with the new facts: they may need another card, or none. "more" prints the evidence and asks the same card again.
 
 ## 3. Each PR, in queue order
 
-**First, each `left_out` PR whose `reason` is `merged`**: run §6 for it. A run that stopped after its merge is finished this
-way, and before the queue because a story that waits for it is passed over until its record is written.
-
-Then take every runnable entry in turn, and finish one before starting the next. An entry prep could not run is passed over
+Take every runnable entry in turn, and finish one before starting the next. An entry prep could not run is passed over
 as the card said. For each, start at `check`:
 
 ```bash
@@ -174,7 +173,7 @@ holds the checks an updated head still has to show, which the next run reads.
   line. Say it whether or not a card did.
 - **Not reached** — on a run that stopped early: which PRs, that their approvals stand, and why it stopped.
 - **Not done** — the unrecorded story, findings and open slices of a PR whose author is not trusted or could not be read, any item whose filing failed, and every other write that
-  failed, with its error: a story merged but not recorded, so still open and holding the ones that wait for it, a slice still open, what a merged PR owes that could not be read, a PR body not updated (with the issue links), an approval that could not
+  failed, with its error: a story merged but not recorded, so still open, and holding the ones that wait for it unless `story.counted`, a PR whose issue is not among the epic's stories, a slice still open, what a merged PR owes that could not be read, a PR body not updated (with the issue links), an approval that could not
   be removed and still stands.
 - **Not checked** — each script notice, in plain words, and a merge that only the declared checks tested, naming the
   commands that ran.

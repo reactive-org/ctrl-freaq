@@ -370,28 +370,32 @@ class EpicTests(MergerRunCase):
         self.merge(self.first)
         self.assertRoutes(self.route("check", self.second), "pass-over", None, ["waits-on"])
         owed = self.finish(self.first)
-        self.assertEqual((owed["story"], owed["epic"]["open_stories"]), ({"number": 101, "recorded": False}, 1))
+        self.assertEqual((owed["story"], owed["epic"]["open_stories"]), ({"number": 101, "recorded": False, "counted": False}, 1))
         self.assertEqual([item["item"] for item in owed["to_file"]], ["the timer keeps running"])
         self.assertRoutes(self.route("check", self.second), "update")
         self.assertRoutes(self.update(self.second), "route", "merge")
         self.merge(self.second)
         self.epic.closed = {101}
         self.assertEqual(self.finish(self.second)["epic"]["open_stories"], 0)
-        self.assertEqual(self.route("post-merge", self.first)["story"], {"number": 101, "recorded": True})
+        self.assertEqual(self.route("post-merge", self.first)["story"], {"number": 101, "recorded": True, "counted": True})
 
     def test_a_story_merged_earlier_is_finished_before_the_one_that_waits_for_it(self):
         self.merge(self.first)  # by a run that stopped before its record
         facts = self.prep("1", "2")
         self.assertEqual([(pr["number"], pr["reason"]) for pr in facts["left_out"]], [(1, "merged")])
         self.assertRoutes(self.route("check", self.second), "pass-over", None, ["waits-on"])
+        wait = {"story": 101, "gate": "merge", "condition": None, "ahead": False}
+        reread = ("1", "2", "--target", self.epic.branch, "--token", self.token)
+        self.assertEqual(self.prep(*reread)["queue"][0]["waits_on"], [wait])  # what the card asks about if this fails
         self.finish(self.first)
+        self.assertEqual(self.prep(*reread)["queue"][0]["waits_on"], [])
         self.assertRoutes(self.route("check", self.second), "update")
 
     def test_a_story_that_could_not_be_recorded_holds_the_one_behind_it(self):
         self.prep("--target", self.epic.branch)
         self.merge(self.first)
         git(["update-ref", "-d", "refs/pull/1/head"], self.origin.path)
-        self.assertEqual(self.finish(self.first)["story"], {"number": 101, "recorded": False})
+        self.assertEqual(self.finish(self.first)["story"], {"number": 101, "recorded": False, "counted": False})
         self.assertEqual(self.epic.comments, [])
         answer = self.route("check", self.second)
         self.assertRoutes(answer, "pass-over", None, ["waits-on"])

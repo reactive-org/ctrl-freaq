@@ -7,10 +7,10 @@ One deterministic mechanism, one home: given an epic issue's already-fetched com
 back what each shipped story delivered — resolved across the two tiers, ordered by merge order, and
 labelled with which tier answered.
 
-**Why this module exists.** The log has two real consumers with different needs — ``prep_evaluator``
-(the writer's prep: *where is this story already recorded, and under which id?*) and
-``prep_planner`` (the reader's prep, at two call sites: *what has every predecessor delivered?*). A
-per-prep local helper would put the tier resolution and the ``log_source`` classification in three
+**Why this module exists.** The log's consumers ask different things of it — ``merge_route`` (the
+writer: *where is this story already recorded, and under which id?*), ``prep_planner`` (*what has
+every predecessor delivered?*), ``prep_evaluator`` and ``prep_coordinator`` (*which stories have
+shipped?*). A per-caller helper would put the tier resolution and the ``log_source`` classification in three
 places, and the one that disagreed would be the one nobody read until a plan grounded on a stale
 contract. That is the same two-places-disagree failure the hardcoded doc-path lists were retired
 for. This is the ``oq_tracker.py`` / ``doc_catalogue.py`` promotion pattern: one literal algorithm
@@ -18,16 +18,14 @@ serving one shared contract named by real consumers, not similarly-shaped copies
 
 **Why the read is a thread scan and never a marker gather.** ``gh_gather``'s ``marker_prefix`` is a
 single-match lookup — more than one hit is ``MARKER_AMBIGUOUS`` by construction — so it cannot
-express "collect every per-story entry". It also could not serve the writer: the evaluator's epic
-facts are built from the PR's base ref alone (no story number in hand, and a PR's closing-issue set
-may be empty or plural), and a per-story lookup would blind it to the legacy tier, letting a
+express "collect every per-story entry". It also could not serve the writer: a per-story lookup would blind it to the legacy tier, letting a
 re-record write a second, divergent record for one story. The thread is already in the gather's
 envelope, fully paginated, so scanning it costs **zero** extra ``gh`` calls for either consumer.
 
 Every function is a pure, non-emitting core (architecture.md §2's pure-core pattern, the S8 lock):
 never prints, never exits, never raises on malformed input. A prep composes these in-process and
 merges the returned notices/decision into its own envelope. There is no CLI surface (no shebang, no
-``main()``): the only callers are prep scripts, exactly like ``branching.py``.
+``main()``): the callers are the prep scripts and ``merge_route.py``, in-process.
 """
 
 import re
@@ -150,7 +148,7 @@ def collect(thread_list):
 
     Returns ``(log, decision)``. ``decision`` is a ``MARKER_AMBIGUOUS`` payload when one story
     carries more than one per-story comment, or the epic carries more than one legacy comment — both
-    are genuine duplicates, and both are the caller's to degrade or forward (the evaluator degrades:
+    are genuine duplicates, and both are the caller's to degrade or forward (the merger and the evaluator degrade:
     a merge already judged on its own gates must not stall on its log; the planner forwards, because
     an unknown shape for a predecessor's contract is exactly what it must not ground on).
 
@@ -178,7 +176,7 @@ def collect(thread_list):
 
     # Only a trusted author's log comment counts (pipelib.trust, #179): the log-marked comments of
     # both tiers are partitioned first, so a stranger's comment can neither record a story, supply its
-    # contract to the planner, make a story ambiguous, nor become the `comment_id` the evaluator's
+    # contract to the planner, make a story ambiguous, nor become the `comment_id` the merger's
     # re-record edits. Unmarked comments pass through untouched and are never counted.
     untrusted = 0
     kept = []

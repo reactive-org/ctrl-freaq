@@ -81,8 +81,9 @@ If either call fails, or its `tick_path` is null now, skip the tick and say so. 
 
 Leave the story open, its slices open and the epic unticked. Skip steps 2 to 4, go on to
 [`post-merge.md`](post-merge.md) step 3, and list the story in the summary with what stopped the record and
-`/ctrl-freaq:merger #<N>`, which finishes it. The stories that wait for this one are passed over meanwhile, their
-approvals kept. What stopped it is one of:
+`/ctrl-freaq:merger #<N>`, which finishes it. With `story.counted` false, or two legacy logs
+left by the third command, the stories that wait for this one are passed over meanwhile, their approvals kept. With it true
+another PR's record already released them, and lacks only this PR's part. What stopped it is one of:
 
 - `DELIVERY_DIFF_UNREAD`: the merged diff could not be read, twice.
 - `DELIVERY_LOG_AMBIGUOUS`: the epic already holds two records of this story, or two legacy logs with its line in one. The

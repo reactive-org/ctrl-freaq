@@ -136,7 +136,8 @@ def _read_waits(repo, target, queue, prs, root, scratch, notices):
         entry.update(story=facts["story"], waits_on=facts["waits_on"])
         if entry["story"] is None:
             attention.append("#%d names none of epic #%d's stories, so no order could be applied to it, and after its "
-                             "merge no story is closed or recorded" % (entry["number"], epic))
+                             "merge no story is closed or recorded: if it delivers one, make its issue a sub-issue of the "
+                             "epic first" % (entry["number"], epic))
         elif facts["plan_listed"] is False:
             attention.append("#%d delivers story #%d, which epic #%d's plan does not list, so no order could be applied "
                              "to it" % (entry["number"], entry["story"], epic))

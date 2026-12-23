@@ -30,7 +30,7 @@ A slice is a **phase marker**: the resolver ships it as a phase on the *parent's
 
 - **Writer, epic→story — `slicer` (sole writer).** Every path that files a story under an epic passes `--parent <epic-#>` to `gh_persist.py create`, so the relation is established in the same round-trip that files the issue: the fresh epic cut, the promotion path, and a resume's new-stories path (`skills/slicer/playbooks/cut.md`). The **one** after-the-fact path is adoption: `gh_persist.py add-parent` parents an issue that is already filed, so an epic can be drawn around stories authored upstream. It is slicer-only and gated like every other write in that flow — nothing else establishes either relation after the fact. (Before #16 this edge was the drafter's, written only at filing time; the drafter now drafts and revises one issue's body and decomposes nothing.)
 - **Writer, story→slice — `slicer` (sole writer).** Same mechanism, same round-trip: `gh_persist.py create --parent <parent-#>`, one slice at a time in the operator-approved order. Both edges have one writer, and it is the same one: decomposition is one operation at two altitudes, differing only in the bar each child clears.
-- **Readers — `planner`, `resolver`, `evaluator`.** They read the epic's story set, a story's parent epic, epic progress, and the slice set of a non-epic target. None of them writes either relation, and **none of them gates on its absence** — a missing relation degrades what GitHub renders, never whether work can proceed.
+- **Readers — `planner`, `resolver`, `evaluator`, `merger`.** They read the epic's story set, a story's parent epic, epic progress, and the slice set of a non-epic target. None of them writes either relation, and **none of them gates on its absence** — a missing relation degrades what GitHub renders, never whether work can proceed. The one exception is the `merger`: it records and closes only a story the epic's set names, so a merged story linked to no epic stays open, and holds the stories that wait for it, until it is linked and the merger run on its PR again.
 
 Filing with `--parent` also fixes the display order for free: GitHub appends each sub-issue, so filing in dependency order gives the panel that order. For slices this is load-bearing rather than convenient — creation order **is** delivery order, so it is fixed at approval time, never repaired afterwards.
 
@@ -74,7 +74,7 @@ The fallback is load-bearing, not vestigial: epics filed before the native relat
 
 `mixed` is reachable without anyone doing anything wrong: a slicer resume files a **new** story under a legacy epic with `--parent`, so that one story is native while its siblings remain checklist bullets. It is a real state to read correctly, not an error to report — the reader unions both halves, and the slicer keeps the checklist reconciled (behind its write gate) because for those entries it is still the only record.
 
-The read itself is one script, `scripts/story_set.py`, composed by the planner's, slicer's, evaluator's and coordinator's preps; each projects it onto its own facts shape.
+The read itself is one script, `scripts/story_set.py`, composed by every prep that reads the set and by `merge_route.py`; each projects it onto its own facts shape.
 
 Consequences of the source in play:
 
