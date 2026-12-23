@@ -41,7 +41,10 @@ nothing that reads as passed. The epic route is unchanged; its evidence is the `
    this **main loop** owns — not a sub-agent, which can end its turn mid-run and lose the result
    ([`epic-flow.md`](epic-flow.md) "Running the full canonical suite" has the same rule). Run it in
    `facts.workspace.path` by absolute path, its output in `<facts.scratch>/test-gate.log`, and keep its task id and its
-   own exit status: a pipe or a trailing command that replaces the status would report a failed run as green.
+   own exit status: a pipe or a trailing command that replaces the status would report a failed run as green. Delete any
+   existing log first, in a call of its own (`rm -f "<facts.scratch>/test-gate.log"`): a process an earlier session left
+   behind then keeps writing to the deleted file, never to this run's. Redirect the whole command,
+   `( <COMMAND> ) > "<facts.scratch>/test-gate.log" 2>&1`, so a compound one is captured in full.
 3. **Enter S5.1 at once.** Never poll the run — no `sleep`, no reading the log to see how far it got: the host's
    completion notice ends the wait.
 
@@ -60,7 +63,9 @@ writes to `<facts.scratch>`.
 reproduction meant as Refuted evidence included; a push. An operator's change request
 ([`phase-continuation.md`](phase-continuation.md) §4.4) waits for the join.
 
-The reviewer is held to the same rule by the fixed sentence in S5.1's `<context>` (the spine's "Invocation").
+The reviewer is held to the same rule by the fixed sentence in S5.1's `<context>` (the spine's "Invocation"), and the
+four sub-agents that may run meanwhile (the blast-radius judgment, the dismissal check, the fix design and the cold
+read) by a sentence in their own prompts.
 
 When no allowed work is left, wait at the join. The turn may end on that wait, since the completion notice resumes it:
 that is a wait, not a stop.
@@ -84,7 +89,21 @@ Read the exit status first, then the log. The result is one of three:
 - **A failed run** — failures left after the triage (§5). A build error is a failure.
 - **No result** — the host killed the run, or it ended with no test verdict and no build error. Run the same command
   once more on the same commit, and wait for it; the ladder does not count this re-run. A verdict it gives replaces
-  the missing one. A second no-result asks the `Tests red` card.
+  the missing one. A second no-result asks the `Tests red` card. Note how the first attempt ended before the re-run
+  replaces its log (§2 step 2).
+
+**An accepted no-result leaves the built work without a verdict**, so the next §10.6 gate with a fix to test runs the
+whole command that gave none, plus what the round's own diff selects. That is **run 1 of a fresh ladder**, since there
+are no earlier failures to compare. It holds for every later gate of the pass: a loop round's, finalisation's, a CI fix
+cycle's.
+
+- **A verdict clears the no-result**: green → `passed`; red → the triage and the ladder as usual.
+- **No result again** → do not re-run it and do not ask again: the operator's answer stands for the pass. Run the round's
+  own selection alone as that round's gate, and select from the round's diff in later rounds. A green there does not
+  clear the no-result, so the outcome stays `accepted`.
+
+A later session that enters on an `accepted` line with a `No test result` entry in `## Known failures` follows the same
+rule, taking the command from a fresh §8 selection, never from the PR body's text.
 
 ## §5 A failed run
 
@@ -93,14 +112,23 @@ Read the exit status first, then the log. The result is one of three:
 site goes on the `Defect fixes:` line. Add these lines to a fix plan already written and check the set again before the
 first edit. The loop cannot settle while one stands.
 
-**Their fix always gets a review.** A round that carries a gate failure goes on to `code-review` (S5.1 step 1) at
-every rigor level, including where `steps.cold_read` at `final-once` would end the loop after its one fix round. When
-a resumed pass has already spent `steps.review_rounds`, that review is one uncounted run at the pass's level over the
-round's commit (`<round sha>^...HEAD`).
+**Their fix always gets a review.** A round that carries a gate failure goes on to `code-review` at every rigor level,
+including where `steps.cold_read` at `final-once` or `every-phase-once` would end the loop after its one fix round.
+Which review depends only on the count:
+
+- `steps.review_rounds` is `null`, or the pass has a round left → S5.1 step 1, an ordinary counted round under step 3's
+  rules. When the round also fixed cold-read findings, this review replaces `every-phase-once`'s one-time review.
+- The pass has spent its rounds (this one was the last permitted, or a resumed pass entered at the limit) → one uncounted
+  run at the pass's level over the round's commit (`<round sha>^...HEAD`), with no Reset. A defect it finds is left open,
+  polish is recorded unfixed, and a dismissal takes the dismissal check under the pass's `steps.dismissal_check`. The
+  loop then exits as its last counted round left it.
+
+A resumed pass whose record ends on a round with a `Test gate: failed @` line, no later round after it, still owes that
+review and runs it by the same rule.
 
 **A first review with nothing to fix settles provisionally.** The cold read may run, then the session waits at the
 join. `passed` makes the settle final, and so does a continuing `Tests red` answer to a second no-result (**Push with
-reds**, or **Defer the tests** once its skip annotations are committed). A failure reopens the loop with a fix round of its own under S5.1's **Reset**
+reds**, or **Defer the tests** once any skip annotation it adds is committed). A failure reopens the loop with a fix round of its own under S5.1's **Reset**
 rule; under a set `steps.review_rounds`, which has no Reset, its re-review is the next counted round. A cold read that
 already ran **still counts for the phase**: it is never dispatched twice for one phase, and the later commits get
 `code-review`. Cold-read findings and test failures that are both waiting share one fix round. Finalisation starts
@@ -151,7 +179,8 @@ session. Each S5.2 PR-body write (the epic route excepted) carries one line, dir
 Test gate: <outcome> @ <40-hex sha>
 ```
 
-`<sha>` is the HEAD S5.2 pushes, whose tree is the one the gate last judged. A script writes the line, never the
+`<sha>` is the HEAD S5.2 pushes, and the line says what the gate established for it: on `unfinished`, or an accepted
+no-result, no gate judged its tree, and **Defer the tests**' skip annotations are committed after the last run. A script writes the line, never the
 model. Run it over the body just staged, after `parse.py rigor-line`, which re-inserts the second line:
 
 ```bash
@@ -166,7 +195,8 @@ The outcomes are a closed set, `parse.TEST_GATE_OUTCOMES`. When a pass's gate vi
    operator answer accepted.
 2. `failed` — the pass left with a failure no operator answer accepted.
 3. `accepted` — a red or a second no-result the operator accepted on the `Tests red` card (**Push with reds** or
-   **Defer the tests**) still stands: no later run has cleared it.
+   **Defer the tests**) still stands: no later run has cleared it (a no-result is cleared only by a verdict from that
+   whole command, §4).
 4. `passed` — a gate of this pass ran tests.
 5. `none-selected` — no gate of this pass had a test to run.
 
@@ -183,7 +213,8 @@ when failures stand, and `unfinished` when the card was asked for a second no-re
   owed gate writes its outcome even when it commits nothing. A CI fix cycle starts from the line S5.2 wrote, by the same rule ([`ci-watch.md`](ci-watch.md) §7 step 7).
 - **On `failed`**, `## Known failures` lists each failing test as not fixed, with the answer that ended the run. On
   `failed` and `unfinished`, the handoff's `Why:` says so ([`handoff-renderings.md`](handoff-renderings.md)). The later
-  pass whose gate passes those tests drops their lines from `## Known failures` in the PR-body write that records it.
+  pass whose gate passes those tests, or gets a verdict from a command recorded as `No test result`, drops their lines
+  from `## Known failures` in the PR-body write that records it.
 
 The next prep reads the line as `facts.test_gate`: `{outcome, sha, trusted, settles_head}`. `settles_head` is true only
 when this account opened the PR, the outcome is settled and `sha` is the workspace HEAD. It is `null` on an epic

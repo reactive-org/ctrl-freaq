@@ -78,7 +78,8 @@ evaluator's canonical run is the backstop — the argument `retry-ladder.md` mak
 wait for step 8, so it is the last commit the gate has a **result** for: it passed, or its failures are named and
 this round's selection includes them — and `facts.config.test_target_raw`. In the round that fixes a failed §8 run,
 also the tests that run left failing (known pre-existing ones excepted): the union takes every one of them, whatever
-the diff selects, and the whole §8 command when a build error named no tests ([`test-overlap.md`](test-overlap.md) §5).
+the diff selects, and the whole §8 command when a build error named no tests ([`test-overlap.md`](test-overlap.md) §5). After an accepted
+no-result HEAD has no result, so this gate also runs the whole command that gave none (§4 there).
 
 **The diff.** `git diff <round-start-sha>` (the working tree, staged and unstaged — no `...HEAD`, which would come
 back empty) plus `git ls-files --others --exclude-standard` (new untracked files), both in the workspace. Read
@@ -122,7 +123,7 @@ Selection (§10.6, main conversation):
 COMMAND: <the command, or (none) — <why>>
 ```
 
-One line per suite naming the heuristic or checklist item that picked it (`failed at §8` for a carried failure), one per widening trigger, one 5a answer
+One line per suite naming the heuristic or checklist item that picked it (`failed at §8` for a carried failure, `no result at §8` for a command that gave none), one per widening trigger, one 5a answer
 per changed source file, then the command. Then run it in the workspace (skip on `(none)`). The same rules as
 the sub-agent apply: zero tests only for an empty or pure-docs diff, and a code change you cannot narrow with
 confidence widens rather than running nothing.

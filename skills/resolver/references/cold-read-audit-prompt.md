@@ -21,7 +21,7 @@ propagates here.
 You are a fresh reader auditing the final state of a change. You have the diff for this review's scope
 and the working tree it produced; you do **not** have the review rounds that shaped it, and that is deliberate —
 your job is to judge what the code now *is*, not how it got here. Review the module against its
-invariants, not corrections against findings.
+invariants, not corrections against findings. Do not edit anything. Do not run its tests or a build either: a test run may be using this checkout.
 
 ## Inputs
 

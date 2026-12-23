@@ -2843,20 +2843,21 @@ def scan_test_gate(pr_body_text):
 
 def test_gate_line_update(pr_body_text, outcome, sha):
     """`(body, line)`: `pr_body_text` with its `Test gate:` line set to `outcome` at `sha` (#301). The line sits
-    directly under a second-line `Rigor:`, else is the second line. It replaces the line `scan_test_gate` reads, and a
-    `Test gate:`-led line already in that position; any other `Test gate:`-led line is a person's text and stays. The
+    directly under a second-line `Rigor:`, else is the second line. It replaces one line: the one `scan_test_gate` reads,
+    else a `Test gate:`-led line that fails the grammar in that position; any other `Test gate:`-led line is a person's text and stays. The
     body's line ending (CRLF or LF) is kept."""
     line = "Test gate: %s @ %s" % (outcome, sha)
     text = pr_body_text or ""
     eol = "\r\n" if "\r\n" in text else "\n"
     lines = text.splitlines()
-    if scan_test_gate(text) is not None:
+    scan = scan_test_gate(text)
+    if scan is not None:
         visible = _blank_fenced_lines(lines)
         del lines[next(i for i, seen in enumerate(visible) if _TEST_GATE_LINE_LIKE_RE.match(seen.strip()))]
     at = min(len(lines), 1)
     if len(lines) > 1 and _RIGOR_LINE_LIKE_RE.match(lines[1].strip()):
         at = 2
-    if len(lines) > at and _TEST_GATE_LINE_LIKE_RE.match(lines[at].strip()):
+    if scan is None and len(lines) > at and _TEST_GATE_LINE_LIKE_RE.match(lines[at].strip()):
         del lines[at]
     lines.insert(at, line)
     trailing = eol if text.endswith(("\n", "\r")) or not text else ""

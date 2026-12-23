@@ -4005,6 +4005,38 @@ class TestOverlapTests(unittest.TestCase):
             self.assertIn(needle, self.spine)
         self.assertIn("a loop settled only provisionally", self._ref("finalisation.md"))
 
+    def test_a_gate_failures_fix_is_reviewed_wherever_the_loop_would_end(self):
+        # Cold read R3.1: the rule was stated once while the control flow it overrides said the opposite.
+        failed = self._ref("test-overlap.md", "## §5 A failed run", "## §6")
+        self.assertIn("or the pass has a round left → S5.1 step 1", failed)
+        self.assertIn("The pass has spent its rounds", failed)
+        self.assertIn("still owes that review", failed)
+        self.assertIn("nor does the one run a gate failure's fix gets once the rounds are spent", self.spine)
+        self.assertIn("takes its review from `test-overlap.md` §5 instead", self.spine)
+        self.assertIn("a gate failure's fix still gets its one uncounted review", self._ref("review-fix-round.md"))
+
+    def test_an_accepted_no_result_leaves_the_built_work_to_test(self):
+        # Cold read R3.2 / R3.3: HEAD has no result then, and the card has no test to name.
+        join = self._ref("test-overlap.md", "## §4 The join", "## §5")
+        self.assertIn("**An accepted no-result leaves the built work without a verdict**", join)
+        self.assertIn("**run 1 of a fresh ladder**", join)
+        for name in ("pre-push-test-selection.md", "review-fix-round.md", "retry-ladder.md"):
+            self.assertRegex(self._ref(name), r"runs the whole command that gave none", name)
+        escalation = self._ref("retry-ladder.md", "## Escalation", "## What the ladder")
+        self.assertIn("or a run gave no result twice", escalation)
+        self.assertIn("- No test result @ <40-hex sha>:", escalation)
+        self.assertIn("files **one** `deferred-test` follow-up", escalation)
+        self.assertIn("or a run gave no result twice", self._ref("review-fix-round.md", "- **Verification failure.**"))
+
+    def test_each_run_reads_a_log_only_it_wrote(self):
+        self.assertIn('`rm -f "<facts.scratch>/test-gate.log"`', self._ref("test-overlap.md", "## §2 Start", "## §3"))
+        self.assertIn("`test-gate.log`", self._ref("phase-continuation.md", "## 5. Continue", "## 6."))
+
+    def test_every_sub_agent_the_overlap_allows_is_told_not_to_test(self):
+        for name in ("blast-radius-judgment", "dismissal-check", "fix-design", "cold-read-audit"):
+            self.assertIn("Do not edit anything. Do not run its tests or a build either",
+                          self._ref(name + "-prompt.md", "\n---\n"), name)
+
     def test_the_loop_is_never_done_while_the_run_is_out(self):
         # Review R1.1 / R1.2: step 4 may run before the join, so "S5.1 is done" waits for it; an accepted
         # `Tests red` answer is the third way the provisional settle ends.

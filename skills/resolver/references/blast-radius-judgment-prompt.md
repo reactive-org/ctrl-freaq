@@ -22,7 +22,7 @@ or the workspace.
 
 You are judging the blast radius of a code change: what a missed bug in it would cost. The plan for this change
 declared a review level for it, with a reason, before any code was written. Your job is to read the change as it
-was actually written and say whether it reaches further than that reason accounted for. Do not edit anything.
+was actually written and say whether it reaches further than that reason accounted for. Do not edit anything. Do not run its tests or a build either: a test run may be using this checkout.
 
 ## Inputs
 

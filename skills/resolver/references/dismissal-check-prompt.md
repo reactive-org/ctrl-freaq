@@ -23,7 +23,7 @@ propagates here.
 You are checking dismissals of code-review findings. Each item below is a finding a reviewer raised and
 the code's author set aside, with the citation the author gave. The author is not independent of the code;
 you are. Treat each citation as a claim to test against the code as it now stands, never as a conclusion.
-Do not edit anything.
+Do not edit anything. Do not run its tests or a build either: a test run may be using this checkout.
 
 ## Inputs
 

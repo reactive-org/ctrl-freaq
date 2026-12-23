@@ -37,7 +37,9 @@ This is **not** a sub-agent prompt: no placeholders, no JSON return, and every g
   record showing a one-time review began — a `Cold read:`, `Security review:` or `Finalisation:` line — has spent
   every limited round, so the resumed pass runs no further S5.1 round and continues from that one-time review;
   otherwise its count is its `Review runs:` count, less one for an `apply` round's light re-review the record shows.
-  A count already at the limit likewise runs no further round: the loop exits as its last round left it.
+  A count already at the limit likewise runs no further round: the loop exits as its last round left it,
+  except that a gate failure's fix still gets its one uncounted review, one an interruption left owed included
+  ([`test-overlap.md`](test-overlap.md) §5).
   A `loop-comment.md` an interrupted run left unposted (spine S5 "Interrupted prior run"), or an active
   `facts.interrupted` record's own comment ("Resume hint" — a wrap-up posts and deletes its file), counts as staged: its
   ids seed both counters, and every item one of its lines records `ledger P<…>` is held again for S5.2
@@ -547,7 +549,8 @@ materiality is never a defect. Under-tiering a claim skips the check, so the rec
    checklist and printing its rationale before the command runs. Scope rationale and its accepted gap:
    `retry-ladder.md`'s "§10.6 selection scope". The retry ladder caps a single visit at 3 runs with a forced research breakpoint between cheap
    and deep fixes. In a round that carries a failed §8 run's failures, this gate continues that visit at **run 2**: it
-   re-runs every test that failed (known pre-existing failures excepted) as well as what the diff selects. On escalation, render the `Tests red` card.
+   re-runs every test that failed (known pre-existing failures excepted) as well as what the diff selects. After an
+   accepted no-result HEAD has no result, so this gate also runs the whole command that gave none ([`test-overlap.md`](test-overlap.md) §4). On escalation, render the `Tests red` card.
 8. **Commit. Stage the reply** (one commit; finalisation's bounded round makes two, `finalisation.md` §4) — append this round's section to `<facts.scratch>/loop-comment.md`, under
    `### Round <k>`, in the record's format
    ([`../../_shared/review-loop-record.md`](../../_shared/review-loop-record.md) — the marker, headings,
@@ -741,8 +744,8 @@ Where the answer arrives decides what is left to do:
 Either way **no further `code-review`**: the next session's final-scope review re-reads them. A gate that
 escalates past
 the retry ladder → revert those fixes and record them, with no `Tests red` card. Coupled defects are
-recorded in the round reply, the PR body, and the handoff `Why:`. **Restructure** (the gate is already
-red) and **Abort** / **Abort loop** (the operator asked to stop) take no pass.
+recorded in the round reply, the PR body, and the handoff `Why:`. **Restructure** (the gate has already
+failed, or gave no result twice) and **Abort** / **Abort loop** (the operator asked to stop) take no pass.
 
 - **Same-feedback-twice deadlock.** The current verdict flags an item matching the addressed-items list.
   Don't address it a second time on the same hypothesis. `header: "Review loop"`, options: **Try another
@@ -767,7 +770,8 @@ red) and **Abort** / **Abort loop** (the operator asked to stop) take no pass.
   **introduced** item no deferral path is offered — no **File as follow-up**, no reviewer-named "defer
   it" — and **Re-plan** is recommended when the plan leaves the behaviour open (the rubric's
   Decision-required bucket).
-- **Verification failure.** The retry ladder ran 3 times and the gate is still red. `header: "Tests red"`,
+- **Verification failure.** The retry ladder ran 3 times and the gate is still red, or a run gave no result
+  twice ([`test-overlap.md`](test-overlap.md) §4). `header: "Tests red"`,
   options: **Push with reds** / **Defer the tests** / **Restructure**, per the retry-ladder Escalation
   section.
 - **Grounding violation (in-scope), not addressable here.** A finding cites a diff that violates a

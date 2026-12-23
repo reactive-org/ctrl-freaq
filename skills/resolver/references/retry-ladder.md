@@ -105,7 +105,7 @@ selection and re-runs only the tests that failed in run 1.
 | 2 | **Skip the sub-agent.** Build the command directly: re-run only the tests that failed in run 1, using the wrapper's targeted-run syntax (e.g. `<wrapper> -only-testing <Suite>/<TestMethod>`, `bin/rails test <path>:<line>`, `pytest <path>::<test>`), joined into a single invocation. Use the failing tests' fully-qualified identifiers as reported by the previous run. |
 | 3 | The same mechanism and scope rule as run 1 — the sub-agent's full verdict at §8, main-conversation selection at §10.6. The deep fix may have changed the blast radius (lifted state, restructured a view tree or shared layout, modified a root-reachable surface), so the selection heuristics — especially the integration blast-radius rules at step 5 of the prompt template, the step-5 checklist at §10.6 — need a fresh look. |
 
-**A visit that began as a background run** ([`test-overlap.md`](test-overlap.md) §5) changes runs 2 and 3, because its
+**A visit that began as a background run** that **failed** ([`test-overlap.md`](test-overlap.md) §5) changes runs 2 and 3, because its
 fix is made in a fix round beside the round's other fixes:
 
 - **Run 2** is that round's §10.6 gate: every test that failed in run 1 (known pre-existing failures excepted) **plus**
@@ -116,6 +116,7 @@ fix is made in a fix round beside the round's other fixes:
   strictly changed → one more cheap fix. Run 3 red → the `Tests red` card.
 
 A fresh ladder for that round would allow four runs on one set of failures. Every later round's gate starts fresh.
+A run that gave no result starts no visit: the next gate is run 1 (§4 there).
 
 The narrowing at run 2 is a deliberate departure from "trust the gate's full selection on every gate visit." The
 justification: the full selection's job is selecting tests *given a diff*; on a cheap-fix retry the only new
@@ -136,7 +137,8 @@ At §8 nothing on the branch has a gate result yet, so the sub-agent's diff is t
 `git diff <merge-base sha>` (from `git merge-base origin/<integration-target> HEAD`) plus untracked files, working tree
 included. At §10.6
 the gate has a result for the branch's last commit — it passed, or its failures are named and this round's selection
-includes them — and only this iteration's fix edits have changed since, so runs 1 and 3 select in the main conversation over that fix alone
+includes them — and only this iteration's fix edits have changed since (after an accepted no-result it has none, so the
+gate also runs the whole command that gave none, [`test-overlap.md`](test-overlap.md) §4), so runs 1 and 3 select in the main conversation over that fix alone
 ([`pre-push-test-selection.md`](pre-push-test-selection.md) "§10.6"). The scope is HEAD at the start of the fix
 round (`git rev-parse HEAD` before the first fix edit). Commits wait until after the gate, so that HEAD is the last
 commit the gate has a result for and the fix is working-tree-only: the selection diff reads the working tree (`git diff <sha>`,
@@ -185,8 +187,9 @@ has internalised its findings.
 
 ## Escalation
 
-When run 3 (the research-informed deep fix) is also red, stop. Do not run the gate a fourth time. Surface
-the failure analysis, then ask the user to choose among three equally-weighted paths forward — no default —
+Two things raise the card: run 3 (the research-informed deep fix) is also red, or a run gave no result twice
+([`test-overlap.md`](test-overlap.md) §4). Stop: do not run the gate again. Surface the failure analysis — for a
+no-result, the command and how each attempt ended, with no research breakpoint owed — then ask the user to choose among three equally-weighted paths forward — no default —
 via `AskUserQuestion` (`header: "Tests red"`, options **Push with reds** / **Defer the tests** /
 **Restructure**, each described by the matching path below):
 
@@ -206,6 +209,14 @@ via `AskUserQuestion` (`header: "Tests red"`, options **Push with reds** / **Def
    that the original approach itself was wrong (e.g., a SwiftUI gesture that fundamentally fights its
    parent's gesture system, or a Rails callback chain that can't express the transaction boundary the
    feature needs).
+
+**When the card is about a no-result**, no test is there to name:
+
+- **Push with reds** writes one `## Known failures` line:
+  ``- No test result @ <40-hex sha>: `<command>` — ran twice: <how each ended>``.
+- **Defer the tests** files **one** `deferred-test` follow-up for that command and writes the same line with its URL. It
+  adds a skip annotation only when the log names the test that was running when the run ended.
+- **Restructure** is unchanged; the handoff's `Why:` says the tests did not finish.
 
 The PR body's `Test gate:` line records the answer ([`test-overlap.md`](test-overlap.md) §7): **Push with reds** and
 **Defer the tests** make the outcome `accepted`, until a later run clears the red; **Restructure** leaves it `failed`,
@@ -234,7 +245,7 @@ It also doesn't count defect-injection runs. An injection run (inject → red �
 asserting the diff is green count toward the 3-run cap; without this exemption a routine injection cycle
 would spuriously trip the escalation.
 
-Nor does it count the one re-run of a background run that ended with no result ([`test-overlap.md`](test-overlap.md)
+Nor does it count the one re-run of a run that ended with no result ([`test-overlap.md`](test-overlap.md)
 §4): no test verdict came back, so nothing was learned about the diff.
 
 Nor does it count the CI step's reproduction run ([`ci-watch.md`](ci-watch.md) §6 step 2): it runs a failing CI

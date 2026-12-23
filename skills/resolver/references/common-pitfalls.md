@@ -47,7 +47,7 @@ its §review-loop, its S6 DoD projection) that carry the same numbering v1 used,
   selection before the review loop, its tests beside the loop's first review, `test-overlap.md`) AND at §10.6 (after addressing review feedback), both ahead of the phase's one
   S5.2 push. Both are mandatory pre-push gates. On a
   clean first-pass review approval, §10.6 never fires — the §8 gate is the only test invocation that runs
-  before the push, and the loop is not settled until its result is in. It is the push that opens (or updates) the PR. Skipping §8's tests on the assumption that "review will catch it" or "the
+  before the push that opens (or updates) the PR, and the loop is not settled until its result is in. Skipping §8's tests on the assumption that "review will catch it" or "the
   evaluator will catch it" is a bug: the `code-review` skill is a code-quality reviewer that does not run tests,
   and the evaluator runs at PR-readiness time *after* the PR is already open with possibly-broken code on
   the branch.

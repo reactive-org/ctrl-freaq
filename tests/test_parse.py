@@ -2919,6 +2919,10 @@ class TestGateLineTests(unittest.TestCase):
         body, _ = parse.test_gate_line_update("Fixes #1\nRigor: full\nbody\n%s\n" % prose, "failed", self.SHA)
         body, line = parse.test_gate_line_update(body, "passed", self.OTHER)
         self.assertEqual(body, "Fixes #1\nRigor: full\n%s\nbody\n%s\n" % (line, prose))
+        # Prose directly under the old line moves into its position once that line is removed; it still stays.
+        close = "Fixes #1\nRigor: full\nTest gate: failed @ %s\n%s\nbody\n" % (self.SHA, prose)
+        self.assertEqual(parse.test_gate_line_update(close, "passed", self.OTHER)[0],
+                         "Fixes #1\nRigor: full\nTest gate: passed @ %s\n%s\nbody\n" % (self.OTHER, prose))
         # A malformed line in the writer's own position is its own, so it is replaced too.
         fixed, line = parse.test_gate_line_update("Fixes #1\nRigor: full\nTest gate: green\nbody\n", "passed", self.SHA)
         self.assertEqual(fixed, "Fixes #1\nRigor: full\n%s\nbody\n" % line)

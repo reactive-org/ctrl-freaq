@@ -628,7 +628,7 @@ highlight that goes on.
 ## 5. Continue
 
 1. Delete this phase's staging files from `facts.scratch` — `pr.md`, `pr.posted.md`, `shots/`,
-   `issue-body-projected.md`, `review-diff.patch`, `cold-read-diff.patch`, any `slice-<M>-ticked.md`, and the phase
+   `issue-body-projected.md`, `test-gate.log`, `review-diff.patch`, `cold-read-diff.patch`, any `slice-<M>-ticked.md`, and the phase
    review's `assess-shipped.json`, `highlight-sites.txt`, `security-sites.txt`, `plan-threads.txt` and `pause-<N>/`
    (§2.2) — but never `context-usage.jsonl`: it holds every completed phase's growth, which the projection reads (§4.2). A surviving fresh-mode
    `pr.md` restaged by a later `edit-pr-body` would overwrite the tracker tick S6 just wrote. The next

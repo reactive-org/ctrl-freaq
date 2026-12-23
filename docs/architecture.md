@@ -790,7 +790,7 @@ accepts a fixed limit on purpose: `medium` runs at most 4 rounds per pass and `l
 pass whose last permitted round found a defect fixes it and exits `budget` (never `accepted`, and one
 re-check of those unchecked fixes on the S7 confirmation; with none it settles), with no stall card and no Reset; `medium` cold-reads
 every phase once, its defects fixed and re-reviewed once without re-entering the loop, and `light` only
-the final pass, with no re-review. The polish triage follows `steps.polish_card`: `medium` keeps the
+the final pass, with no re-review unless its fix round also carried a test-gate failure, whose fix is always reviewed (#301). The polish triage follows `steps.polish_card`: `medium` keeps the
 resolver's finalisation as at `full`, and the evaluator asks only about an entry still `open` or an `apply`
 left unfixed, re-checking no `auto:` drop;
 `light` asks none, recording its undecided entries `unasked`, though an unfixed `apply` decided at a level

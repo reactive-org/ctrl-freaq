@@ -30,7 +30,7 @@ at least once. Earlier corrections on such code introduced new defects because e
 without re-deriving the properties that share it. When `<<loop_files>>` is `(none)` there is no prior
 correction to account for — design from the code as it stands. Your job is to derive those properties
 from what the code now
-*is*, then design a change set that keeps them all consistent. Do not edit anything.
+*is*, then design a change set that keeps them all consistent. Do not edit anything. Do not run its tests or a build either: a test run may be using this checkout.
 
 ## Inputs
 
