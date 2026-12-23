@@ -935,13 +935,19 @@ class PlannedTestsTests(unittest.TestCase):
                 if name != "no plan":  # beside another issue's plan, its own tests are still unknown
                     self.assertIsNone(self.spans(self.READ, plan))
 
-    def test_a_shipped_phases_record_counts(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            record, plan = Path(tmp) / "record", Path(tmp) / "plan"
-            record.write_text("## Test plan\n- `tests/old_test.py`\n", encoding="utf-8")
-            plan.write_text(self.READ, encoding="utf-8")
-            entry = {"present": True, "body_path": str(plan), "shipped": {"body_path": str(record)}}
-            self.assertEqual(self.spans(entry), ["tests/a_test.py", "tests/old_test.py"])
+    def test_a_plan_that_points_at_shipped_phase_records_says_nothing(self):
+        pointer = "- Phases 1–2 shipped on #9: entries in the shipped-phase records.\n"
+        for shipped in ({"present": False}, {"present": True, "body_path": "never read"}):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "plan"
+                path.write_text(self.READ + pointer, encoding="utf-8")
+                self.assertIsNone(self.spans({"present": True, "body_path": str(path), "shipped": shipped}))
+        self.assertEqual(self.spans("## Changes\n%s%s" % (pointer, self.READ)), ["tests/a_test.py"])
+
+    def test_a_test_plan_is_read_to_its_end_and_no_further(self):
+        fenced = self.READ + "```\n## not a heading\n```\n- `tests/b_test.py`\n## Risks\n- `c.py`\n"
+        self.assertEqual(self.spans(fenced), ["tests/a_test.py", "tests/b_test.py"])
+        self.assertIsNone(self.spans("## Test plan\n%s\n\n_Authored by `x`._\n" % plan_parts.stub_line("build")))
 
 
 class MovedSiteTests(MergerSandbox):

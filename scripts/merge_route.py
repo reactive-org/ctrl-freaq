@@ -590,25 +590,33 @@ def _plan_texts(facts):
             [Path(path).read_text(encoding="utf-8") for path in paths if path])
 
 
+# A plan revised before 4.35.0 can keep a shipped phase's entries in a record comment, behind a bullet that says so.
+_SHIPPED_POINTER_RE = re.compile(r"\bshipped on #\d|\bshipped-phase record", re.IGNORECASE)
+
+
 def _planned_tests(facts):
-    """The spans every closing issue's plan names under ``## Test plan``, or ``None`` when they cannot all be known: no
-    closing issue has a plan, or one that has cannot be read, or its test plan is absent, empty or still the stub of a
-    part comment that is missing or duplicated. An empty list says the plans were read and name no file."""
+    """The spans every closing issue's plan names under ``## Test plan``, or ``None`` when any of that may be missing: no
+    closing issue has a plan, or one that has cannot be read, or its test plan is absent or empty, or holds a pointer
+    instead of its entries: the stub of a part comment that is missing or duplicated, or an old plan's bullet for a
+    shipped-phase record. An empty list says the plans were read whole and name no file."""
     plans = [facts["plans"].get(str(issue.get("number"))) or {} for issue in facts["pr"]["closingIssuesReferences"]]
     plans = [plan for plan in plans if plan.get("present")]
     spans = []
     for plan in plans:
         if plan.get("ambiguous") or not plan.get("body_path"):
             return None
-        text = Path(plan["body_path"]).read_text(encoding="utf-8")
-        lines = text.splitlines()
-        section = parse._find_section(lines, "Test plan")
-        body = [line for line in lines[section[0]:section[1]] if line.strip()] if section else []
-        if not body or plan_parts._is_stub(body):
+        # `plan_parts`' own reading of the sections: a heading inside a fence ends none, and the footer is in none.
+        sections = plan_parts._parse(Path(plan["body_path"]).read_text(encoding="utf-8"))[1]
+        bodies = [body for name, _heading, body in sections
+                  if plan_parts._ANNOTATION_RE.sub("", name).lower() == "test plan"]
+        if not bodies:
             return None
-        shipped = (plan.get("shipped") or {}).get("body_path")
-        for source in [text] + ([Path(shipped).read_text(encoding="utf-8")] if shipped else []):
-            spans += parse.planned_paths(source, ("Test plan",))
+        for body in bodies:
+            lines = [line for line in body if line.strip()]
+            if not lines or any(plan_parts._is_stub([line]) or _SHIPPED_POINTER_RE.search(line) for line in lines):
+                return None
+            # Indented, so that no line of the body reads as the next section's heading.
+            spans += parse.planned_paths("## Test plan\n" + "\n".join(" " + line for line in lines), ("Test plan",))
     return spans if plans else None
 
 
