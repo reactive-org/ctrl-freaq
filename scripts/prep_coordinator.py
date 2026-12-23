@@ -436,7 +436,8 @@ def concurrency_facts(plan_text, story_numbers, shipped, closed=()):
                         why = "which is not one of the epic's stories — that edge's merged state is unknown"
                     else:
                         why = ("which is closed but not shipped in the delivery log — the edge holds until the "
-                               "log records it or the epic plan is revised")
+                               "log records it, which %s does if its PR merged, or, for a story that was dropped, until "
+                               "the epic plan is revised" % _command("merger", "#<its PR>"))
                     if edge["condition"]:
                         # A conditional edge is also released once the coordinator settles its condition
                         # as not holding (epic.md §2) — the line must not say the plan is the only way out.

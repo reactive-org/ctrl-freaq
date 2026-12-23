@@ -803,6 +803,21 @@ class GatherStoryUnitsTests(unittest.TestCase):
             pc._unit_attention(quiet, lines, story=True)
         self.assertEqual(len(lines), 1)
 
+    def test_a_direct_run_on_a_merged_story_names_the_record_too(self):
+        merged = _unit(153, pr={"number": 163, "draft": False, "merged": True})
+        parent = {"number": 150, "branch": "epic/150-inbox", "worktree": None, "behind": False}
+        for epic, recorded in ((parent, True), (None, False)):
+            with self.subTest(epic=bool(epic)), \
+                    mock.patch.object(pc.workspace, "list_work_branches", return_value=[]), \
+                    mock.patch.object(pc, "_body_facts", return_value={}), \
+                    mock.patch.object(pc, "_refusal", return_value=(None, None, None)), \
+                    mock.patch.object(pc, "_parent_epic_facts", return_value=epic), \
+                    mock.patch.object(pc, "_epic_tip", return_value=None), \
+                    mock.patch.object(pc, "build_unit", return_value=(merged, None)):
+                state, _err = pc.gather_state(_StubGatherer({}), 153)
+                self.assertEqual(len(state["attention"]), 1)
+                self.assertIs("records the story in the epic's delivery log" in state["attention"][0], recorded)
+
     def test_closed_stories_are_never_read(self):
         state, _err = self._gather()
         self.assertEqual(sorted(state["story_units"]), [152, 153])
@@ -895,10 +910,12 @@ class ConcurrencyFactsTests(unittest.TestCase):
         self.assertFalse(per_story[202]["build"][0]["merged"])
         self.assertEqual(sorted(line for line in attention if "#201" in line),
                          ["story #202's `build` gate waits on #201, which is closed but not shipped in the "
-                          "delivery log — the edge holds until the log records it or the epic plan is revised; "
+                          "delivery log — the edge holds until the log records it, which /ctrl-freaq:merger #<its PR> does if "
+                          "its PR merged, or, for a story that was dropped, until the epic plan is revised; "
                           "settling its condition as not holding releases it: #202 edits the layout",
                           "story #203's `start` gate waits on #201, which is closed but not shipped in the "
-                          "delivery log — the edge holds until the log records it or the epic plan is revised"])
+                          "delivery log — the edge holds until the log records it, which /ctrl-freaq:merger #<its PR> does if "
+                          "its PR merged, or, for a story that was dropped, until the epic plan is revised"])
         _level, _per, attention = pc.concurrency_facts(self.DECLARED, [201, 202, 203], [201], closed=[201])
         self.assertEqual(attention, [], "a shipped story's edges are merged, never held")
         _level, _per, attention = pc.concurrency_facts(self.DECLARED, [202, 203], [], closed=[202, 203])
