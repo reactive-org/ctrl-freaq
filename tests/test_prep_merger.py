@@ -177,10 +177,28 @@ class EpicQueueTests(MergerSandbox):
 
     def test_a_branch_no_open_pr_is_into_is_said(self):
         self.stories(1)
-        self.prs[1].base = "epic/9-widgetz"
-        facts = self.prep("--target", "main")
-        self.assertEqual(facts["queue"], [])
-        self.assertEqual(facts["attention"], ["no open PR is into main: check the branch's name if you expected some"])
+        self.prs[1].state = "MERGED"
+        self.assertEqual(self.prep("--target", self.epic.branch)["attention"],
+                         ["no open PR is into epic/9-widgets: check the branch's name if you expected some"])
+        self.route("release", None)
+        # Nobody typed the default branch, and a named PR says which branch it is into.
+        self.assertEqual(self.prep()["attention"], [])
+        named = self.prep("1")
+        self.assertEqual((named["attention"], [entry["reason"] for entry in named["left_out"]]), ([], ["merged"]))
+
+    def test_an_epic_with_no_plan_that_counts_says_no_order_was_applied(self):
+        self.stories(2, 1)
+        said = ["epic #9 has no plan that counts, so no order was applied to its stories"]
+        facts = self.prep("--target", self.epic.branch)
+        self.assertEqual(self.order(facts), [(2, True, []), (1, True, [])])
+        self.assertEqual((facts["attention"], facts["notices"]), (said, []))
+        self.route("release", None)
+        self.epic.outsiders = [epic_plan([101, 102], (102, 101, "merge order", "merge"))]
+        facts = self.prep("--target", self.epic.branch)
+        self.assertEqual(facts["attention"], said)
+        self.assertEqual(len(facts["notices"]), 1)
+        self.assertIn("MARKER_UNTRUSTED", facts["notices"][0])
+        self.assertIn("epic #9", facts["notices"][0])
 
 
 class LockTests(MergerSandbox):

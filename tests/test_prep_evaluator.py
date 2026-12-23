@@ -2770,6 +2770,14 @@ class CarryForwardFactTests(PrepEvaluatorSandboxTestCase):
             prep_evaluator._design_source([], {}, {}, 43, True, "octo/widgets", self.scratch, 88, notices)
         self.assertEqual(notices, ["DEPS_UNSUPPORTED"])
 
+    def test_a_branch_number_that_is_no_issue_says_what_was_not_read(self):
+        decision = {"status": "needs_decision", "decision": {"code": "TARGET_IS_PR", "summary": "#43 is a pull request"}}
+        notices = []
+        with mock.patch.object(prep_evaluator.gh_gather, "run", return_value=(0, decision)):
+            source, _ = prep_evaluator._design_source([], {}, {}, 43, True, "octo/widgets", self.scratch, 88, notices)
+        self.assertEqual(source, ([], {}, {}))
+        self.assertIn("no plan or blockers were read for it", notices[0])
+
     def test_a_default_base_pr_with_no_closing_reference_reads_no_inputs(self):
         envelope = self._run_mutated("prep_evaluator_default_base_no_closing", self._add_record("a" * 40, "f" * 64))
         fact = envelope["carry_forward"]

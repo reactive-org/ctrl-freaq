@@ -216,6 +216,14 @@ def read_pr(repo, number, cwd=None):
     return json.loads(result.stdout)
 
 
+def waits_unread(epic):
+    """Why ``facts.epic.waits_on`` is ``None``, and what clears it: the epic was not read, or it carries two plans. Pure."""
+    if epic.get("stories_source", "unavailable") == "unavailable":
+        return "epic.waits_on: the epic could not be read"
+    return ("epic #%d has more than one plan comment, so what its stories wait for is unknown: delete the stale one first"
+            % epic["number"])
+
+
 def read_issue(number, repo, folder):
     """One issue's ``gh_gather`` envelope, its spills in ``folder``. Raises :class:`_Decision` on ``AUTH_REQUIRED``, and
     ``RuntimeError`` on any other failed read, a number that is no issue included."""
@@ -396,7 +404,7 @@ def _code_review_open(conversation, since):
 
 
 def uncovered_reasons(reasons, inputs, tip_missing):
-    """Why the approval does not cover a standard PR as it stands: ``[]`` when it does, else ``reasons`` unchanged.
+    """Why the approval does not cover any PR but an epic-integration one as it stands: ``[]`` when it does, else ``reasons`` unchanged.
 
     ``reasons`` is ``facts.carry_forward.reasons`` and ``inputs`` the record's. An approval that recorded no issue or
     plan (``Inputs: none``) always reads ``inputs-changed``, so without this exception it could never merge, and
@@ -553,7 +561,10 @@ def _derive(facts, pass_reason, record, conversation, flags, updates, unregister
     if base_moved and not integration and ci == "none" and not runnable_checks and not late_checks:
         return "pass-over", None, [("no-checks", None)]
     if facts["pr_type"] == STORY:
-        waits = [wait for wait in _need(facts, "epic", "waits_on") if wait["story"] not in accepted_waits]
+        epic = _need(facts, "epic")
+        if epic.get("waits_on") is None:
+            raise _Unread(waits_unread(epic))
+        waits = [wait for wait in epic["waits_on"] if wait["story"] not in accepted_waits]
         if waits:
             return "pass-over", None, [("waits-on", waits_detail(waits))]
 
@@ -695,7 +706,7 @@ def narrow_recheck(facts, record):
     target changed files of the PR's own (#288).
 
     It passes when the PR's own change is the one approved in every file (``moved`` empty, ``carry_forward.compare_change``)
-    and the target changed none of the PR's own tests (``tests``: the ``touched`` files a closing issue's plan names under
+    and the target changed none of the PR's own tests (``tests``: the ``touched`` files the plan of one of :func:`_judged_issues` names under
     ``## Test plan``), so a green run still means what it meant at the approval. ``plan`` false fails it: the plans do not say
     which files are the tests (:func:`_planned_tests`). Two edits to one file that clash in behaviour pass it: only
     combined CI, or the declared checks where there is none, can catch those."""
@@ -931,11 +942,11 @@ def _gone(pr, target):
 
 def _pr_issues(pr, default_branch, notices):
     """The PR's issues in this repo: its closing issues, or, with none recorded on a base other than ``default_branch``, the
-    one its branch is named for."""
+    one its branch is named for. With ``default_branch`` ``None`` (it could not be read), the closing issues alone."""
     # The PR's own URL, not the `repo` argument, whose spelling can differ from GitHub's.
     home = pr["url"].rsplit("/pull/", 1)[0]
     nodes = pr["closingIssuesReferences"] or []
-    if not nodes and pr["baseRefName"] != default_branch:
+    if not nodes and default_branch is not None and pr["baseRefName"] != default_branch:
         number = branching.issue_for_branch(pr["headRefName"])
         nodes = [] if number is None else [{"number": number, "url": "%s/issues/%d" % (home, number)}]
     return _in_this_repo(nodes, home, notices)
@@ -946,28 +957,39 @@ def _pr_extra(pr, default_branch, **extra):
                  "issues": [issue["number"] for issue in _pr_issues(pr, default_branch, [])]}, **extra)
 
 
-def _read_pr_and_default(repo, number, root):
-    return read_pr(repo, number, cwd=root), read_default_branch(repo, root)
+def _open(repo, number, target, root, errors, expected_head=None):
+    """``(stop, pr, default_branch, extra)``: what ``check`` and ``update`` read first. ``stop`` is the ``(step, outcome,
+    reasons)`` to answer with, or ``None`` to go on; ``extra`` is :func:`_pr_extra`'s, for either answer.
+
+    ``gone`` and every local pass reason need the PR's own read alone, so a default branch that could not be read stops
+    the call only after them: it would otherwise cost an approval that stands."""
+    pr, why = _read_twice(lambda: read_pr(repo, number, cwd=root), errors)
+    if pr is None:
+        return ("route", "leave", [("gate-unread", why)]), None, None, {}
+    default_branch, unread = _read_twice(lambda: read_default_branch(repo, root), errors)
+    extra = _pr_extra(pr, default_branch)
+    if _gone(pr, target):
+        return ("gone", None, []), pr, default_branch, extra
+    # The worktree first: without a usable one there is nowhere to assemble the facts.
+    local, why = _read_twice(lambda: read_pass_reason(root, pr, expected_head), errors)
+    if local is None:
+        return ("route", "leave", [("gate-unread", why)]), pr, default_branch, extra
+    extra["worktree"], reason = local
+    if reason is not None:
+        return ("pass-over", None, [(reason, None)]), pr, default_branch, extra
+    if default_branch is None:
+        return ("route", "leave", [("gate-unread", unread)]), pr, default_branch, extra
+    return None, pr, default_branch, extra
 
 
 def build_check(repo, number, target, token, root, folder, after_push=None, expect_ci=False, local_gate=None,
                 accepted_waits=frozenset()):
     """The ``check`` payload and notices for one PR. Raises :class:`_Decision` on ``AUTH_REQUIRED``."""
     errors = folder / "unread.txt"
-    opened, why = _read_twice(lambda: _read_pr_and_default(repo, number, root), errors)
-    if opened is None:
-        return _answer(number, "route", "leave", [("gate-unread", why)]), []
-    pr, default_branch = opened
-    if _gone(pr, target):
-        return _answer(number, "gone", **_pr_extra(pr, default_branch)), []
-    # The worktree first: without a usable one there is nowhere to assemble the facts.
-    local, why = _read_twice(lambda: read_pass_reason(root, pr, after_push), errors)
-    if local is None:
-        return _answer(number, "route", "leave", [("gate-unread", why)], **_pr_extra(pr, default_branch)), []
-    worktree, reason = local
-    if reason is not None:
-        return _answer(number, "pass-over", None, [(reason, None)],
-                       **_pr_extra(pr, default_branch, worktree=worktree)), []
+    stop, pr, _default_branch, extra = _open(repo, number, target, root, errors, after_push)
+    if stop is not None:
+        return _answer(number, *stop, **extra), []
+    worktree = extra["worktree"]
 
     def gather():
         facts, notices, decision = _assemble(repo, number, root, worktree, folder, after_push, expect_ci)
@@ -998,7 +1020,6 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
         }
 
     read, why = _read_twice(gather, errors)
-    extra = _pr_extra(pr, default_branch, worktree=worktree)
     if read is None:
         return _answer(number, "route", "leave", [("gate-unread", why)], **extra), []
     if read["decision"] is not None:
@@ -1059,23 +1080,14 @@ def build_update(repo, number, target, token, root, folder):
     def answer(step, outcome=None, reasons=(), result=None, after=None, **extra):
         return dict(_answer(number, step, outcome, reasons, **extra), result=result, after=after)
 
-    opened, why = _read_twice(lambda: _read_pr_and_default(repo, number, root), errors)
-    if opened is None:
-        return answer("route", "leave", [("gate-unread", why)])
-    pr, default_branch = opened
-    if _gone(pr, target):
-        return answer("gone", **_pr_extra(pr, default_branch))
+    stop, pr, default_branch, extra = _open(repo, number, target, root, errors)
+    if stop is not None:
+        return answer(*stop, **extra)
     if prep_evaluator._detect_pr_type(pr["baseRefName"], pr["headRefName"], default_branch) == EPIC_INTEGRATION:
         sys.stderr.write("merge_route.py: error: #%d is an epic-integration PR; its base is never brought in\n"
                          % number)
         sys.exit(2)
-    local, why = _read_twice(lambda: read_pass_reason(root, pr), errors)
-    if local is None:
-        return answer("route", "leave", [("gate-unread", why)], **_pr_extra(pr, default_branch))
-    worktree, reason = local
-    extra = _pr_extra(pr, default_branch, worktree=worktree)
-    if reason is not None:
-        return answer("pass-over", None, [(reason, None)], **extra)
+    worktree = extra["worktree"]
     state = _read_state(folder, token)
     if state["updates"] >= BASE_UPDATE_BOUND:
         return answer("route", "leave", [("update-bound", None)], **extra)
@@ -1305,7 +1317,8 @@ def _parser():
             command.add_argument("--local-gate", type=_local_gate_arg, default=None, metavar="pass|fail@HEAD",
                                  help="the local gate's result, and the head it ran at")
             command.add_argument("--accept-waits-on", type=_stories_arg, default=frozenset(), metavar="STORY[,STORY…]",
-                                 help="the unmerged stories the operator let this PR merge ahead of, on the up-front card")
+                                 help="the stories the epic's delivery log does not record that the operator let this PR merge "
+                                      "ahead of, on the up-front card")
     return parser
 
 

@@ -536,7 +536,8 @@ def _design_source(closing_issues, plans_by_issue, issue_envelopes, branch_issue
         decision = envelope.get("decision") or {}
         if decision.get("code") == "AUTH_REQUIRED":
             return None, envelope
-        notices.append("branch issue #%s: %s — the branch names no issue, so there is no design fact for this PR"
+        notices.append("branch issue #%s: %s — the branch names no issue, so this PR has no design fact, and no plan or blockers were "
+                       "read for it"
                        % (branch_issue, decision.get("summary") or decision.get("code")))
         return ([], {}, {}), None
     if issue_exit != 0 or envelope is None:

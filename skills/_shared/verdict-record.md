@@ -19,7 +19,7 @@ writes, edits or restates a line of it. The fields, by name:
 - `Verdict` — `APPROVE`, or `COMMENT` once voided.
 - `Rigor` and `Full rules` — the rigor level the evaluation ran at and whether it ran on `full` rules.
 - `Inputs` — a digest of the issues and plans the verdict was judged against, or `none` when it can never be
-  carried. The merger merges a standard PR approved with `none` only at the recorded head, with the target's tip in it;
+  carried. The merger merges any PR but an epic-integration one approved with `none` only at the recorded head, with the target's tip in it;
   an edit to its issue since cannot be noticed, so its up-front card says so.
 - `Carried from` — on a carried APPROVE, the head whose verdict it carried.
 - `Approved at` (#286) — when the PR was approved: ISO-8601 UTC, `Z`-suffixed, whole seconds.

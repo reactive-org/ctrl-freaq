@@ -52,7 +52,7 @@ import merge_route  # noqa: E402
 import merger_lock  # noqa: E402
 import prep_evaluator  # noqa: E402
 import workspace  # noqa: E402
-from pipelib import process  # noqa: E402
+from pipelib import process, trust  # noqa: E402
 from pipelib.decisions import AMBIGUOUS, needs_decision  # noqa: E402
 from pipelib.envelope import EXIT_OK, emit_needs_decision, emit_ok  # noqa: E402
 from pipelib.thread import load_thread  # noqa: E402
@@ -110,8 +110,9 @@ def _entry(pr, record, root, default_branch):
     }
 
 
-def _read_waits(repo, target, queue, prs, root, scratch):
+def _read_waits(repo, target, queue, prs, root, scratch, notices):
     """Fill each entry's ``story`` and ``waits_on`` from the epic whose branch ``target`` is, and return the attention lines.
+    A plan or a record no trusted author wrote is added to ``notices``.
     The epic is gathered once. Raises ``merge_route._Decision`` on ``AUTH_REQUIRED``, and exits 1 when the epic, or its one
     plan, cannot be read."""
     match = prep_evaluator._EPIC_BRANCH_NUMBER_RE.match(target)
@@ -125,13 +126,13 @@ def _read_waits(repo, target, queue, prs, root, scratch):
         sys.stderr.write("prep_merger: epic #%d could not be read, so the order of its stories is unknown: %s\n"
                          % (epic, why))
         sys.exit(1)
-    attention = []
+    attention, untrusted = [], []
     for entry in queue:
-        facts, _notices = prep_evaluator._build_epic_facts(prs[entry["number"]], repo, folder, envelope)
+        facts, found = prep_evaluator._build_epic_facts(prs[entry["number"]], repo, folder, envelope)
         if facts["waits_on"] is None:
-            sys.stderr.write("prep_merger: epic #%d carries more than one plan comment, so the order of its stories is "
-                             "unknown; delete the stale one\n" % epic)
+            sys.stderr.write("prep_merger: %s\n" % merge_route.waits_unread(facts))
             sys.exit(1)
+        untrusted += trust.untrusted_notices(found)
         entry.update(story=facts["story"], waits_on=facts["waits_on"])
         if entry["story"] is None:
             attention.append("#%d names none of epic #%d's stories, so no order could be applied to it, and after its "
@@ -139,6 +140,9 @@ def _read_waits(repo, target, queue, prs, root, scratch):
         elif facts["plan_listed"] is False:
             attention.append("#%d delivers story #%d, which epic #%d's plan does not list, so no order could be applied "
                              "to it" % (entry["number"], entry["story"], epic))
+    if facts["plan_listed"] is None:
+        attention.append("epic #%d has no plan that counts, so no order was applied to its stories" % epic)
+    notices += dict.fromkeys(untrusted)
     return attention
 
 
@@ -168,8 +172,8 @@ def _mark_waits(queue, named):
             ahead.add(entry["story"])
 
 
-def _read_queue(repo, target, named, root, scratch, viewer, default_branch):
-    """``(queue, left_out, attention, decision)``."""
+def _read_queue(repo, target, named, root, scratch, viewer, default_branch, notices):
+    """``(queue, left_out, attention, decision)``, adding to ``notices``."""
     listed, decision = _list_open(repo, target, root)
     if decision is not None:
         return None, None, None, decision
@@ -177,7 +181,7 @@ def _read_queue(repo, target, named, root, scratch, viewer, default_branch):
     if len(listed) >= LIST_LIMIT:
         attention.append("%d open PRs into %s listed, the limit; an older approved one may be missing — name it to "
                          "merge it" % (len(listed), target))
-    if not listed:
+    if not listed and not named and target != default_branch:
         # Any branch is a target, and GitHub answers a name it does not know with an empty list.
         attention.append("no open PR is into %s: check the branch's name if you expected some" % target)
     by_number = {pr["number"]: pr for pr in listed}
@@ -216,7 +220,7 @@ def _read_queue(repo, target, named, root, scratch, viewer, default_branch):
             continue
         queue.append(_entry(pr, record, root, default_branch))
         queued[pr["number"]] = pr
-    attention += _read_waits(repo, target, queue, queued, root, scratch)
+    attention += _read_waits(repo, target, queue, queued, root, scratch, notices)
     if not named:
         queue.sort(key=lambda entry: (entry["approved_at"], entry["number"]))
         queue = _epic_order(queue)
@@ -282,11 +286,11 @@ def build(repo, named, target=None, token=None, take_over=None, root=".", scratc
         merge_route.lock_unreadable(repo, target, lock_dir)
     if not lock["ok"]:
         return None, [], merge_route.locked_decision(target, lock["holder"])
-    complete = False
+    complete, notices = False, []
     try:
         try:
             queue, left_out, attention, decision = _read_queue(repo, target, named, root, scratch, viewer,
-                                                                default_branch)
+                                                                default_branch, notices)
         except merge_route._Decision as exc:
             decision = exc.decision
         if decision is not None:
@@ -300,7 +304,7 @@ def build(repo, named, target=None, token=None, take_over=None, root=".", scratc
         "lock": {"token": lock["token"], "started_at": lock["holder"]["started_at"]},
         "named": named, "queue": queue, "left_out": left_out, "merge_config": merge_config, "current_user": viewer,
         "attention": attention,
-    }, [], None
+    }, notices, None
 
 
 def main(argv):

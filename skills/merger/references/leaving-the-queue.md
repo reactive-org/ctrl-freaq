@@ -92,7 +92,7 @@ evaluated.
 | `design-hold` / `design-check-owed` | the design check cannot run, or is owed on the new head | nothing first: the evaluator says what it needs |
 | `highlight-owed` / `new-flags` | code on this head needs a review thread nobody has posted | nothing first: the evaluator posts it |
 | `forced-ask` | a sensitive path needs the operator's yes, and the approval does not show it was given | nothing first: the evaluator asks |
-| `gate-unread` | something the approval rests on could not be read, twice | nothing first; the detail names it, and its log |
+| `gate-unread` | something the approval rests on could not be read, twice | what the detail says to clear (an epic with two plans: delete the stale one); otherwise nothing first. The detail names what was not read, and its log |
 | `blocked` | branch protection blocks the merge for something other than an owed review | the required check, signature or rule itself. Another evaluation cannot clear it, and until it is cleared the PR comes straight back here |
 | `update-bound` | the target moved three times while this PR was being merged | nothing first |
 | `update-refused` | the target could not be brought in or pushed | what the detail quotes |

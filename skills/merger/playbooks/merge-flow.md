@@ -23,7 +23,7 @@ Print its supporting block after the brief, one line per PR, each PR a link with
 - **Merging, in this order** — a numbered line per runnable entry: when it was approved and how it merges
   (`merge.strategy`). An `epic-integration` PR's line says it asks again before it merges.
 - **A named PR that jumps a story** — each `waits_on` entry of a runnable entry whose `ahead` is false adds to its line:
-  `merges ahead of story #<story>, which the epic plan puts first and which has not merged[: <condition>]`. **Merge in this
+  `merges ahead of story #<story>, which the epic plan puts first and whose merge the epic's delivery log does not record[: <condition>]`. **Merge in this
   order** accepts exactly those, so keep them per PR: §3 passes them. Name them in the brief too.
 - **`inputs_recorded` false** on an entry whose `pr_type` is not `epic-integration` adds to its line: `its approval
   recorded no issue or plan, so an edit since cannot be detected, and it goes back to the evaluator if <target> moves
@@ -34,7 +34,7 @@ Print its supporting block after the brief, one line per PR, each PR a link with
   that recorded no approval time or merge, so it needs a fresh evaluation; `draft`, `no-record` (no approval that
   counts), `wrong-base` and `not-open` in plain words; `merged` is already in, and only what it still owes runs, after
   the queue.
-- Every `attention` line.
+- Every `attention` line, and every notice prep returned.
 
 **The answers.** **Merge in this order** → §3. **Cancel** → §7: nothing was merged and every approval stands. A set or
 an order typed in Other → run prep again with those PRs, `--target <target>` and `--token <lock.token>`, then start again at §1

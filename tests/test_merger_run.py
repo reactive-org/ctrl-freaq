@@ -375,10 +375,16 @@ class EpicTests(MergerRunCase):
 
     def test_an_epic_that_cannot_be_read_never_merges(self):
         self.prep("--target", self.epic.branch)
+        self.gh_fail = [["issue", "view", "9"]]
+        answer = self.route("check", self.first)
+        self.assertRoutes(answer, "route", "leave", ["gate-unread"])
+        self.assertIn("the epic could not be read", answer["details"]["gate-unread"])
+        self.gh_fail = ()
         self.epic.plans *= 2
         answer = self.route("check", self.first)
         self.assertRoutes(answer, "route", "leave", ["gate-unread"])
-        self.assertEqual(answer["details"], {"gate-unread": "epic.waits_on"})
+        self.assertIn("epic #9 has more than one plan comment", answer["details"]["gate-unread"])
+        self.assertIn("delete the stale one", answer["details"]["gate-unread"])
 
     def test_an_epic_change_to_a_storys_own_file_merges_after_the_re_check(self):
         lines = ["line %d" % n for n in range(30)]

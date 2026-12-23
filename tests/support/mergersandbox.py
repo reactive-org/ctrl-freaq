@@ -103,14 +103,17 @@ class Epic:
     def __init__(self, number):
         self.number, self.branch = number, "epic/%d-widgets" % number
         self.plans = []  # its plan comments, without their marker; one is the normal state
+        self.outsiders = []  # plan comments an untrusted author posted
         self.comments = []  # bodies of its other comments, by a trusted author
         self.others = []
         self.body = "## Definition of done\n- [ ] It works\n"
 
     def thread(self):
-        bodies = ["%s\n%s" % (plan_parts.MAIN_MARKER, plan) for plan in self.plans] + self.comments
+        marked = ["%s\n%s" % (plan_parts.MAIN_MARKER, plan) for plan in self.plans + self.outsiders]
+        bodies = marked + self.comments
+        outside = range(100 * self.number + len(self.plans), 100 * self.number + len(marked))
         return [{"id": number, "node_id": "IC_e%d" % number, "body": body, "user": {"login": VIEWER},
-                 "author_association": "MEMBER", "created_at": "2026-01-02T00:00:00Z",
+                 "author_association": "NONE" if number in outside else "MEMBER", "created_at": "2026-01-02T00:00:00Z",
                  "html_url": "https://github.com/%s/issues/%d#issuecomment-%d" % (REPO, self.number, number)}
                 for number, body in enumerate(bodies, 100 * self.number)]
 

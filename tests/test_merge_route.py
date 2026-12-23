@@ -532,6 +532,21 @@ class CheckTests(CheckCase):
         self.assertEqual((answer["step"], answer["reasons"]), ("pass-over", ["dirty-worktree"]))
         self.assertIsNone(answer["evidence_path"])
 
+    def test_a_repo_read_that_fails_costs_no_approval_the_pr_read_alone_would_keep(self):
+        self.gh_fail = [["api", "repos/%s" % REPO]]
+        for subcommand in ("check", "update"):
+            with self.subTest(subcommand):
+                answer = self.route(subcommand, self.pr)
+                self.assertEqual((answer["outcome"], answer["reasons"]), ("leave", ["gate-unread"]))
+                dirty = self.worktree(self.pr) / "dirty.txt"
+                dirty.write_text("x\n", encoding="utf-8")
+                answer = self.route(subcommand, self.pr)
+                self.assertEqual((answer["step"], answer["reasons"]), ("pass-over", ["dirty-worktree"]))
+                self.pr.state = "MERGED"
+                self.assertEqual(self.route(subcommand, self.pr)["step"], "gone")
+                self.pr.state = "OPEN"
+                dirty.unlink()
+
     def test_a_pr_merged_closed_or_pointed_elsewhere_is_gone(self):
         self.pr.base = "release"
         answer = self.route("check", self.pr)

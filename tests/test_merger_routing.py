@@ -297,6 +297,7 @@ class UpFrontCardTests(unittest.TestCase):
     def test_a_jumped_story_is_named_and_only_what_the_card_named_is_accepted(self):
         self.assertIn("each `waits_on` entry of a runnable entry whose `ahead` is false adds to its line", self.card)
         self.assertIn("**Merge in this order** accepts exactly those", self.card)
+        self.assertIn("whose merge the epic's delivery log does not record", self.card)
         each = _section(_flat(FLOW), "## 3. Each PR", "## 4. The merge")
         self.assertIn("with exactly the stories that line named. No other PR gets it", each)
         (check,) = _calls("merge_route.py check")
