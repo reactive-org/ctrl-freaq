@@ -219,7 +219,7 @@ finding (S4.5), as APPROVE counts it, unless its dismiss proposal waits on its t
 convention; `--request-changes` only on explicit user ask). When `HEALTH_OK == null` (skipped), proceed with the
 dimension-only verdict and carry `HEALTH_BODY` verbatim at the top of the review body.
 
-The verdict record waits for S5.5 and S6: S6's last step writes or voids it. Compose the review body: `HEALTH_BODY`, the dimension-by-dimension assessment, then the `## DoD verification`
+The verdict record waits: an APPROVE writes it only at S7-queued, after any card and the last refresh, because it is what queues the PR; a COMMENT voids a counted one before its review posts. Compose the review body: `HEALTH_BODY`, the dimension-by-dimension assessment, then the `## DoD verification`
 and `## Security review` fragments when [`review-comment.md`](../references/review-comment.md) includes them.
 
 **Other gates** in this dimension (ask only when genuine): unresolved `/code-review` issues (`header: "Open

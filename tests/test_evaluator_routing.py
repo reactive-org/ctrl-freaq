@@ -1210,8 +1210,10 @@ class BaseUpdateTests(unittest.TestCase):
         s5 = self.spine[self.spine.index("## S5 — Verdict"):self.spine.index("## S5.5 — Polish ledger")]
         s6 = self.spine[self.spine.index("## S6 — Merge strategy"):self.spine.index("## S7 — Merge-approval gate")]
         # The S5.5 answers can still turn the verdict, so the record waits for them (#255 R3.5), and since #286
-        # it records S6's merge, so it waits for S6 too: S5 points at S6, whose last step writes it.
-        self.assertIn("The verdict record waits for S5.5 and S6: S6's last step writes or voids it", s5)
+        # it records S6's merge, so it waits for S6 too. Since #287 it queues the PR, so it waits for S7's card and refresh.
+        self.assertIn("an APPROVE writes it only at S7-queued, after any card and the last refresh, because it is what "
+                      "queues the PR", s5)
+        self.assertNotIn("S6's last step", self.spine)
         self.assertIn("Once S5.5's answers have settled the verdict and S6 has decided the merge (after any "
                       "confirmation S6 asked), an APPROVE writes the `<!-- evaluator-verdict:v1 -->` verdict record", s6)
         # #287: the record is what queues a PR for the merger, so it waits for S7's answer and last refresh.
@@ -1680,6 +1682,13 @@ class ReviewThreadsGateTests(unittest.TestCase):
         self.assertIn("--reasons-trusted <facts.out_of_plan.reasons_trusted>", fenced)
         self.assertIn("[`out-of-plan-triage-prompt.md`](out-of-plan-triage-prompt.md)", self.ref)
         self.assertIn("../references/out-of-plan-triage-prompt.md", self.spine)
+
+    def test_an_earlier_sessions_files_are_never_passed(self):
+        # #290 removed the merge-time clean-up and the base update's own deletion list, which carried this rule.
+        reference = " ".join((SKILL_DIR / "references" / "review-threads.md").read_text(encoding="utf-8").split())
+        rule = "**Pass each optional file only when this run wrote it**, or copied it in place from the carried ones"
+        self.assertIn(rule, reference)
+        self.assertLess(reference.index(rule), reference.index("scripts/review_threads.py flags"))
 
     def test_the_triage_prompt_is_isolated_and_writes_nothing(self):
         prompt_path = REPO_ROOT / "skills" / "evaluator" / "references" / "out-of-plan-triage-prompt.md"

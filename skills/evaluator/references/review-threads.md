@@ -126,6 +126,10 @@ and do not approve (§5). `flags` refuses a missing `--threads` file for the sam
 `REVIEW_THREADS_TRUNCATED` alone (the oldest conversation comments, or a long thread's oldest comments, cut)
 still runs it: every thread is listed.
 
+**Pass each optional file only when this run wrote it**, or copied it in place from the carried ones ([`base-update.md`](base-update.md)
+§4): `facts.scratch` is one folder per PR and outlives a session, so an earlier run's triage, sites or design files can
+still be there, about another head. That holds for §1's `--judgment` too.
+
 Write the model inputs, one line each, to files in `facts.scratch`:
 
 - `security-sites.txt` — for each `open` `## Security review` entry, the line its finding is on:
