@@ -119,6 +119,8 @@ contain ` · ` or ` — `.
 - a finding the resolver's CI step classifies in a fix cycle's `code-review` — the PR body's `## CI failures`
   records it, as the finding line's fields with no `R` id (`resolver/references/ci-watch.md` §8), since a loop comment would count as a second pass of the
   final phase.
+- a test failure the resolver's §8 gate left for a fix round (#301, `resolver/references/test-overlap.md` §5) — the
+  round's `Test gate:` line records it, since no reviewer found it and `<source>` is a closed set.
 
 A repeat that brings new evidence is classified fresh and gets a new line.
 
@@ -135,6 +137,14 @@ The loop comment's other fixed lines keep their shapes, and the record adds to t
 them. The resume hint seeds from `Settled (not addressed):`, `Defect fixes:` and `Cold read:`.
 `Security review:` and `Finalisation:` summary lines stay as they are. The reader skips those two,
 because the PR body's `## Security review` and `## Polish` sections hold what they summarise.
+
+A round that fixed a failed §8 test run's failures carries one more line, which the reader also skips:
+
+```
+Test gate: failed @ <40-hex gate commit> — <tests>
+```
+
+It is the round's history only. Whether a commit is tested is read from the PR body's own `Test gate:` line, never here.
 
 The record also carries the pass's review level, as one line directly under its phase heading, written at
 loop entry from that pass's own `blast_radius.py assess` call (an interrupted run's surviving line is

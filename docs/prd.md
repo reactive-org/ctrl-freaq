@@ -241,6 +241,17 @@ ground these are produced by implementation step S1. Lettered items are individu
     the push it replies in each thread that round addressed; it opens threads only at a highlighted
     phase's review (§5.4(f), #257), posted like the evaluator's (§5.5(e)), and never resolves or unresolves one
     ([`skills/_shared/review-threads.md`](../skills/_shared/review-threads.md)).
+    The loop's first `code-review` runs while the pre-push tests do (#301): the static checks and the test
+    selection still finish first, the phase's work is committed, and the selected tests then run in the
+    background while the session only reads. It takes their result before its first edit, any other test run,
+    the end of the loop or the push, so nothing is edited under a running suite, and nothing is pushed until
+    the gate is green, its only failures are known pre-existing ones, or the operator has accepted the result; a
+    re-plan, restructure or abort exit pushes what is committed and says so. Test failures join the first fix
+    round as defects. A host that cannot run a command in the background, or a test command delegated to a build
+    sub-agent, keeps the tests ahead of the review. The PR body's script-written `Test gate:` line records the
+    outcome (passed, none selected, accepted by the operator, failed or unfinished) at the pushed commit, and a
+    later session that builds nothing runs the gate itself unless a settled line names exactly the commit it
+    starts from ([`skills/resolver/references/test-overlap.md`](../skills/resolver/references/test-overlap.md)).
     None of these PR-side records but `## Decided deviations` and `## Design departures` is a §7 frozen
     artifact: each is defined by its contract file.
   - (f) Multi-phase issues ship their phases onto one PR, one push per phase (plus the CI step's fix pushes on the
@@ -339,7 +350,7 @@ ground these are produced by implementation step S1. Lettered items are individu
     conflict or an unsettled intent re-routes to the planner with the failure named, and one in reach is fixed in a
     cycle treated as code — the edit, the targeted gate including the failing tests, one `code-review` over the
     cumulative diff, the security pass, a PR-body refresh keeping `## Out-of-plan changes`, `## Risk`, `## How to
-    revert` and the `Rigor:` line true at the new head — then a push CI checks again, at most three CI runs per session.
+    revert` and the `Rigor:` and `Test gate:` lines true at the new head — then a push CI checks again, at most three CI runs per session.
     Every other failure, one it cannot reproduce or design, and a third red run go to the operator on one **Tests red**
     card (Push with reds / Defer the tests / Restructure). The PR body's `## CI failures` records each failing check's
     outcome, the cycle's review findings under it, and every failure the targeted gate let through that the resolver

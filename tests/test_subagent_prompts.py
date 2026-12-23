@@ -207,6 +207,13 @@ class PromptDiscoveryTests(unittest.TestCase):
             found,
             "the pre-push gates' main-loop procedure must not be discovered as a sub-agent prompt",
         )
+        # #301: the overlap of the first review and the §8 tests is run by the main loop.
+        self.assertTrue((SKILLS_DIR / "resolver/references/test-overlap.md").is_file())
+        self.assertNotIn(
+            "resolver/references/test-overlap.md",
+            found,
+            "the test overlap's main-loop procedure must not be discovered as a sub-agent prompt",
+        )
         # The S18 question-status reader converged onto the §3 vocabulary and must be discovered
         # at its v2 path.
         self.assertIn(

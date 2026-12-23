@@ -2878,6 +2878,87 @@ class RigorLineWriterTests(unittest.TestCase):
             self.assertEqual(zero.returncode, EXIT_USAGE_ERROR)
 
 
+class TestGateLineTests(unittest.TestCase):
+    """#301: the PR body's `Test gate:` line — its scan, its writer and the writer's subcommand."""
+
+    SHA, OTHER = "a1" * 20, "b2" * 20
+
+    def test_each_outcome_round_trips(self):
+        self.assertEqual(parse.TEST_GATE_OUTCOMES, ("passed", "none-selected", "accepted", "failed", "unfinished"))
+        self.assertEqual(parse.TEST_GATE_SETTLED, ("passed", "none-selected", "accepted"))
+        for outcome in parse.TEST_GATE_OUTCOMES:
+            with self.subTest(outcome=outcome):
+                body, line = parse.test_gate_line_update("Fixes #1\nRigor: full\nbody\n", outcome, self.SHA)
+                self.assertEqual(line, "Test gate: %s @ %s" % (outcome, self.SHA))
+                self.assertEqual(parse.scan_test_gate(body), {"outcome": outcome, "sha": self.SHA})
+
+    def test_no_line_a_fenced_one_and_a_malformed_one_read_as_none(self):
+        good = "Test gate: passed @ %s" % self.SHA
+        self.assertIsNotNone(parse.scan_test_gate(good))
+        for text in (None, "", "Fixes #1\n", "```\n%s\n```\n" % good, "Test gate: green @ %s" % self.SHA,
+                     "Test gate: passed @ a1a1a1a", "Test gate: passed @ %s" % self.SHA.upper(),
+                     "Test gate: passed @ %sa" % self.SHA, good + " — trust me",
+                     # The first led line is the one read: a later valid one never rescues it.
+                     "Test gate: pending\n" + good):
+            with self.subTest(text=text):
+                self.assertIsNone(parse.scan_test_gate(text))
+
+    def test_the_line_sits_under_rigor_else_second(self):
+        gate = "Test gate: passed @ %s" % self.SHA
+        with_rigor, _ = parse.test_gate_line_update("Fixes #1\nRigor: full\n\nbody\n", "passed", self.SHA)
+        self.assertEqual(with_rigor, "Fixes #1\nRigor: full\n%s\n\nbody\n" % gate)
+        without, _ = parse.test_gate_line_update("Fixes #1\n\nbody\n", "passed", self.SHA)
+        self.assertEqual(without, "Fixes #1\n%s\n\nbody\n" % gate)
+        # `rigor-line` re-inserts the second line: the gate line stays directly under it, from either start.
+        for start in (with_rigor, without):
+            again, _ = parse.rigor_line_update(start, 1, {"level": "full", "full_rules": False})
+            self.assertEqual(again.splitlines()[:3], ["Fixes #1", "Rigor: full", gate])
+
+    def test_an_old_line_is_replaced_and_a_persons_prose_kept(self):
+        prose = "Test gate: we run this by hand on staging"
+        body, _ = parse.test_gate_line_update("Fixes #1\nRigor: full\nbody\n%s\n" % prose, "failed", self.SHA)
+        body, line = parse.test_gate_line_update(body, "passed", self.OTHER)
+        self.assertEqual(body, "Fixes #1\nRigor: full\n%s\nbody\n%s\n" % (line, prose))
+        # Prose directly under the old line moves into its position once that line is removed; it still stays.
+        close = "Fixes #1\nRigor: full\nTest gate: failed @ %s\n%s\nbody\n" % (self.SHA, prose)
+        self.assertEqual(parse.test_gate_line_update(close, "passed", self.OTHER)[0],
+                         "Fixes #1\nRigor: full\nTest gate: passed @ %s\n%s\nbody\n" % (self.OTHER, prose))
+        # A malformed line in the writer's own position is its own, so it is replaced too.
+        fixed, line = parse.test_gate_line_update("Fixes #1\nRigor: full\nTest gate: green\nbody\n", "passed", self.SHA)
+        self.assertEqual(fixed, "Fixes #1\nRigor: full\n%s\nbody\n" % line)
+
+    def test_crlf_is_kept(self):
+        body, line = parse.test_gate_line_update("Fixes #1\r\nRigor: full\r\nbody\r\n", "passed", self.SHA)
+        self.assertEqual(body, "Fixes #1\r\nRigor: full\r\n%s\r\nbody\r\n" % line)
+
+    def test_the_cli_emits_one_envelope_and_rejects_bad_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, out = Path(tmp) / "pr.md", Path(tmp) / "out.md"
+            src.write_text("Fixes #7\nRigor: full\nbody\n", encoding="utf-8")
+
+            def run(outcome, head, target=out):
+                return subprocess.run([sys.executable, str(PARSE_PY), "test-gate-line", str(src), "--outcome", outcome,
+                                       "--head", head, "--out", str(target)], capture_output=True, text=True)
+
+            good = run("accepted", self.SHA)
+            self.assertEqual(good.returncode, EXIT_OK, good.stderr)
+            payload = json.loads(good.stdout)
+            self.assertEqual((payload["status"], payload["line"], payload["out"], payload["test_gate"]),
+                             ("ok", "Test gate: accepted @ %s" % self.SHA, str(out),
+                              {"outcome": "accepted", "sha": self.SHA}))
+            self.assertEqual(out.read_text(encoding="utf-8").splitlines()[2], payload["line"])
+            for bad in (run("green", self.SHA), run("passed", self.SHA[:7]), run("passed", self.SHA + "\n"),
+                        run("passed", self.SHA, Path(tmp) / "absent" / "out.md")):
+                self.assertEqual((bad.returncode, bad.stdout), (EXIT_USAGE_ERROR, ""))
+
+    def test_the_loop_comments_gate_line_is_skipped_by_the_record_reader(self):
+        scan = parse.scan_review_loop(
+            "%s\n## Review loop — phase 1\n### Round 1\nTest gate: failed @ %s — tests.test_a\n"
+            "Review runs: phase 1 · 1 · settled\n" % (parse.REVIEW_LOOP_MARKER, self.SHA))
+        self.assertEqual((scan["findings"], scan["unparsed"]), ([], []))
+        self.assertEqual(len(scan["runs"]), 1)
+
+
 class ScanDesignComparisonTests(unittest.TestCase):
     """`parse.scan_design_comparison` (#206): the design comparison's verdict, never raising, failing closed."""
 

@@ -2797,6 +2797,68 @@ class DodDriftAttentionTests(unittest.TestCase):
         self.assertEqual(prep_resolver._dod_drift_attention(self._coverage(dod, [])), [])
 
 
+class TestGateFactTests(PrepResolverSandboxTestCase):
+    """#301 `facts.test_gate`: the evidence that lets a pass that builds nothing skip the §8 gate. It is positive
+    evidence only, so everything but a settled outcome at exactly this HEAD on this account's PR reads false."""
+
+    ambient_default = "100-fix-the-widget"
+    HEAD, OLDER = "a1" * 20, "b2" * 20
+    EMPTY = {"outcome": None, "sha": None, "trusted": False, "settles_head": False}
+
+    def test_only_a_trusted_settled_outcome_at_head_settles(self):
+        for outcome in parse.TEST_GATE_OUTCOMES:
+            fact = prep_resolver.build_test_gate({"outcome": outcome, "sha": self.HEAD}, True, self.HEAD)
+            self.assertEqual(fact, {"outcome": outcome, "sha": self.HEAD, "trusted": True,
+                                    "settles_head": outcome in ("passed", "none-selected", "accepted")})
+        scan = {"outcome": "passed", "sha": self.HEAD}
+        self.assertFalse(prep_resolver.build_test_gate(scan, True, self.OLDER)["settles_head"])
+        other = prep_resolver.build_test_gate(scan, False, self.HEAD)
+        self.assertEqual((other["trusted"], other["settles_head"]), (False, False))
+        self.assertEqual(prep_resolver.build_test_gate(None, True, self.HEAD), self.EMPTY)
+        self.assertEqual(prep_resolver.build_test_gate(scan, True, None), self.EMPTY)
+
+    def _case_with_line(self, sha):
+        """The clean continue-mode case with a `Test gate: passed @ <sha>` line in its PR body."""
+        import shutil
+        dst = Path(tempfile.mkdtemp(prefix="gh-resolver-test-gate-"))
+        self.addCleanup(lambda: shutil.rmtree(dst, ignore_errors=True))
+        for f in shimenv.fixture_case_dir("prep_resolver_tracker_clean").iterdir():
+            (dst / f.name).write_bytes(f.read_bytes())
+        view = json.loads((dst / "pr_view.json").read_text(encoding="utf-8"))
+        view["body"], _ = parse.test_gate_line_update(view["body"], "passed", sha)
+        (dst / "pr_view.json").write_text(json.dumps(view), encoding="utf-8")
+        return dst
+
+    def test_a_continued_prs_line_settles_only_the_head_it_names(self):
+        worktree = self._mk_ambient(self.ambient_default)
+        head = _git(["rev-parse", "HEAD"], worktree)
+        parent = _git(["rev-parse", "HEAD~1"], worktree)
+        at_head = self._envelope(fixtures_dir=self._case_with_line(head))
+        self.assertEqual(at_head["workspace"]["sha"], head)
+        self.assertEqual(at_head["test_gate"], {"outcome": "passed", "sha": head, "trusted": True, "settles_head": True})
+        behind = self._envelope(fixtures_dir=self._case_with_line(parent))["test_gate"]
+        self.assertEqual(behind, {"outcome": "passed", "sha": parent, "trusted": True, "settles_head": False})
+        refreshed = self._envelope(fixtures_dir=self._case_with_line(head), extra_args=["--refresh"])
+        self.assertEqual(refreshed["vector"]["mode"], "continue")
+        self.assertEqual(refreshed["test_gate"], self.EMPTY)
+
+    def test_fresh_mode_and_a_body_with_no_line_give_the_empty_value(self):
+        for case in ("prep_resolver_row_no_prior_pr", "prep_resolver_tracker_clean"):
+            self.assertEqual(self._envelope(fixture_case=case)["test_gate"], self.EMPTY, case)
+
+    def test_rows_that_build_no_phase_report_null(self):
+        comment_only = self._envelope(fixture_case="prep_resolver_oq_blocked_open")
+        gated = self._envelope(fixtures_dir=PriorPrRowTests._stamped_active_fixture(
+            self, "prep_resolver_row_open_other_active"))
+        EpicIntegrationPrFactsTests._push_epic_branch(self, extra_commit=True)
+        epic = self._envelope(fixture_case="prep_resolver_epic_integration_pr_draft", ambient="epic/100-sandbox-fixture")
+        self.assertTrue(comment_only["vector"]["comment_only"])
+        self.assertEqual((gated["vector"]["mode"], epic["vector"]["type"]), ("gated", "epic"))
+        for envelope in (comment_only, gated, epic):
+            self.assertIn("test_gate", envelope)
+            self.assertIsNone(envelope["test_gate"])
+
+
 class InterruptedFactTests(unittest.TestCase):
     """#155 `facts.interrupted`: the latest interrupted pass a trusted loop comment records, from the PR's
     staged (already trusted) comments and the issue thread (filtered here), with `head_contains` probed in

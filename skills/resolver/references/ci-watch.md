@@ -257,7 +257,8 @@ In order:
    `## Risk`, `## How to revert` and the `Rigor:` line are refreshed ([`review-level.md`](review-level.md) §4:
    `parse.py rigor-line --phase <final phase> --pass <facts.rigor.level>[!] [--ticked <phase>...]`, `!` when any
    step-4 call this cycle reported `full_rules`, `--ticked` naming every code phase the PR's `## Phase tracker` ticks — `--ticked 1` on a single-phase PR, whose
-   first write the cycle always follows); `## Polish`, the `## Security review` record, `## Follow-ups` (the
+   first write the cycle always follows), then the `Test gate:` line with the cycle's outcome at its HEAD (`parse.py
+   test-gate-line`, starting from the line S5.2 wrote, [`test-overlap.md`](test-overlap.md) §7); `## Polish`, the `## Security review` record, `## Follow-ups` (the
    checkpoint's URLs, and §6 step 1's and a **Defer the tests** answer's), `## Known failures` and `## CI failures`
    (§8) are updated.
 8. **The push**, as S5.2 pushes:

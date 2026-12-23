@@ -1,7 +1,7 @@
 # Retry ladder for the verification gate
 
-The pre-push verification gate (the spine's §8 gate before the review loop starts, and the review loop's
-§10.6 gate after each round of review feedback — both ahead of the phase's single S5.2 push) treats "tests must be green before push" as a goal, not
+The pre-push verification gate (the spine's §8 gate, whose tests run beside the review loop's first `code-review`
+([`test-overlap.md`](test-overlap.md)), and the review loop's §10.6 gate after each round of review feedback — both ahead of the phase's single S5.2 push) treats "tests must be green before push" as a goal, not
 a license to retry indefinitely. Without a cap, a complex integration-test failure can spiral into a
 sequence of small fixes — tweak, re-run a slow (10–20 minute) integration suite, tweak, re-run, repeat —
 that burns hours of wall-clock time and produces nothing the review loop couldn't have surfaced in the
@@ -10,7 +10,9 @@ build, a booted simulator, a provisioned server/database, whatever the stack pay
 small fixes on a shallow read of a failure usually don't help anyway.
 
 The ladder below caps a single visit to the gate at **3 test runs total** before escalation, and forces a
-research breakpoint between cheap fixes and any deep fix. It applies identically at both gates.
+research breakpoint between cheap fixes and any deep fix. It applies identically at both gates, and one visit can
+span them: a §8 run in the background is **run 1**, and when it fails, the §10.6 gate of the fix round its failures
+join continues that visit at **run 2** ("A visit that began as a background run" below).
 
 ## The ladder
 
@@ -35,7 +37,8 @@ expensive way to find that out is to revert your diff and re-run; it works, but 
 setup cost to answer a question GitHub may already answer for free. So triage cheaply first, before the
 ladder spends a single fix attempt.
 
-**When the triage fires.** On the *first* red run only. Partition the failing tests using the selection's
+**When the triage fires.** On the *first* red run only — for a background §8 run, once it has ended, its result acted on
+at the join ([`test-overlap.md`](test-overlap.md) §4). Partition the failing tests using the selection's
 own rationale from this gate (the sub-agent's `RATIONALE:` at §8, the printed main-conversation rationale at
 §10.6):
 
@@ -64,7 +67,7 @@ and add it to the PR body's `## Known failures` section with the issue link. Do 
 follow-up (the matched issue is the tracker), do **not** spend a cheap fix on it, and do **not** revert to
 confirm — the open issue plus the absent diff-relationship is sufficient evidence. If every red test this
 run matched a known issue, the gate passes for your diff → proceed. If diff-transiting failures remain,
-run the ladder for those only.
+run the ladder for those only; from a background run, they join the first fix round as defects.
 
 **On no match.** The seemingly-unrelated failure has no tracker, so the shortcut doesn't apply — fall back
 to the ladder's normal path. The research breakpoint may revert the diff / re-run without your changes to
@@ -98,9 +101,22 @@ selection and re-runs only the tests that failed in run 1.
 
 | Run | Selection mechanism |
 |---|---|
-| 1 | At §8, the full sub-agent verdict (per `test-selection-sub-agent.md`, through `pre-push-test-selection.md` "§8") on the branch's diff; at §10.6, main-conversation selection (`pre-push-test-selection.md` "§10.6") on the diff since the last gate-verified state. |
+| 1 | At §8, the full sub-agent verdict (per `test-selection-sub-agent.md`, through `pre-push-test-selection.md` "§8") on the branch's diff; at §10.6, main-conversation selection (`pre-push-test-selection.md` "§10.6") on the diff since the last commit the gate has a result for. |
 | 2 | **Skip the sub-agent.** Build the command directly: re-run only the tests that failed in run 1, using the wrapper's targeted-run syntax (e.g. `<wrapper> -only-testing <Suite>/<TestMethod>`, `bin/rails test <path>:<line>`, `pytest <path>::<test>`), joined into a single invocation. Use the failing tests' fully-qualified identifiers as reported by the previous run. |
 | 3 | The same mechanism and scope rule as run 1 — the sub-agent's full verdict at §8, main-conversation selection at §10.6. The deep fix may have changed the blast radius (lifted state, restructured a view tree or shared layout, modified a root-reachable surface), so the selection heuristics — especially the integration blast-radius rules at step 5 of the prompt template, the step-5 checklist at §10.6 — need a fresh look. |
+
+**A visit that began as a background run** that **failed** ([`test-overlap.md`](test-overlap.md) §5) changes runs 2 and 3, because its
+fix is made in a fix round beside the round's other fixes:
+
+- **Run 2** is that round's §10.6 gate: every test that failed in run 1 (known pre-existing failures excepted) **plus**
+  what the round's own diff selects. When a build error named no tests, it repeats the whole §8 command.
+- **Run 3** is §10.6 main-conversation selection over the round's diff plus run 1's failed tests (the whole §8 command
+  when a build error named none), never the §8 sub-agent.
+- The adaptive rule compares run 2 with run 1's failures as usual: sticky or grown → the research breakpoint;
+  strictly changed → one more cheap fix. Run 3 red → the `Tests red` card.
+
+A fresh ladder for that round would allow four runs on one set of failures. Every later round's gate starts fresh.
+A run that gave no result starts no visit: the next gate is run 1 (§4 there).
 
 The narrowing at run 2 is a deliberate departure from "trust the gate's full selection on every gate visit." The
 justification: the full selection's job is selecting tests *given a diff*; on a cheap-fix retry the only new
@@ -117,14 +133,15 @@ small-fix spiral this ladder exists to prevent.
 
 ## §10.6 selection scope
 
-At §8 nothing on the branch is gate-verified, so the sub-agent's diff is the whole branch:
+At §8 nothing on the branch has a gate result yet, so the sub-agent's diff is the whole branch:
 `git diff <merge-base sha>` (from `git merge-base origin/<integration-target> HEAD`) plus untracked files, working tree
 included. At §10.6
-the branch was verified green at its last commit and only this iteration's fix edits have changed since, so
-runs 1 and 3 select in the main conversation over that fix alone
+the gate has a result for the branch's last commit — it passed, or its failures are named and this round's selection
+includes them — and only this iteration's fix edits have changed since (after an accepted no-result it has none, so the
+gate also runs the whole command that gave none, [`test-overlap.md`](test-overlap.md) §4), so runs 1 and 3 select in the main conversation over that fix alone
 ([`pre-push-test-selection.md`](pre-push-test-selection.md) "§10.6"). The scope is HEAD at the start of the fix
 round (`git rev-parse HEAD` before the first fix edit). Commits wait until after the gate, so that HEAD is the last
-gate-verified commit and the fix is working-tree-only: the selection diff reads the working tree (`git diff <sha>`,
+commit the gate has a result for and the fix is working-tree-only: the selection diff reads the working tree (`git diff <sha>`,
 not `<sha>...HEAD`, which would come back empty and select nothing) plus `git ls-files --others
 --exclude-standard` for new files.
 
@@ -170,8 +187,9 @@ has internalised its findings.
 
 ## Escalation
 
-When run 3 (the research-informed deep fix) is also red, stop. Do not run the gate a fourth time. Surface
-the failure analysis, then ask the user to choose among three equally-weighted paths forward — no default —
+Two things raise the card: run 3 (the research-informed deep fix) is also red, or a run gave no result twice
+([`test-overlap.md`](test-overlap.md) §4). Stop: do not run the gate again. Surface the failure analysis — for a
+no-result, the command and how each attempt ended, with no research breakpoint owed — then ask the user to choose among three equally-weighted paths forward — no default —
 via `AskUserQuestion` (`header: "Tests red"`, options **Push with reds** / **Defer the tests** /
 **Restructure**, each described by the matching path below):
 
@@ -192,6 +210,18 @@ via `AskUserQuestion` (`header: "Tests red"`, options **Push with reds** / **Def
    parent's gesture system, or a Rails callback chain that can't express the transaction boundary the
    feature needs).
 
+**When the card is about a no-result**, no test is there to name:
+
+- **Push with reds** writes one `## Known failures` line:
+  ``- No test result @ <40-hex sha>: `<command>` — ran twice: <how each ended>``.
+- **Defer the tests** files **one** `deferred-test` follow-up for that command and writes the same line with its URL. It
+  adds a skip annotation only when the log names the test that was running when the run ended.
+- **Restructure** is unchanged; the handoff's `Why:` says the tests did not finish.
+
+The PR body's `Test gate:` line records the answer ([`test-overlap.md`](test-overlap.md) §7): **Push with reds** and
+**Defer the tests** make the outcome `accepted`, until a later run clears the red; **Restructure** leaves it `failed`,
+or `unfinished` when the card was asked because the run twice gave no result.
+
 The summary at the handoff records which path was taken and why. The user picks; the skill does not pick a
 default. You are the main loop at both gates — ask via `AskUserQuestion` directly. At the §10.6 gate the
 card is `review-fix-round.md`'s **Verification failure** guard rail (`header: "Tests red"`), with these
@@ -202,7 +232,8 @@ three options and the meanings [`ci-watch.md`](ci-watch.md) §6 gives them (§7 
 ## What the ladder is and isn't
 
 It **is** a cap on retries within a single visit to the gate. Each entry to the §8 gate starts a fresh
-ladder (run 1 again). Each entry to the §10.6 gate (one per review-loop iteration) starts a fresh ladder.
+ladder (run 1 again). Each entry to the §10.6 gate (one per review-loop iteration) starts a fresh ladder, except the
+one in the fix round a failed background run's failures join, which continues the §8 visit at run 2.
 The review loop's progress rule and emergency ceiling (or, under a set `steps.review_rounds`, its round limit) govern how many times `code-review` can flag changes; this ladder governs
 how many times the model may re-run tests within one of those iterations.
 
@@ -213,6 +244,9 @@ It also doesn't count defect-injection runs. An injection run (inject → red �
 `review-fix-round.md`'s injection step) verifies the *test*, not the diff — it is *supposed* to go red. Only runs
 asserting the diff is green count toward the 3-run cap; without this exemption a routine injection cycle
 would spuriously trip the escalation.
+
+Nor does it count the one re-run of a run that ended with no result ([`test-overlap.md`](test-overlap.md)
+§4): no test verdict came back, so nothing was learned about the diff.
 
 Nor does it count the CI step's reproduction run ([`ci-watch.md`](ci-watch.md) §6 step 2): it runs a failing CI
 check's tests locally to see them fail, so it is expected red, like an injection run. The ladder counts the §10.6
