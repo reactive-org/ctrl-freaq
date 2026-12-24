@@ -19,7 +19,8 @@ Subcommands, all ``merge_route.py <subcommand> <owner/repo> [<PR>] --target <bra
 **Nothing merges on an unread fact.** ``merge`` is reached only by falling through every rule. (A merge state GitHub has not
 computed yet, ``UNKNOWN``, is not one: it falls through, and GitHub itself refuses a pinned merge it blocks.) A fact missing from the
 assembled block, and a read that failed twice, is ``leave``: as ``gate-unread``, or under the reason of the gate or step it
-feeds (``threads-unread``, ``rigor-raised``, ``forced-ask``, ``update-refused``). The narrow re-check is such a read. The
+feeds (``threads-unread``, ``rigor-raised``, ``forced-ask``, ``update-refused``). The narrow re-check is such a read, and so is the PR's branch, read again
+last, just before ``merge`` or ``ask`` is answered: the merge call cannot pin it. The
 evaluator's assembly turns some failed
 reads into a strict value and a notice: those facts are assembled once more before they can cost an approval.
 
@@ -1066,6 +1067,14 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
         late_checks=read["late"], local_gate=local_gate, recheck=recheck, accepted_waits=accepted_waits,
     )
     if outcome in ("merge", "ask"):
+        # The facts above were read before the worktree's setup commands and every gate, which can take minutes, and the
+        # merge call pins the head and never the base (SEC-3 on PR #299). So the PR's branch is read once more, last.
+        now, why = _read_twice(lambda: read_pr(repo, number, cwd=root), errors)
+        if now is None:
+            return _answer(number, "route", "leave", [("gate-unread", why)], **extra), read["notices"]
+        if _gone(now, target):
+            extra.update(state=now["state"], base=now["baseRefName"])
+            return _answer(number, "gone", **extra), read["notices"]
         extra["merge"] = _merge_fact(record, facts["merge_config"], folder,
                                      (pr["body"] or "") if outcome == "ask" else None)
     if step == "local-gate":

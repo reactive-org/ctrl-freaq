@@ -568,6 +568,40 @@ class CheckTests(CheckCase):
         self.approve(self.pr)
         self.assertEqual(self.route("check", self.pr)["outcome"], "merge")
 
+    def test_a_pr_pointed_elsewhere_while_its_gates_are_read_is_gone(self):
+        # SEC-3 on PR #299: the gates can take minutes, and the merge call pins the head, never the base.
+        folder = self.scratch / "pr-1"
+        real = merge_route.derive_route
+
+        def check(derived):
+            with self.in_process(), mock.patch.object(merge_route, "derive_route", side_effect=derived):
+                return merge_route.build_check(REPO, 1, "main", self.token, str(self.root), folder)[0]
+
+        def moved(**change):
+            def derived(*args, **kwargs):
+                answer = real(*args, **kwargs)
+                view = dict(merge_route.read_pr(REPO, 1, cwd=str(self.root)), **change)
+                patcher = mock.patch.object(merge_route, "read_pr", return_value=view)
+                patcher.start()
+                self.addCleanup(patcher.stop)
+                return answer
+            return derived
+
+        self.assertEqual(check(real)["outcome"], "merge")
+        answer = check(moved(baseRefName="release"))
+        self.assertEqual((answer["step"], answer["outcome"], answer["base"], answer["merge"]), ("gone", None, "release", None))
+        mock.patch.stopall()
+
+        def unread(*args, **kwargs):
+            answer = real(*args, **kwargs)
+            patcher = mock.patch.object(merge_route, "read_pr", side_effect=SystemExit(1))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+            return answer
+
+        answer = check(unread)
+        self.assertEqual((answer["outcome"], answer["reasons"]), ("leave", ["gate-unread"]))
+
     def test_a_contributors_pr_merged_while_it_is_read_is_gone(self):
         self.pr.author = "someone"
         real = self._answers
