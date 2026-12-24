@@ -24,8 +24,9 @@ the ones that are not, and the operator's answer to it accepts them. An epic tha
 is a hard failure: read as "nothing waits" it would merge a story early.
 
 ``left_out`` names the PRs that are not queued, each with a reason from :data:`LEFT_OUT_REASONS`: every named one, and
-by default only an approval recorded with no approval time or merge (written before #286), which would otherwise be
-missing with nothing to say why.
+by default only an approval that does not count: one recorded with no approval time, merge or branch (written by an older
+release), or given for another branch than the PR is into now (``other-base``). Either would otherwise be missing with
+nothing to say why.
 
 Usage::
 
@@ -58,7 +59,7 @@ from pipelib.envelope import EXIT_OK, emit_needs_decision, emit_ok  # noqa: E402
 from pipelib.thread import load_thread  # noqa: E402
 
 # Why a PR is not queued.
-LEFT_OUT_REASONS = ("draft", "no-record", "no-approval-fields", "wrong-base", "not-open", "merged")
+LEFT_OUT_REASONS = ("draft", "no-record", "no-approval-fields", "other-base", "wrong-base", "not-open", "merged")
 
 LIST_LIMIT = 500
 _LIST_FIELDS = "number,title,url,headRefName,headRefOid,isDraft,isCrossRepository,baseRefName"
@@ -193,7 +194,7 @@ def _read_queue(repo, target, named, root, scratch, viewer, default_branch, noti
     queue, left_out, queued = [], [], {}
 
     def leave_out(pr, reason):
-        if named or reason == "no-approval-fields":
+        if named or reason in ("no-approval-fields", "other-base"):
             left_out.append({"number": pr["number"], "title": pr["title"], "url": pr["url"], "reason": reason})
 
     for pr in candidates:
@@ -213,11 +214,16 @@ def _read_queue(repo, target, named, root, scratch, viewer, default_branch, noti
             leave_out(pr, reason)
             continue
         comments = load_thread(facts)
-        record = carry_forward.approved_record(comments, viewer)
+        record = carry_forward.approved_record(comments, viewer, pr["baseRefName"])
         if record is None:
             counted = carry_forward.find_record(comments, viewer)[0]
-            leave_out(pr, "no-approval-fields" if counted is not None and counted["verdict"] == "APPROVE"
-                      else "no-record")
+            if counted is None or counted["verdict"] != "APPROVE":
+                reason = "no-record"
+            elif counted["base"] not in (None, pr["baseRefName"]):
+                reason = "other-base"
+            else:
+                reason = "no-approval-fields"
+            leave_out(pr, reason)
             continue
         queue.append(_entry(pr, record, root, default_branch))
         queued[pr["number"]] = pr

@@ -410,6 +410,21 @@ class EpicTests(MergerRunCase):
         self.assertEqual((answer["details"], answer["issues"]), ({"waits-on": "#101 (merge)"}, [102]))
         self.assertEqual(answer["record"]["comment_id"], 2000)
 
+    def test_an_approved_story_pointed_at_main_never_merges_there(self):
+        # SEC-2 on PR #299: the head did not move, yet into `main` the merge would carry 101's work, never judged for it.
+        self.merge(self.first)
+        self.shipped(101)
+        self.second.base = self.target = "main"
+        facts = self.prep()
+        self.assertEqual((facts["queue"], [(pr["number"], pr["reason"]) for pr in facts["left_out"]]),
+                         ([], [(2, "other-base")]))
+        self.assertRoutes(self.route("check", self.second), "route", "leave", ["other-base"])
+        # Back on the branch it was judged for, the approval counts again.
+        self.second.base = self.target = self.epic.branch
+        self.prep("--target", self.epic.branch)
+        self.assertRoutes(self.route("check", self.second), "update")
+        self.assertRoutes(self.update(self.second), "route", "merge")
+
     def test_a_named_pr_merges_ahead_once_that_very_wait_is_accepted(self):
         self.prep("2")
         self.assertRoutes(self.route("check", self.second), "pass-over", None, ["waits-on"])

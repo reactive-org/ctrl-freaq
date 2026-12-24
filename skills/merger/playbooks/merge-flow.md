@@ -32,7 +32,8 @@ Print its supporting block after the brief, one line per PR, each PR a link with
 - **Passed over, approval kept** — an entry with `runnable` false, with what clears it
   ([`../references/passed-over.md`](../references/passed-over.md)).
 - **Not in the queue** — each `left_out` entry and its reason: `no-approval-fields` was approved by an older release
-  that recorded no approval time or merge, so it needs a fresh evaluation; `draft`, `no-record` (no approval that
+  that recorded no approval time, merge or branch, so it needs a fresh evaluation; `other-base` was approved for another
+  branch than the one it is into now, so nobody judged what merging it here brings in: a fresh evaluation, or its base set back; `draft`, `no-record` (no approval that
   counts), `wrong-base` and `not-open` in plain words; `merged` was already in, and what it owed has been run.
 - Every `attention` line, and every notice prep returned.
 

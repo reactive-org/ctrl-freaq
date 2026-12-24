@@ -143,8 +143,8 @@ none of the PR's tests. This list's gates are re-read there too, and that compar
 security pass. An evaluator gating such a head still evaluates it in full.
 
 A carried verdict is the record's APPROVE only while every live gate passes; any of them can still make it COMMENT.
-When `holds` is `false` after an update, `facts.carry_forward.reason` says why (`not-a-merge`, `base-touches-pr-file`,
-`inputs-changed`, …) and the evaluation runs in full. `reason` is the first entry of `facts.carry_forward.reasons`, which
+When `holds` is `false` after an update, `facts.carry_forward.reason` says why (`other-base`, `not-a-merge`,
+`base-touches-pr-file`, `inputs-changed`, …) and the evaluation runs in full. `reason` is the first entry of `facts.carry_forward.reasons`, which
 lists every check that failed, in `carry_forward.CARRY_REASONS` order (#286).
 
 ## §5 The verdict record
@@ -165,6 +165,7 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/carry_forward.py render --head <gated head> --verd
   --rigor <facts.rigor.level> [--full-rules] --inputs <facts.carry_forward.inputs | none> \
   [--carried-from <facts.carry_forward.recorded_head>] [--judgment "<path>"] [--triage "<path>"] \
   [--plan-threads "<path>"] [--approved-at <facts.carry_forward.approved_at>] --merge <S6's strategy> \
+  --base-file "<facts.carry_forward.base_path>" \
   [--squash-subject-file "<facts.scratch>/squash-subject.txt" --squash-body-file "<facts.scratch>/squash-body.md"] \
   --out "<facts.scratch>/verdict-record.md"
 ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py comment <owner/repo> pr <PR> "<facts.scratch>/verdict-record.md" \
@@ -189,10 +190,12 @@ the void reports both `null`. That `null` is never `--inputs none`, never "no co
   the current UTC time (the shared file's "The approval time").
 - `--merge` is S6's strategy (`squash` or `merge`, or `rebase` on its clamp); with `squash`, the two files S6 wrote:
   the subject it composed and the body it staged (the shared file's "The recorded merge").
+- `--base-file` is the file the prep staged the PR's base branch in, never one you write (the shared file's "The
+  recorded merge").
 - `--delete-marker-id` only when `facts.carry_forward.record` is set (its `comment_id` non-null): only this account's
   record is ever replaced. The receipt's `comment_id` is the new record's.
 - A `BODY_TOO_LONG` decision from `comment` takes the shared file's fallback, not a card: the same render with
-  `--inputs none` and without the three block files, keeping `--approved-at`, `--merge` and the squash files, then
+  `--inputs none` and without the three block files, keeping `--approved-at`, `--merge`, `--base-file` and the squash files, then
   the same `comment`. A second `BODY_TOO_LONG` (the squash body alone passes the cap) writes no record: void the
   counted record, if any, with the COMMENT render below, and say in the review body that this APPROVE has no verdict
   record (the shared file's "When the fallback is refused too"). On a standard or story PR whose last refresh read
@@ -203,7 +206,7 @@ the void reports both `null`. That `null` is never `--inputs none`, never "no co
 
 **A COMMENT voids the record** whenever one is counted (the shared file's "Voiding"): the evaluator's own COMMENT
 verdict, or the operator's **Needs Revision** / **Reject** at S7-gate. Render the same command with
-`--head <gated head> --verdict COMMENT` and no block files, `--approved-at`, `--merge` or squash files, then rewrite
+`--head <gated head> --verdict COMMENT` and no block files, `--approved-at`, `--merge`, `--base-file` or squash files, then rewrite
 it in place:
 
 ```bash

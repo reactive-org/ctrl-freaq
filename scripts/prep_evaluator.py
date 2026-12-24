@@ -2148,6 +2148,10 @@ def assemble_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, c
             binding_paths, rigor_fact, security, self_review, scratch_dir,
         )
         facts["notices"].extend(carry_notices)
+        if "other-base" in carry_fact["reasons"]:
+            # The security record names a commit and no branch, so on a PR whose base changed since its approval it covers
+            # the old base's diff alone (SEC-2 on PR #299).
+            security["covers_head"] = False
     facts["carry_forward"] = carry_fact
     # Every PR annotates its threads, so `threads[].design` is always present: `{target, summary}` on a design thread or
     # a design summary, `None` on any other (#206, #241). It reads the threads alone (#270): an `accepted` design thread

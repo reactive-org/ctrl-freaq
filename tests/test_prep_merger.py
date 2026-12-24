@@ -47,7 +47,7 @@ class QueueTests(MergerSandbox):
         self.assertEqual((self.numbers(facts), facts["named"]), ([3, 1], [3, 1]))
 
     def test_every_named_pr_that_is_not_queued_says_why(self):
-        for number in range(1, 9):
+        for number in range(1, 10):
             self.open_pr(number)
         self.prs[1].draft = True
         self.approve(self.prs[1])
@@ -57,20 +57,24 @@ class QueueTests(MergerSandbox):
         self.prs[5].state, self.prs[6].state = "CLOSED", "MERGED"
         self.prs[7].state, self.prs[7].base = "MERGED", "release"
         self.approve(self.prs[8])
-        facts = self.prep(*"12345678", "--target", "main")
+        self.approve(self.prs[9], base="release")
+        facts = self.prep(*"123456789", "--target", "main")
         self.assertEqual(self.numbers(facts), [8])
         self.assertEqual(self.left(facts), [(1, "draft"), (2, "no-record"), (3, "no-approval-fields"),
-                                            (4, "wrong-base"), (5, "not-open"), (6, "merged"), (7, "wrong-base")])
+                                            (4, "wrong-base"), (5, "not-open"), (6, "merged"), (7, "wrong-base"),
+                                            (9, "other-base")])
         self.assertEqual({reason for _number, reason in self.left(facts)}, set(prep_merger.LEFT_OUT_REASONS))
 
-    def test_by_default_only_an_approval_with_no_merge_recorded_is_named(self):
-        for number in (1, 2, 3):
+    def test_by_default_only_an_approval_that_does_not_count_is_named(self):
+        for number in (1, 2, 3, 4, 5):
             self.open_pr(number)
         self.prs[1].draft = True
         self.approve(self.prs[3], merge=None, approved_at=None)
+        self.approve(self.prs[4], base=None)
+        self.approve(self.prs[5], base="release")
         # A draft's conversation is never read.
         self.gh_fail = [["pr", "view", "1"]]
-        self.assertEqual(self.left(self.prep()), [(3, "no-approval-fields")])
+        self.assertEqual(self.left(self.prep()), [(3, "no-approval-fields"), (4, "no-approval-fields"), (5, "other-base")])
 
     def test_a_pr_that_moved_since_the_list_is_judged_as_it_is_now(self):
         self.approve(self.open_pr(1))

@@ -2664,9 +2664,10 @@ class CarryForwardFactTests(PrepEvaluatorSandboxTestCase):
         change(data)
         path.write_text(json.dumps(data), encoding="utf-8")
 
-    def _add_record(self, head, inputs, association="MEMBER", approved_at=None):
+    def _add_record(self, head, inputs, association="MEMBER", approved_at=None, base="main"):
         merge = {"strategy": "squash", "subject": "fix: the widget (#88)", "body": "Fixes #42\n"} if approved_at else None
-        body = carry_forward.render_record(head, "APPROVE", "full", False, inputs, approved_at=approved_at, merge=merge)
+        body = carry_forward.render_record(head, "APPROVE", "full", False, inputs, approved_at=approved_at, merge=merge,
+                                           base=base)
 
         def mutate(fixtures):
             self._edit_json(fixtures / "view_88.json", lambda view: view["comments"].append({
@@ -2715,6 +2716,14 @@ class CarryForwardFactTests(PrepEvaluatorSandboxTestCase):
         self.assertEqual([step["merge"] for step in fact["chain"]], [head])
         self.assertEqual(fact["record"]["comment_id"], 555)
         self.assertFalse(fact["security_skip"])  # no security record at the recorded head
+
+    def test_an_approval_for_another_branch_ends_the_security_skip(self):
+        # The security record names a commit and no branch, so the pass it records read the old base's diff (#290).
+        for base, covers in (("main", True), ("epic/42-journal", False), (None, False)):
+            with self.subTest(base=base):
+                envelope = self._run_mutated("prep_evaluator_security_covered", self._add_record("a" * 40, "none", base=base))
+                self.assertEqual("other-base" in envelope["carry_forward"]["reasons"], not covers)
+                self.assertIs(envelope["security"]["covers_head"], covers)
 
     def test_an_untrusted_record_is_skipped_with_a_notice(self):
         envelope = self._run_mutated("prep_evaluator_happy_standard", self._add_record("a" * 40, "none", "NONE"))

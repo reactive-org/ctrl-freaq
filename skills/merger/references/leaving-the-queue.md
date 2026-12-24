@@ -82,6 +82,7 @@ evaluated.
 |---|---|---|
 | `draft` | the PR went back to draft after its approval | the work that sent it back |
 | `no-record` | no approval counts any more | nothing first |
+| `other-base` | the approval was given for another branch than the one this PR is into now, or names none, so nobody judged what merging it here brings in | nothing first |
 | `head-moved` | an epic-integration PR has commits its approval never saw | nothing first |
 | `operator` | the operator chose **Leave it** | what they said, if anything |
 | `threads` / `threads-unread` | review threads still wait on a person, or could not all be read | an answer in each thread the detail names; nothing first when unread |

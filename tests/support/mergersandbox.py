@@ -213,7 +213,7 @@ class MergerSandbox(unittest.TestCase):
         if merge == "default":
             merge = {"strategy": "squash", "subject": "fix: change %d (#%d)" % (pr.number, pr.number),
                      "body": "The summary.\n\nFixes #%d\n" % pr.issue}
-        args = dict(rigor="full", full_rules=False, inputs=inputs, approved_at=at, merge=merge)
+        args = dict(rigor="full", full_rules=False, inputs=inputs, approved_at=at, merge=merge, base=pr.base)
         args.update(fields)
         return pr.comment(carry_forward.render_record(self.remote(pr.branch), "APPROVE", **args), at)
 

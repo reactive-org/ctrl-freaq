@@ -686,7 +686,7 @@ def _approved(g, pr_number, viewer):
     facts, decision = g.pr_facts(pr_number)
     if decision is not None:
         return None, decision
-    return carry_forward.approved_record(facts["thread"], viewer) is not None, None
+    return carry_forward.approved_record(facts["thread"], viewer, facts["baseRefName"]) is not None, None
 
 
 def build_unit(g, envelope, branches, base_tip=None):

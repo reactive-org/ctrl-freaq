@@ -557,14 +557,14 @@ class BuildUnitBaseMovedTests(unittest.TestCase):
         self.assertNotIn("base_moved", self._unit("abc", contains=False, draft=True))
 
 
-def _verdict(verdict="APPROVE", login="alice", **kw):
+def _verdict(verdict="APPROVE", login="alice", base="main", **kw):
     """A PR comment holding a verdict record, as `gh pr view` returns it."""
     if verdict == "APPROVE" and not kw:
         kw = {"approved_at": "2026-12-20T01:02:03Z", "merge": {"strategy": "merge", "subject": None, "body": None}}
     return {"id": "IC_1", "url": "https://github.com/octo/widgets/pull/160#issuecomment-501",
             "author": {"login": login}, "authorAssociation": "OWNER", "createdAt": "2026-12-20T01:02:04Z",
             "includesCreatedEdit": False,
-            "body": pc.carry_forward.render_record("a" * 40, verdict, "full", False, "none", **kw)}
+            "body": pc.carry_forward.render_record("a" * 40, verdict, "full", False, "none", base=base, **kw)}
 
 
 class BuildUnitApprovedTests(unittest.TestCase):
@@ -598,13 +598,14 @@ class BuildUnitApprovedTests(unittest.TestCase):
         self.assertIs(self._approved([_verdict()]), True)
         self.assertIs(self._approved([_verdict()], worktree=False), True)  # the folded open names its start
         for base in ("epic/150-inbox", "release/2"):
-            self.assertIs(self._approved([_verdict()], base=base), True, base)
-            unit, _decision = self._unit([_verdict()], base=base)
+            self.assertIs(self._approved([_verdict(base=base)], base=base), True, base)
+            unit, _decision = self._unit([_verdict(base=base)], base=base)
             self.assertEqual(unit["pr"]["base"], base)  # which merger command can merge it (#290)
 
     def test_nothing_the_merger_would_not_queue_is_approved(self):
         cases = {"no record": [], "a voided one": [_verdict("COMMENT")], "another account's": [_verdict(login="bob")],
-                 "one from before #286": [_verdict(approved_at=None)]}
+                 "one from before #286": [_verdict(approved_at=None)],
+                 "one for another branch": [_verdict(base="epic/150-inbox")], "one that names none": [_verdict(base=None)]}
         for name, comments in cases.items():
             with self.subTest(name):
                 self.assertIs(self._approved(comments), False)

@@ -166,6 +166,9 @@ class RouteTableTests(unittest.TestCase):
     def test_an_approval_that_does_not_cover_the_pr_leaves(self):
         self.assertEqual(self.derive({"pr.isDraft": True}), ("route", "leave", ["draft"]))
         self.assertEqual(self.derive(record=None), ("route", "leave", ["no-record"]))
+        for pr_type in ("standard", "epic-integration"):
+            changes = {"pr_type": pr_type, "carry_forward.reasons": ["other-base", "same-head"]}
+            self.assertEqual(self.derive(changes, record=None), ("route", "leave", ["other-base"]))
         for reason in carry_forward.CARRY_REASONS:
             if reason not in ("same-head", "base-touches-pr-file"):
                 self.assertEqual(self.derive({"carry_forward.reasons": [reason]}), ("route", "leave", [reason]))
@@ -553,6 +556,17 @@ class CheckTests(CheckCase):
         self.assertEqual((answer["step"], answer["base"]), ("gone", "release"))
         self.pr.base, self.pr.state = "main", "CLOSED"
         self.assertEqual(self.route("check", self.pr)["state"], "CLOSED")
+
+    def test_an_approval_for_another_branch_leaves_and_names_the_record_to_remove(self):
+        # Judged for `release` and pointed at the target since: its head never moved.
+        self.pr.comments.clear()
+        number = self.approve(self.pr, base="release")
+        answer = self.route("check", self.pr)
+        self.assertEqual((answer["outcome"], answer["reasons"]), ("leave", ["other-base"]))
+        self.assertEqual(answer["record"]["comment_id"], number)
+        self.pr.comments.clear()
+        self.approve(self.pr)
+        self.assertEqual(self.route("check", self.pr)["outcome"], "merge")
 
     def test_a_contributors_pr_merged_while_it_is_read_is_gone(self):
         self.pr.author = "someone"

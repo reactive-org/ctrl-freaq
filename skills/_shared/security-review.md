@@ -292,7 +292,8 @@ sections at the end of this file give each one's values.
   `facts.self_review` is true, which means this account opened the PR, as the resolver does, **and** the
   record is marked (`facts.security.record.basis` is `marker`). A lookalike is unmarked by definition, so
   it can never switch the pass off, even one the legacy fallback reads; a legacy record costs one rerun
-  pass, whose write marks it. Then no pass
+  pass, whose write marks it. It is also false when the PR's counted approval was for another branch than the PR is into
+  now, or names none (`other-base` in `facts.carry_forward.reasons`, #290): the pass read that branch's diff. Then no pass
   runs: only the record's `open` entries are re-checked (step 3) and proposed. On any other PR the pass
   runs over the whole cumulative diff, never an incremental `<reviewed>...HEAD`, because a security flaw
   is often an interaction between new lines and earlier ones. The record is self-declared body text, so

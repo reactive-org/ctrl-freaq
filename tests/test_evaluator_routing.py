@@ -1254,7 +1254,10 @@ class BaseUpdateTests(unittest.TestCase):
         self.assertIn("re-renders with `--inputs none` and without the three block files", shared)
         self.assertIn("it can never be carried, so the next base update evaluates in full", shared)
         self.assertIn("**The fallback keeps the approval time and the recorded merge**", shared)
-        self.assertIn("keeping `--approved-at`, `--merge` and the squash files", record)
+        self.assertIn("keeping `--approved-at`, `--merge`, `--base-file` and the squash files", record)
+        # A branch name can hold `$(...)`: the prep's own file carries it, never the command line.
+        self.assertIn('--base-file "<facts.carry_forward.base_path>"', record)
+        self.assertNotIn("--base ", record)
 
     def test_the_carried_line_follows_the_fact_not_the_session(self):
         # A carry can hold on an opening prep with no update this session (#255 R3.10).

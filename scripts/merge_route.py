@@ -580,7 +580,9 @@ def _derive(facts, pass_reason, record, conversation, flags, updates, unregister
     if _need(facts, "pr", "isDraft"):
         return "route", "leave", [("draft", None)]
     if record is None:
-        return "route", "leave", [("no-record", None)]
+        # An approval for another branch, or for none it names, is no approval of this PR; the assembly's reasons say so.
+        other_base = "other-base" in ((facts.get("carry_forward") or {}).get("reasons") or [])
+        return "route", "leave", [("other-base" if other_base else "no-record", None)]
     if integration:
         if record["head"] != head:
             return "route", "leave", [("head-moved", None)]
@@ -1006,7 +1008,7 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
         conversation = load_thread(facts["sections"])
         fresh = {"isCrossRepository": pr["isCrossRepository"], "headRefName": facts["pr"]["headRefName"],
                  "headRefOid": facts["pr"]["headRefOid"], "reviewDecision": facts["pr"]["reviewDecision"]}
-        record = carry_forward.approved_record(conversation, facts["current_user"])
+        record = carry_forward.approved_record(conversation, facts["current_user"], facts["pr"]["baseRefName"])
         expected = _expected_checks(folder, worktree, facts["pr"]["headRefOid"])
         if expected and record is not None and record["head"] == facts["pr"]["headRefOid"]:
             # The evaluator judged this head's CI whole, so the list it inherited is spent. Removed and not just
