@@ -124,9 +124,6 @@ MAX_CHAIN = 50
 # The `Inputs:` value of a record that can never be carried: no digest equals it.
 NO_INPUTS = "none"
 
-# The file `build_carry_forward` stages the PR's base branch in, for `render --base-file`.
-RECORD_BASE = "record-base.txt"
-
 # What an issue with no plan (absent, or ambiguous) contributes to the inputs digest in place of a plan
 # body. JSON `null`, so no plan body, the empty string included, can collide with it.
 NO_PLAN = None
@@ -650,6 +647,14 @@ def _stage_blocks(blocks, scratch_dir):
 RECORDED_SQUASH_BODY = "recorded-squash-body.md"
 
 
+def _stage_base(scratch_dir, base_ref):
+    """Write ``base_ref`` to a file named for it, and return the path. The scratch dir is one folder per PR, shared by every
+    session on it: under one fixed name, a second run on the PR's new base would change the branch the first one records."""
+    path = Path(scratch_dir) / ("record-base-%s.txt" % sha256_hex(base_ref.encode("utf-8")))
+    atomic.write_text(path, base_ref + "\n", prefix=".record-base-")
+    return str(path)
+
+
 def _merge_fact(merge, scratch_dir):
     """The fact's copy of a record's ``merge``: ``None`` and a non-squash merge as they are; a squash merge's body
     through the spill rule (architecture.md §3) as ``body`` inline, or ``body_path`` under ``scratch_dir``
@@ -782,8 +787,7 @@ def build_carry_forward(git_dir, base_ref, head_sha, pr_type, pr_number, comment
     inputs, inputs_issues = inputs_digest(issues)
     approve = record is not None and record["verdict"] == "APPROVE"
     other_base = approve and record["base"] != base_ref
-    base_path = Path(scratch_dir) / RECORD_BASE
-    atomic.write_text(base_path, base_ref + "\n", prefix=".record-base-")
+    base_path = _stage_base(scratch_dir, base_ref)
     merge_fact = _merge_fact(record["merge"] if record is not None else None, scratch_dir)
     fact = {
         "holds": False,
@@ -798,7 +802,7 @@ def build_carry_forward(git_dir, base_ref, head_sha, pr_type, pr_number, comment
         ),
         "recorded_head": record["head"] if record is not None else None,
         "approved_at": record["approved_at"] if approve and not other_base else None,
-        "base_path": str(base_path),
+        "base_path": base_path,
         "chain": [],
         "inputs": inputs,
         "inputs_issues": inputs_issues,

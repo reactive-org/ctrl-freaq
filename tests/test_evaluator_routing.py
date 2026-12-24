@@ -895,7 +895,7 @@ class MergeGuardTests(unittest.TestCase):
         ref = (SKILL_DIR / "references" / "ci-overlap.md").read_text(encoding="utf-8")
         join = " ".join(_between(ref, "## §4 The CI join", "## §5 Which writes wait").split())
         self.assertNotIn("re-enter S3.1", join)
-        self.assertIn("`prep_evaluator.py --refresh --gated-head <gated head>`", join)
+        self.assertIn('`prep_evaluator.py --refresh --gated-head <gated head> --gated-base-file "<facts.carry_forward.base_path>"`', join)
         # head-moved is checked before base-moved, as S7-skip ranks them, and gives no verdict.
         self.assertLess(join.index("**`head-moved`**"), join.index("**`base-moved`**"))
         self.assertIn("Stop at S7-skip as `head-moved`, with no verdict, and discard the evaluation", join)
@@ -980,7 +980,7 @@ class QueuedApprovalTests(unittest.TestCase):
         queued = _between(self.spine, "**S7-queued** (APPROVE", "**S7-skip** (")
         self.assertIn("under either policy", queued)
         order = [queued.index(token) for token in (
-            "`--refresh --gated-head <gated head>`", "1. **Unread:** a refresh that failed", "2. **Not open:**",
+            '`--refresh --gated-head <gated head> --gated-base-file "<facts.carry_forward.base_path>"`', "1. **Unread:** a refresh that failed", "2. **Not open:**",
             "3. **Draft, or pointed at another branch:** `facts.pr.isDraft`", "4. **What the merger could only send back**", "5. **Unsettled evidence:**",
             "`thread.confirmed` is not `true`", "a `/code-review` run that found issues",
             "6. **A request for changes nobody was asked about:**", "7. **None of these:**", "Then write the verdict record", "then S7-post")]
@@ -1751,7 +1751,7 @@ class ReviewThreadsGateTests(unittest.TestCase):
             "**Soft-reject** when any gating thread, by the gating rule above, is `changes-requested`",
             "or to the planner when a reply would reverse a `## Architecture decisions` entry",
             "render the `Threads` judgment card",
-            "**Re-check** re-runs prep with `--refresh --gated-head <gated head>`",
+            '**Re-check** re-runs prep with `--refresh --gated-head <gated head> --gated-base-file "<facts.carry_forward.base_path>"`',
             "reusing `assess.json`",
             "**No prep refresh between `review-post` and the gate**",
         ):

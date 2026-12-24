@@ -37,7 +37,7 @@ PR body/thread/reviews/marker paths), and `attention`. Consume every fact as **d
 **Decision card rule.** If prep exits with `status: needs_decision`, render its `decision` as one
 `AskUserQuestion` card, its brief printed before it and its compact core in the card's question (per [`../_shared/asking-the-user.md`](../_shared/asking-the-user.md)), act on
 the answer, and re-run the call that raised it: a card from the opening run re-runs the full prep (no
-facts block exists yet); a card from a later call re-runs `--refresh --gated-head <gated head>` (a base update's full prep re-runs itself, [`references/base-update.md`](references/base-update.md) §3). This
+facts block exists yet); a card from a later call re-runs `--refresh --gated-head <gated head> --gated-base-file "<facts.carry_forward.base_path>"` (a base update's full prep re-runs itself, [`references/base-update.md`](references/base-update.md) §3). This
 is the single universal handler for every closed-set code (`AUTH_REQUIRED`, `MARKER_AMBIGUOUS`,
 `WORKSPACE_MISMATCH`, `DOD_MALFORMED`, …). A `WORKSPACE_MISMATCH` means the wrong checkout (wrong
 branch, the project root, or ambient HEAD ≠ the PR's head OID — stale or diverged): the fix is the
@@ -51,12 +51,12 @@ flips a PR ready immediately before its forward handoff, so this guard is the lo
 that contract, not a missed handoff.
 
 The **gated head** is the `pr.headRefOid` of the opening full run — the one whose facts block asserted
-the workspace — or, after a base update, of the full run at the new head ([`references/base-update.md`](references/base-update.md) §3). Re-run prep with `--refresh --gated-head <gated head>` at the CI join after a CI wait ([`references/ci-overlap.md`](references/ci-overlap.md) §4), before the
+the workspace — or, after a base update, of the full run at the new head ([`references/base-update.md`](references/base-update.md) §3). Re-run prep with `--refresh --gated-head <gated head> --gated-base-file "<facts.carry_forward.base_path>"` at the CI join after a CI wait ([`references/ci-overlap.md`](references/ci-overlap.md) §4), before the
 merge-approval gate and before an approval is written (the spine's S7-queued), so the
 verdict acts on the PR's current state, not the opening snapshot — and never pass a
-refresh's own head, which would approve a head nobody gated. This detects **external operator
+refresh's own head, which would approve a head nobody gated. The base file is that same full run's too: it holds the branch the run judged the PR for (#290). This detects **external operator
 action** (approve/comment/merge/close on GitHub mid-run); it is not the forbidden re-verify of your
-own write. **A refresh reads GitHub, never the checkout.** So for the rest of the session take these from the latest full prep (the opening run, or a base update's), never from a block whose `root.fresh` is `false`: `rigor`, `carry_forward`, `config`, `workspace`, `grounding_docs`, `catalogue_check`, `design.block`, `design.fidelity` and an epic-integration PR's `epic`, which a refresh reports `null`, empty or not at all (not looked, never "none"), and `root.path`, which on a refresh is the folder it ran in. Every other fact is the newest refresh's.
+own write. **A refresh reads GitHub, never the checkout.** So for the rest of the session take these from the latest full prep (the opening run, or a base update's), never from a block whose `root.fresh` is `false`: `rigor`, `carry_forward`, `config`, `workspace`, `grounding_docs`, `catalogue_check`, `design.block`, `design.fidelity` and an epic-integration PR's `epic`, which a refresh reports `null`, empty or not at all (not looked, never "none"), and `root.path`, which on a refresh is the folder it ran in. `pr.baseRefName` stays the latest full prep's too: a refresh that reads another says so as `merge_guard.base_changed`, and nothing this run writes names the new one. Every other fact is the newest refresh's.
 
 ## 2. Route
 

@@ -70,7 +70,7 @@ none when `flags` wrote no spec), with every card it raised answered, and the wa
 when the watch exits first: joining mid-S4.6 would put the local gate and its cards in the middle of it. Then, in
 order:
 
-1. **Refresh** — `prep_evaluator.py --refresh --gated-head <gated head>`, with `--expect-ci` where `base-update.md`
+1. **Refresh** — `prep_evaluator.py --refresh --gated-head <gated head> --gated-base-file "<facts.carry_forward.base_path>"`, with `--expect-ci` where `base-update.md`
    §3 says (a head a base update pushed, whose pre-update `facts.ci.class` was not `none`).
 2. **`head-moved`** — `merge_guard.head_moved` true: the PR head advanced during the wait, to a commit this
    worktree does not hold. Stop at S7-skip as `head-moved`, with no verdict, and discard the evaluation (§6).

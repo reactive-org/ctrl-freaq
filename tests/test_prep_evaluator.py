@@ -1935,7 +1935,7 @@ class RefreshModeTests(unittest.TestCase):
         # session whatever the base did).
         old_head = "cafe0000000000000000000000000000000000aa"
         result = self._run(
-            ["88", "octo/widgets", "--refresh", "--gated-head", old_head,
+            ["88", "octo/widgets", "--refresh", "--gated-head", old_head, "--gated-base-file", "none",
              "--scratch-dir", self.scratch],
             fixture_case="prep_evaluator_head_moved",
         )
@@ -1954,7 +1954,7 @@ class RefreshModeTests(unittest.TestCase):
         # makes the compare (the fixture has no compare entry — the shim would exit 2 on one) and
         # still reports the state the spine stops on. The guard is null, never a "clear" one.
         result = self._run(
-            ["88", "octo/widgets", "--refresh", "--gated-head", "a" * 40,
+            ["88", "octo/widgets", "--refresh", "--gated-head", "a" * 40, "--gated-base-file", "none",
              "--scratch-dir", self.scratch],
             fixture_case="prep_evaluator_merged_base_gone",
         )
@@ -2730,21 +2730,31 @@ class CarryForwardFactTests(PrepEvaluatorSandboxTestCase):
                 self.assertEqual((security["reviewed_sha"] is not None, security["reviewed_base"]), (True, base))
                 self.assertIs(security["covers_head"], covers)
 
-    def test_a_refresh_says_when_the_pr_is_into_another_branch_than_the_one_judged(self):
-        full = self._run_mutated("prep_evaluator_happy_standard")
-        self.assertFalse(full["merge_guard"]["base_changed"])
-        staged = Path(full["carry_forward"]["base_path"])
-        self.assertEqual(staged.read_text(encoding="utf-8"), "main\n")
+    def test_a_refresh_says_when_the_pr_is_into_another_branch_than_the_one_its_own_run_judged(self):
+        def refresh(path):
+            args = ["--refresh", "--gated-head", "a" * 40, "--gated-base-file", path]
+            return self._run_mutated("prep_evaluator_happy_standard", extra_args=args)["merge_guard"]
 
-        def refresh():
-            return self._run_mutated("prep_evaluator_happy_standard", extra_args=["--refresh"])["merge_guard"]
+        first = self._run_mutated("prep_evaluator_happy_standard")
+        self.assertFalse(first["merge_guard"]["base_changed"])
+        judged = first["carry_forward"]["base_path"]
+        self.assertFalse(refresh(judged)["base_changed"])
+        # Another session on the PR, in the same scratch dir, judged it for another branch: this one's file still stands.
+        other = carry_forward._stage_base(self.scratch, "epic/42-journal")
+        self.assertNotEqual(other, judged)
+        self.assertEqual(Path(judged).read_text(encoding="utf-8"), "main\n")
+        self.assertFalse(refresh(judged)["base_changed"])
+        guard = refresh(other)
+        self.assertTrue(guard["base_changed"])
+        self.assertEqual(guard["skip_reason"], "head-moved")  # never a skip reason of its own
+        self.assertTrue(refresh(str(self.root / "missing.txt"))["base_changed"])
 
-        self.assertFalse(refresh()["base_changed"])
-        staged.write_text("epic/42-journal\n", encoding="utf-8")  # what a run on the PR's old base had staged
-        self.assertTrue(refresh()["base_changed"])
-        self.assertIsNone(refresh()["skip_reason"])
-        staged.unlink()
-        self.assertTrue(refresh()["base_changed"])
+    def test_the_gated_base_file_goes_with_a_pinned_refresh(self):
+        for args in (["--refresh", "--gated-head", "a" * 40], ["--gated-base-file", "x"]):
+            with self.subTest(args):
+                result = self._run(["88", "octo/widgets"] + args)
+                self.assertEqual((result.returncode, result.stdout), (2, ""))
+                self.assertIn("--gated-base-file", result.stderr)
 
     def test_an_untrusted_record_is_skipped_with_a_notice(self):
         envelope = self._run_mutated("prep_evaluator_happy_standard", self._add_record("a" * 40, "none", "NONE"))

@@ -96,7 +96,8 @@ two squash files exactly when the strategy is `squash`. Each refusal is a usage 
 not parse is never written.
 
 **The branch reaches `render` as a file too** (#290): `--base-file` is `facts.carry_forward.base_path`, which the prep
-wrote from GitHub's own answer. Git allows `$(…)` in a branch name, so the name is never put on a shell line, and the
+wrote from GitHub's own answer, under a name made from the branch's, so no other session on the PR can change what this run
+recorded. The last refresh before the approval compares the same file with the PR's branch (`--gated-base-file`). Git allows `$(…)` in a branch name, so the name is never put on a shell line, and the
 writer never writes that file itself.
 
 **An epic-integration PR's merge card.** The record holds S6's strategy, which the merger offers first on its own

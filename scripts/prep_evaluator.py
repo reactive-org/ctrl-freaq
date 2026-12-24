@@ -77,7 +77,7 @@ retro's rule for S9+).
 Usage::
 
     prep_evaluator.py <pr-number> <owner/repo> [--root PATH] [--scratch-dir DIR] [--refresh]
-                      [--gated-head <40-char SHA>] [--after-push <40-char SHA>] [--expect-ci]
+                      [--gated-head <40-char SHA> --gated-base-file <path>] [--after-push <40-char SHA>] [--expect-ci]
 
 ``--root`` defaults to ``.`` and is normalized to the MAIN checkout via
 ``workspace._resolve_main_root`` — under v3 the session (and therefore the ambient cwd) sits
@@ -90,6 +90,8 @@ architecture.md §4: "prep supports --refresh and is re-run at the points where 
 ``--gated-head`` is the opening run's ``pr.headRefOid``, passed back on every later refresh so
 ``merge_guard.head_moved`` says whether the head changed since it was gated; absent, the gated
 head is this run's own head (never pass a refresh's head — that would disable the pin).
+``--gated-base-file`` (#290) goes with it: the same full run's ``carry_forward.base_path``, which holds the branch it judged
+the PR for, so ``merge_guard.base_changed`` says whether the PR is still into it.
 ``--after-push`` (#255) is the head a base update just pushed: the PR is re-read, a bounded
 ``AFTER_PUSH_TRIES`` times ``AFTER_PUSH_DELAY`` seconds apart, until GitHub reports it as
 ``headRefOid`` (GitHub can lag a push); on give-up the run goes on with what it read, and the
@@ -1210,11 +1212,12 @@ def _parse_base_compare(stdout, base_ref):
     }
 
 
-def _base_changed(scratch_dir, base_ref_name):
-    """Whether a refresh finds the PR into another branch than the last full prep did. That prep staged the branch for the
-    verdict record (``carry_forward.RECORD_BASE``); one that cannot be read counts as changed."""
+def _base_changed(gated_base_file, base_ref_name):
+    """Whether a refresh finds the PR into another branch than the one its run judged it for. ``gated_base_file`` is that
+    run's own ``carry_forward.base_path``, passed back like the gated head: never looked up in the scratch dir, which other
+    sessions on the PR write too. With none, or one that cannot be read, the branch counts as changed."""
     try:
-        judged = (Path(scratch_dir) / carry_forward.RECORD_BASE).read_text(encoding="utf-8")
+        judged = Path(gated_base_file or "").read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return True
     return judged != base_ref_name + "\n"
@@ -1630,7 +1633,8 @@ def _carry_forward_issues(issues, plans_by_issue, issue_envelopes):
 
 
 def assemble_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=None, gated_head=None,
-                   after_push=None, expect_ci=False):
+                   after_push=None, expect_ci=False,
+                   gated_base_file=None):
     """Assemble the evaluator's complete facts block: ``(facts | None, notices, decision | None)``, the pure,
     non-emitting core (architecture.md §2). Nothing reaches stdout: a composed core's ``decision`` comes back
     as it is, with the notices its envelope carries and ``facts`` ``None``, and a hard failure still writes its stderr
@@ -1840,7 +1844,7 @@ def assemble_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, c
             return None, [], compare_decision
         # Only an ABSENT pin means "this run's head": an empty or other present value is compared.
         merge_guard = _merge_guard(head_sha if gated_head is None else gated_head, head_sha, base,
-                                   refresh and _base_changed(scratch_dir, pr_envelope["baseRefName"]))
+                                   refresh and _base_changed(gated_base_file, pr_envelope["baseRefName"]))
 
     # 6) CI rollup classification, PR-type detection, health-cache SHA compare.
     ci_class, ci_fail_checks = _classify_ci_rollup(pr_envelope.get("statusCheckRollup"))
@@ -2186,11 +2190,12 @@ def assemble_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, c
 
 
 def build_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, cwd=None, gated_head=None,
-                after_push=None, expect_ci=False):
+                after_push=None, expect_ci=False,
+                gated_base_file=None):
     """:func:`assemble_facts`'s thin emitting wrapper: the facts block, its ``notices`` under that key, WITHOUT
     printing it (``main`` does), or ``None`` once a decision has been emitted as prep's one envelope."""
     facts, notices, decision = assemble_facts(
-        pr_number, repo, root=root, scratch_dir=scratch_dir, refresh=refresh, cwd=cwd, gated_head=gated_head,
+        pr_number, repo, root=root, scratch_dir=scratch_dir, refresh=refresh, cwd=cwd, gated_head=gated_head, gated_base_file=gated_base_file,
         after_push=after_push, expect_ci=expect_ci,
     )
     if _forward_decision(decision, notices=notices):
@@ -2214,6 +2219,10 @@ def main(argv):
         "--refresh",
         action="store_true",
         help="re-derive volatile facts (PR state, CI, health-cache hit, merge_guard) without re-running hooks",
+    )
+    parser.add_argument(
+        "--gated-base-file", default=None,
+        help="with --refresh --gated-head: the same full run's facts.carry_forward.base_path, the branch it judged",
     )
     parser.add_argument(
         "--gated-head",
@@ -2254,6 +2263,10 @@ def main(argv):
             "--gated-head takes the opening run's full 40-character pr.headRefOid, got %r"
             % args.gated_head
         )
+    if args.gated_base_file is not None and not args.refresh:
+        parser.error("--gated-base-file goes with --refresh")
+    if args.refresh and args.gated_head is not None and args.gated_base_file is None:
+        parser.error("--refresh --gated-head needs --gated-base-file: the facts.carry_forward.base_path of the same full run")
 
     facts = build_facts(
         args.pr,
@@ -2263,6 +2276,7 @@ def main(argv):
         refresh=args.refresh,
         cwd=args.cwd,
         gated_head=args.gated_head,
+        gated_base_file=args.gated_base_file,
         after_push=args.after_push,
         expect_ci=args.expect_ci,
     )

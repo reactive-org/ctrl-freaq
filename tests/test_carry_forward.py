@@ -1034,6 +1034,12 @@ class ApprovedAtFactTests(_Sandbox):
     def test_the_prs_branch_is_staged_for_the_record(self):
         fact, _ = self.fact(head=self.recorded, comments=[])
         self.assertEqual(Path(fact["base_path"]).read_text(encoding="utf-8"), "main\n")
+        # The scratch dir is every session's on the PR: another branch takes another file, and the same one the same.
+        other = carry_forward._stage_base(self.scratch, "epic/9-$(id)")
+        self.assertNotIn("$", other)
+        self.assertEqual(Path(other).read_text(encoding="utf-8"), "epic/9-$(id)\n")
+        self.assertEqual(Path(fact["base_path"]).read_text(encoding="utf-8"), "main\n")
+        self.assertEqual(carry_forward._stage_base(self.scratch, "main"), fact["base_path"])
 
     def test_it_is_reported_before_any_check_fails(self):
         fact, _ = self.fact(head=self.recorded, comments=[self.record_comment(approved_at=APPROVED_AT)])
