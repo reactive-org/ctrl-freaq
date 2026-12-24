@@ -113,8 +113,8 @@ full, as before:
   none: delete any file at that path — the scratch dir outlives a session, and an earlier run's copy must not be read
   as carried — and pass nothing in its place, as the recorded run passed nothing;
 - the S5.5 polish decisions — the ledger's decided entries are not put to the `Polish` card again;
-- the S4.5 security pass, **only** when `facts.carry_forward.security_skip` (`covers_head`'s three conditions held at
-  the recorded head: the record's `Reviewed:` SHA is that head, this account opened the PR, and the record is marked).
+- the S4.5 security pass, **only** when `facts.carry_forward.security_skip` (`covers_head`'s four conditions held at
+  the recorded head: the record's `Reviewed:` SHA is that head, its branch is the PR's base, this account opened the PR, and the record is marked).
   No pass runs; the record's `open` entries are still re-checked and proposed (`security-review.md` "The skip"), and
   S4.5 writes the section even when no entry changed, with `Reviewed:` set to the new gated head, so the next base
   update in the chain finds `Reviewed:` at its recorded head again. Without `security_skip` the pass runs as today.

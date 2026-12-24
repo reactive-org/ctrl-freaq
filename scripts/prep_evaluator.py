@@ -1210,7 +1210,17 @@ def _parse_base_compare(stdout, base_ref):
     }
 
 
-def _merge_guard(gated_head, head_sha, base):
+def _base_changed(scratch_dir, base_ref_name):
+    """Whether a refresh finds the PR into another branch than the last full prep did. That prep staged the branch for the
+    verdict record (``carry_forward.RECORD_BASE``); one that cannot be read counts as changed."""
+    try:
+        judged = (Path(scratch_dir) / carry_forward.RECORD_BASE).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return True
+    return judged != base_ref_name + "\n"
+
+
+def _merge_guard(gated_head, head_sha, base, base_changed=False):
     """The ``merge_guard`` fact. ``gated_head`` is the opening run's ``pr.headRefOid`` — the SHA
     the workspace was asserted at and the health gate keyed on — passed back as ``--gated-head`` on
     every later refresh; comparing it here, not in prose, is what lets the offline suite pin it.
@@ -1218,6 +1228,9 @@ def _merge_guard(gated_head, head_sha, base):
     ``head-moved`` wins over ``base-moved``: a moved head needs a fresh session whatever the base
     did. DIRTY/BLOCKED stay on ``pr.mergeStateStatus``; the spine ranks the guard ahead of DIRTY, and BLOCKED is only
     a flag to it.
+
+    ``base_changed`` (#290) is whether the PR is into another branch than the one the run judged it for
+    (:func:`_base_changed`). It is no ``skip_reason``: it says nothing about commits, and the evaluator alone reads it.
     """
     head_moved = gated_head != head_sha
     base_moved = base["behind_by"] > 0  # an int: _parse_base_compare refuses anything else
@@ -1233,6 +1246,7 @@ def _merge_guard(gated_head, head_sha, base):
         "head_moved": head_moved,
         "base": base,
         "base_moved": base_moved,
+        "base_changed": base_changed,
         "skip_reason": skip_reason,
     }
 
@@ -1825,7 +1839,8 @@ def assemble_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, c
         if compare_decision is not None:
             return None, [], compare_decision
         # Only an ABSENT pin means "this run's head": an empty or other present value is compared.
-        merge_guard = _merge_guard(head_sha if gated_head is None else gated_head, head_sha, base)
+        merge_guard = _merge_guard(head_sha if gated_head is None else gated_head, head_sha, base,
+                                   refresh and _base_changed(scratch_dir, pr_envelope["baseRefName"]))
 
     # 6) CI rollup classification, PR-type detection, health-cache SHA compare.
     ci_class, ci_fail_checks = _classify_ci_rollup(pr_envelope.get("statusCheckRollup"))
@@ -2006,7 +2021,9 @@ def assemble_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, c
     # The skip also needs a MARKED record (#151, `record.basis == "marker"`): a consuming repo's
     # lookalike is unmarked by definition, so even one the legacy fallback reads as the record (an
     # exact-heading section in the pipeline's grammar) can never switch the pass off. A record written
-    # before #151 costs one rerun pass, whose write marks it.
+    # before #151 costs one rerun pass, whose write marks it. And the pass read the diff against one branch (#290):
+    # changing the PR's base moves no commit but widens that diff, so a record for another branch, or one that names
+    # none, never covers the head.
     #
     # The same reasoning covers its `dismissed` entries (#139): whoever can edit the body can plant
     # one, so a dismissal counts as the operator's answer only on this account's PR or a PR whose
@@ -2025,6 +2042,7 @@ def assemble_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, c
     security["covers_head"] = bool(
         security["reviewed_sha"]
         and security["reviewed_sha"] == pr_envelope.get("headRefOid")
+        and security["reviewed_base"] == pr_envelope["baseRefName"]
         and self_review
         and security["record"] is not None
         and security["record"]["basis"] == "marker"
@@ -2148,10 +2166,6 @@ def assemble_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, c
             binding_paths, rigor_fact, security, self_review, scratch_dir,
         )
         facts["notices"].extend(carry_notices)
-        if "other-base" in carry_fact["reasons"]:
-            # The security record names a commit and no branch, so on a PR whose base changed since its approval it covers
-            # the old base's diff alone (SEC-2 on PR #299).
-            security["covers_head"] = False
     facts["carry_forward"] = carry_fact
     # Every PR annotates its threads, so `threads[].design` is always present: `{target, summary}` on a design thread or
     # a design summary, `None` on any other (#206, #241). It reads the threads alone (#270): an `accepted` design thread

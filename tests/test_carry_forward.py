@@ -709,12 +709,14 @@ class BuildCarryForwardTests(_Sandbox):
         fact, _ = self.fact()
         self.assertTrue(fact["holds"], fact)
 
-    def test_security_skip_needs_all_three_conditions(self):
+    def test_security_skip_needs_all_four_conditions(self):
         self.merge_base()
-        marked = {"reviewed_sha": self.recorded, "record": {"basis": "marker"}}
+        marked = {"reviewed_sha": self.recorded, "reviewed_base": "main", "record": {"basis": "marker"}}
         self.assertTrue(self.fact(security=marked)[0]["security_skip"])
         cases = {
             "another head": dict(marked, reviewed_sha="f" * 40),
+            "another branch": dict(marked, reviewed_base="release"),
+            "no branch named": dict(marked, reviewed_base=None),
             "an unmarked record": dict(marked, record={"basis": "heading"}),
             "no record": dict(marked, record=None),
         }
@@ -724,7 +726,7 @@ class BuildCarryForwardTests(_Sandbox):
         self.assertFalse(self.fact(security=marked, self_review=False)[0]["security_skip"])
 
     def test_security_skip_is_false_when_the_fact_does_not_hold(self):
-        marked = {"reviewed_sha": self.recorded, "record": {"basis": "marker"}}
+        marked = {"reviewed_sha": self.recorded, "reviewed_base": "main", "record": {"basis": "marker"}}
         fact, _ = self.fact(head=self.recorded, security=marked)
         self.assertFalse(fact["holds"])
         self.assertFalse(fact["security_skip"])
@@ -855,7 +857,7 @@ class CarryReasonsTests(_Sandbox):
     def test_no_partial_carry_when_only_a_later_check_fails(self):
         self.merge_base()
         blocks = {"blast-radius-judgment": "## Judgment\nverdict: hold\n"}
-        marked = {"reviewed_sha": self.recorded, "record": {"basis": "marker"}}
+        marked = {"reviewed_sha": self.recorded, "reviewed_base": "main", "record": {"basis": "marker"}}
         held, _ = self.fact(comments=[self.record_comment(blocks=blocks)], security=marked)
         self.assertReasons(held, [])
         self.assertTrue(held["security_skip"])

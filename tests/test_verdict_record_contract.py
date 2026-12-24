@@ -58,7 +58,9 @@ class VerdictRecordContractTests(unittest.TestCase):
         holds = _section(self.text, "## What it holds", "## When it is written")
         self.assertIn("an APPROVE whose `Base` is not the PR's current base, or that names none, approves nothing", holds)
         self.assertIn("(`other-base`, or `no-approval-fields` when it names none)", holds)
-        self.assertIn("Nothing voids it, so it counts again", holds)
+        self.assertIn("The change of base alone voids nothing", holds)
+        self.assertIn("unless a merger run sent it back meanwhile", holds)
+        self.assertIn("**What this does not cover.**", holds)
 
     def test_the_write_point_is_after_s6_and_just_before_the_review(self):
         when = _section(self.text, "## When it is written", "## The approval time")

@@ -101,7 +101,10 @@ class SecurityContractTests(unittest.TestCase):
 
     def test_the_skip_needs_the_head_and_the_own_account(self):
         flat = _flat(CONTRACT)
-        self.assertIn("`Reviewed:` equals the gated head, `facts.self_review` is true", flat)
+        self.assertIn("`Reviewed:` equals the gated head and names the PR's current base, `facts.self_review` is true", flat)
+        # #290: a new base widens the diff without moving a commit.
+        self.assertIn("then ` · into <branch>`, the branch the pass took its diff against", flat)
+        self.assertIn("each with ` · into <the caller's base>`", flat)
         # #151: and only a marked record, so a lookalike can never switch the pass off.
         self.assertIn("**and** the record is marked (`facts.security.record.basis` is `marker`)", flat)
         self.assertIn("Never write it after a fix commit", flat)

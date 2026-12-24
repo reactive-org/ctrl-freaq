@@ -45,8 +45,13 @@ brings in: a PR approved into an epic branch and then pointed at `main` would ca
 GitHub also changes the base by itself, when a PR's base branch is merged and deleted. So an APPROVE whose `Base` is not
 the PR's current base, or that names none, approves nothing: the merger leaves the PR out of its queue
 (`other-base`, or `no-approval-fields` when it names none) or sends it back, the coordinator starts an evaluator, and
-the evaluator never carries it (`other-base` in `facts.carry_forward.reasons`). Nothing voids it, so it counts again if
-the PR goes back to the branch it was judged for.
+the evaluator never carries it (`other-base` in `facts.carry_forward.reasons`). The change of base alone voids nothing:
+back on the branch it was judged for, the PR is approved again, unless a merger run sent it back meanwhile, which voids
+the record like any other `leave`.
+
+**What this does not cover.** GitHub's merge call can be pinned to a commit but not to a branch. A base changed in the
+seconds between the merger's `check` and its merge is not caught: the PR merges into the new branch, and `post-merge`
+then reports that it did not merge into the target.
 
 ## When it is written
 

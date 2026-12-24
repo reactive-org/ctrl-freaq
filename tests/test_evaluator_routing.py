@@ -981,11 +981,12 @@ class QueuedApprovalTests(unittest.TestCase):
         self.assertIn("under either policy", queued)
         order = [queued.index(token) for token in (
             "`--refresh --gated-head <gated head>`", "1. **Unread:** a refresh that failed", "2. **Not open:**",
-            "3. **Draft:** `facts.pr.isDraft`", "4. **What the merger could only send back**", "5. **Unsettled evidence:**",
+            "3. **Draft, or pointed at another branch:** `facts.pr.isDraft`", "4. **What the merger could only send back**", "5. **Unsettled evidence:**",
             "`thread.confirmed` is not `true`", "a `/code-review` run that found issues",
             "6. **A request for changes nobody was asked about:**", "7. **None of these:**", "Then write the verdict record", "then S7-post")]
         self.assertEqual(order, sorted(order))
         self.assertIn("a refresh that failed is a stop, never an approval", queued)
+        self.assertIn("Or `merge_guard.base_changed` true (#290)", queued)
         # Every stop posts no review, whatever the operator answered, and each has its row.
         self.assertIn("the handoff carries `review: not run` and names an **Approve** it did not act on", queued)
         rows = (self.REFS / "handoff-renderings.md").read_text(encoding="utf-8").splitlines()

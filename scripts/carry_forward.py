@@ -754,7 +754,7 @@ def build_carry_forward(git_dir, base_ref, head_sha, pr_type, pr_number, comment
     ``comments`` is the PR's conversation (:func:`find_record`), ``viewer`` this account's login,
     ``issues`` the judged issues as ``[{number, body, plan_body}]`` (:func:`inputs_digest`),
     ``binding_paths`` from :func:`binding_paths_from`, ``rigor_fact`` the prep's ``facts.rigor``,
-    ``security`` its ``facts.security`` (``reviewed_sha``, ``record.basis``). Git runs in ``git_dir``,
+    ``security`` its ``facts.security`` (``reviewed_sha``, ``reviewed_base``, ``record.basis``). Git runs in ``git_dir``,
     whose ``HEAD`` the caller asserted is ``head_sha``; it never fetches.
 
     The record is looked up on every PR type before any other check, so an epic-integration PR's record
@@ -845,6 +845,7 @@ def build_carry_forward(git_dir, base_ref, head_sha, pr_type, pr_number, comment
     fact["holds"] = True
     fact["security_skip"] = bool(
         security.get("reviewed_sha") == record["head"]
+        and security.get("reviewed_base") == base_ref
         and self_review
         and security_record.get("basis") == "marker"
     )

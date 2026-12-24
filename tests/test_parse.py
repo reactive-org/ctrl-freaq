@@ -1350,6 +1350,20 @@ class SecurityRecordParseTests(unittest.TestCase):
             # `unparsed` holds findings, and each one blocks approval; a bad SHA is not a finding.
             self.assertEqual(scan["unparsed"], [], value)
 
+    def test_the_reviewed_line_names_the_branch_the_pass_read(self):
+        def reviewed(value):
+            scan = parse.scan_security(self._marked("- Reviewed: %s\n" % value))
+            self.assertEqual(scan["unparsed"], [], value)
+            return scan["reviewed_sha"], scan["reviewed_base"]
+
+        self.assertEqual(reviewed(self.HEAD + " · into epic/9-widgets"), (self.HEAD, "epic/9-widgets"))
+        self.assertEqual(reviewed(self.HEAD), (self.HEAD, None))  # written before #290
+        for tail in (" · into ", " · into a b", " into main", " · into main (phase 2)", " · onto main"):
+            self.assertEqual(reviewed(self.HEAD + tail), (None, None), tail)
+        # A later line resets the branch with the commit.
+        self.assertEqual(reviewed("%s · into main\n- Reviewed: %s" % (self.HEAD, self.HEAD)), (self.HEAD, None))
+        self.assertTrue(parse._security_section_is_record(["- Reviewed: %s · into main" % self.HEAD]))
+
     def test_a_malformed_later_reviewed_line_resets_a_stale_valid_one(self):
         scan = parse.scan_security(
             "## Security review\n- Reviewed: %s\n- Reviewed: %s (phase 2)\n" % (self.HEAD, self.HEAD)
@@ -1384,7 +1398,7 @@ class SecurityRecordParseTests(unittest.TestCase):
         self.assertEqual(parse.scan_security("no record"), parse.absent_security())
         self.assertEqual(
             parse.scan_security(None),
-            {"present": False, "reviewed_sha": None, "entries": [], "unparsed": [], "record": None,
+            {"present": False, "reviewed_sha": None, "reviewed_base": None, "entries": [], "unparsed": [], "record": None,
              "other_sections": [], "dismissals_trusted": False},
         )
 

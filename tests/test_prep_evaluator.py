@@ -862,7 +862,7 @@ class SecurityRecordFactTests(PrepEvaluatorSandboxTestCase):
         security = self._envelope(fixture_case="prep_evaluator_happy_standard")["security"]
         self.assertEqual(
             security,
-            {"present": False, "reviewed_sha": None, "entries": [], "unparsed": [], "record": None,
+            {"present": False, "reviewed_sha": None, "reviewed_base": None, "entries": [], "unparsed": [], "record": None,
              "other_sections": [], "covers_head": False, "dismissals_trusted": False},
         )
 
@@ -2717,13 +2717,34 @@ class CarryForwardFactTests(PrepEvaluatorSandboxTestCase):
         self.assertEqual(fact["record"]["comment_id"], 555)
         self.assertFalse(fact["security_skip"])  # no security record at the recorded head
 
-    def test_an_approval_for_another_branch_ends_the_security_skip(self):
-        # The security record names a commit and no branch, so the pass it records read the old base's diff (#290).
-        for base, covers in (("main", True), ("epic/42-journal", False), (None, False)):
-            with self.subTest(base=base):
-                envelope = self._run_mutated("prep_evaluator_security_covered", self._add_record("a" * 40, "none", base=base))
-                self.assertEqual("other-base" in envelope["carry_forward"]["reasons"], not covers)
-                self.assertIs(envelope["security"]["covers_head"], covers)
+    def test_a_security_pass_over_another_branchs_diff_does_not_cover_the_head(self):
+        # #290: a new base widens the diff and moves no commit, so with or without an approval the pass runs again.
+        def reviewed_into(tail):
+            return lambda fixtures: self._edit_json(
+                fixtures / "view_88.json", lambda view: view.update(body=view["body"].replace(" · into main", tail)))
+
+        for tail, base, covers in ((" · into main", "main", True), (" · into epic/42-journal", "epic/42-journal", False),
+                                   ("", None, False)):
+            with self.subTest(tail):
+                security = self._run_mutated("prep_evaluator_security_covered", reviewed_into(tail))["security"]
+                self.assertEqual((security["reviewed_sha"] is not None, security["reviewed_base"]), (True, base))
+                self.assertIs(security["covers_head"], covers)
+
+    def test_a_refresh_says_when_the_pr_is_into_another_branch_than_the_one_judged(self):
+        full = self._run_mutated("prep_evaluator_happy_standard")
+        self.assertFalse(full["merge_guard"]["base_changed"])
+        staged = Path(full["carry_forward"]["base_path"])
+        self.assertEqual(staged.read_text(encoding="utf-8"), "main\n")
+
+        def refresh():
+            return self._run_mutated("prep_evaluator_happy_standard", extra_args=["--refresh"])["merge_guard"]
+
+        self.assertFalse(refresh()["base_changed"])
+        staged.write_text("epic/42-journal\n", encoding="utf-8")  # what a run on the PR's old base had staged
+        self.assertTrue(refresh()["base_changed"])
+        self.assertIsNone(refresh()["skip_reason"])
+        staged.unlink()
+        self.assertTrue(refresh()["base_changed"])
 
     def test_an_untrusted_record_is_skipped_with_a_notice(self):
         envelope = self._run_mutated("prep_evaluator_happy_standard", self._add_record("a" * 40, "none", "NONE"))
