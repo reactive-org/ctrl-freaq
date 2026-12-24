@@ -896,6 +896,12 @@ class MergeGuardTests(unittest.TestCase):
         join = " ".join(_between(ref, "## §4 The CI join", "## §5 Which writes wait").split())
         self.assertNotIn("re-enter S3.1", join)
         self.assertIn('`prep_evaluator.py --refresh --gated-head <gated head> --gated-base-file "<facts.carry_forward.base_path>"`', join)
+        # #290: then the changed branch, before anything is asked, posted or judged for the one the PR left.
+        self.assertLess(join.index("**`head-moved`**"), join.index("**`base_changed`**"))
+        self.assertLess(join.index("**`base_changed`**"), join.index("**`base-moved`**"))
+        router = " ".join((SKILL_DIR / "SKILL.md").read_text(encoding="utf-8").split())
+        self.assertIn("**After any refresh**, `merge_guard.head_moved` first (its own route), then `merge_guard.base_changed`: "
+                      "true ends the run at once", router)
         # head-moved is checked before base-moved, as S7-skip ranks them, and gives no verdict.
         self.assertLess(join.index("**`head-moved`**"), join.index("**`base-moved`**"))
         self.assertIn("Stop at S7-skip as `head-moved`, with no verdict, and discard the evaluation", join)

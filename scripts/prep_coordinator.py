@@ -288,7 +288,7 @@ def derive_story_stages(state):
     non-epic target.
 
     It departs from a direct run on the story in five places, each by design: an approved story's merger is started on
-    the epic's branch, not on its PR (:func:`_merger_argument`); a sibling whose
+    the epic's branch, not on its PR, wherever that form can merge it (:func:`_merger_argument`); a sibling whose
     read raised a decision is ``gated`` on it (``gate: {reason, decision}``) where a direct run
     raises the card; a closed story is not read, so no open-question refusal is checked for it;
     an open story gets only the open-question refusal (it is the epic's story, so the question
@@ -972,8 +972,12 @@ def _parent_epic_facts(root, parent_facts, branches):
 
 def _into_epic(g, pr_number, epic_number):
     """Whether PR ``pr_number`` is into epic ``epic_number``'s branch, the only place a merger run records a story. A PR
-    that needs a sign-in to read counts as one: the run it is sent to says so itself."""
-    facts, decision = g.pr_facts(pr_number)
+    that cannot be read counts as one, a sign-in or a failed read alike: the run it is sent to says so itself, and a line of
+    advice never stops the coordinator."""
+    try:
+        facts, decision = g.pr_facts(pr_number)
+    except SystemExit:  # `gh_pr_gather`'s hard failure, its stderr already printed
+        return True
     match = None if decision else branching.EPIC_BRANCH_NAME_RE.match(facts["baseRefName"])
     return decision is not None or bool(match) and int(match.group(1)) == epic_number
 
@@ -1230,8 +1234,8 @@ RIGOR_CARD_STAGES = (STAGE_NEEDS_PLAN, STAGE_NEEDS_WORKSPACE, STAGE_RESOLVING, S
 
 
 def _rigor_offer(rigor_fact, stage, target_type, approved=False):
-    """`rigor.offer`, its `first_run` cleared on a stage whose start reads no label (`RIGOR_CARD_STAGES`), and once the
-    unit's PR, or an epic's integration PR, is `approved` (#287), the merger's start and the open before it alike: the merger chooses no level, and a
+    """`rigor.offer`, its `first_run` cleared on a stage whose start reads no label (`RIGOR_CARD_STAGES`), and once a
+    PR the label reaches is `approved` (:func:`_any_approved`), the merger's start and the open before it alike: the merger chooses no level, and a
     stricter label written now would only cost the approval."""
     offer = rigor.offer(rigor_fact)
     if offer is not None:

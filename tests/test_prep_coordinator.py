@@ -835,6 +835,11 @@ class GatherStoryUnitsTests(unittest.TestCase):
         self.assertIsNone(found())
         self.assertIsNone(pc._merged_pr(_StubGatherer({}, closed={151: None}), 151, 150))  # the search failed
 
+    def test_a_pr_that_cannot_be_read_never_stops_an_advice_line(self):
+        g = mock.Mock()
+        g.pr_facts.side_effect = SystemExit(1)  # `gh_pr_gather`'s hard failure
+        self.assertIs(pc._into_epic(g, 7, 150), True)
+
     def test_a_direct_run_on_a_merged_story_names_the_record_too(self):
         merged = _unit(153, pr={"number": 163, "draft": False, "merged": True})
         parent = {"number": 150, "branch": "epic/150-inbox", "worktree": None, "behind": False}

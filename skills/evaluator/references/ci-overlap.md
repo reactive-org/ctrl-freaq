@@ -73,7 +73,9 @@ order:
 1. **Refresh** — `prep_evaluator.py --refresh --gated-head <gated head> --gated-base-file "<facts.carry_forward.base_path>"`, with `--expect-ci` where `base-update.md`
    §3 says (a head a base update pushed, whose pre-update `facts.ci.class` was not `none`).
 2. **`head-moved`** — `merge_guard.head_moved` true: the PR head advanced during the wait, to a commit this
-   worktree does not hold. Stop at S7-skip as `head-moved`, with no verdict, and discard the evaluation (§6).
+   worktree does not hold. Stop at S7-skip as `head-moved`, with no verdict, and discard the evaluation (§6). Else
+   **`base_changed`** — `merge_guard.base_changed` true (#290): the PR was pointed at another branch. Stop on
+   `handoff-renderings.md`'s last-check row, with no verdict, and discard the evaluation the same way, `health: not run`.
 3. **`base-moved`** — nothing runs, on any PR: go on to step 4. The merger brings in a base that moved after the opening
    ([`base-update.md`](base-update.md) §1), except an epic-integration PR's, which skips at S7-gate step 1, routed to the
    resolver's drift rectification (`../playbooks/epic-integration.md`).
@@ -143,11 +145,11 @@ join takes the same body (step 7).
 
 ## §6 Leaving before the verdict
 
-**A head that moved during the wait discards the evaluation**: no verdict, no S4-untick, no dismissal record, no
+**A head that moved, or a base that changed, during the wait discards the evaluation**: no verdict, no S4-untick, no dismissal record, no
 S5.5 write. The `Why:` line names each early write the overlap made against the old head — the S4.5 record (its
 `Reviewed:` short SHA), the captures comment's URL, the `F<n>` ids `review-post` posted — and says the S4-untick
 was held and not written. The next session's own checks deal with them: a `Reviewed:` that is not its gated head
-reruns the security pass (`covers_head` false), and each posted thread is matched or superseded by the hunk-unchanged
+or does not name its base reruns the security pass (`covers_head` false), and each posted thread is matched or superseded by the hunk-unchanged
 check (`../../_shared/review-threads.md`).
 
 **Every other exit at the join before S5** names the same early writes in its `Why:`, and says the held S4-untick was

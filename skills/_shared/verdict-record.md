@@ -46,8 +46,9 @@ GitHub also changes the base by itself, when a PR's base branch is merged and de
 the PR's current base, or that names none, approves nothing: the merger leaves the PR out of its queue
 (`other-base`, or `no-approval-fields` when it names none) or sends it back, the coordinator starts an evaluator, and
 the evaluator never carries it (`other-base` in `facts.carry_forward.reasons`). The change of base alone voids nothing:
-back on the branch it was judged for, the PR is approved again, unless a merger run sent it back meanwhile, which voids
-the record like any other `leave`.
+back on the branch it was judged for, the PR is approved again, unless the record was replaced or voided meanwhile: a
+merger run that sent the PR back voids it like any other `leave`, and an evaluation on the new branch replaces it with
+its APPROVE or voids it with its COMMENT.
 
 **What this does not cover.** GitHub's merge call can be pinned to a commit but not to a branch. A base changed in the
 seconds between the merger's `check` and its merge is not caught: the PR merges into the new branch, and `post-merge`
@@ -64,7 +65,7 @@ verdict, and **after S6**, whose strategy, subject and body the record holds, af
 **It is written last** (#287), just before the review posts. A record puts the PR in
 the merge queue, and the evaluator's `Approve PR` card is the operator's only say on a standard or a story one. So the record waits
 for the operator's **Approve**, when that card is asked, and for a last refresh that still shows the gated head. A session
-that ends at the card, a last refresh that failed, a PR turned back to draft, a head that moved, a security dismissal its thread no longer confirms,
+that ends at the card, a last refresh that failed, a PR turned back to draft, a PR pointed at another branch, a head that moved, a security dismissal its thread no longer confirms,
 a code review with issues nobody has judged, and a PR the merger could only send back all leave no new record. Nothing is
 lost by waiting: no PR takes a base update at the card.
 
@@ -97,8 +98,8 @@ not parse is never written.
 
 **The branch reaches `render` as a file too** (#290): `--base-file` is `facts.carry_forward.base_path`, which the prep
 wrote from GitHub's own answer, under a name made from the branch's, so no other session on the PR can change what this run
-recorded. The last refresh before the approval compares the same file with the PR's branch (`--gated-base-file`). Git allows `$(…)` in a branch name, so the name is never put on a shell line, and the
-writer never writes that file itself.
+recorded. The last refresh before the approval compares the same file with the PR's branch (`--gated-base-file`). Git allows `$(…)` in a branch name, so neither `render` nor a refresh takes the name on a shell line, and the
+writer never writes that file itself. The evaluator's `git` commands still take the base by name: that is #303's to close.
 
 **An epic-integration PR's merge card.** The record holds S6's strategy, which the merger offers first on its own
 **Merge commit** / **Squash** / **Leave it** card

@@ -137,8 +137,8 @@ _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 _COMMENT_ID_RE = re.compile(r"#issuecomment-(\d+)$")
 _FIELD_RE = re.compile(r"^- ([A-Za-z][A-Za-z ]*): (.*)$")
-# One line with no space or control character, which git refuses in a branch name too.
-_BASE_RE = re.compile(r"^[^\s\x00-\x1f\x7f]+\Z")
+# One line with no ASCII space or control character, which git refuses in a branch name too.
+_BASE_RE = re.compile(r"^[^\x00-\x20\x7f]+\Z")
 _FENCE_RE = re.compile(r"^(`{3,})$")
 _BLOCK_HEADING_RE = re.compile(r"^### (.+)$")
 # ASCII digits only: `\d` matches every Unicode digit, and `strptime` accepts them, so a fullwidth time would pass.
@@ -649,7 +649,8 @@ RECORDED_SQUASH_BODY = "recorded-squash-body.md"
 
 def _stage_base(scratch_dir, base_ref):
     """Write ``base_ref`` to a file named for it, and return the path. The scratch dir is one folder per PR, shared by every
-    session on it: under one fixed name, a second run on the PR's new base would change the branch the first one records."""
+    session on it: under one fixed name, a second run on the PR's new base would change the branch the first one records. Only this file is
+    kept apart so: a run's judgment files and squash texts still have one name each."""
     path = Path(scratch_dir) / ("record-base-%s.txt" % sha256_hex(base_ref.encode("utf-8")))
     atomic.write_text(path, base_ref + "\n", prefix=".record-base-")
     return str(path)

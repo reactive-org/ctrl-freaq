@@ -1875,8 +1875,8 @@ def _security_sections(lines):
 
 def scan_security(pr_body_text):
     """Scan a PR body's `## Security review` record. Returns
-    `{"present", "reviewed_sha", "entries", "unparsed", "record", "other_sections"}` for a present
-    record; with no record, `absent_security()`, which adds `dismissals_trusted: False`:
+    `{"present", "reviewed_sha", "reviewed_base", "entries", "unparsed", "record", "other_sections"}` for a
+    present record; with no record, `absent_security()`, which adds `dismissals_trusted: False`:
 
       - `present` — the record exists (#151): the first section headed exactly `## Security review`
         whose first non-blank body line is `SECURITY_RECORD_MARKER` (`_security_section_is_marked`),

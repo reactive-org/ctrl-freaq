@@ -26,7 +26,7 @@ Prep derives every arrow; this is for telling the operator where the run is, nev
   `epic.concurrency.source` is said once (`fallback_reason`, `malformed`'s reasons); the stories then
   run in `## Story breakdown` order. Several stories' evaluators run at once: an evaluation moves no
   branch, so none waits for another or for a running merger. A ready story PR whose base moved is `pr-ready` too (`next.base_moved`): its evaluator brings the epic tip in itself (#255).
-- **One merger for the epic's branch** (#290). Every approved story's `next` is the same `/ctrl-freaq:merger <epic branch>`, so it is one
+- **One merger for the epic's branch** (#290). The `next` of every approved story into the epic's branch is the same `/ctrl-freaq:merger <epic branch>` (`#<PR>` when that branch's name is unsafe on a command line), so it is one
   start, offered once at least one of those entries has no unmet edge (one the plan does not list has none): the merger takes the rest in the plan's order, each only after the stories
   its edges name. An entry whose every unmet edge has a `condition` you settled as not holding is one it would still hold: offer
   `/ctrl-freaq:merger #<its pr.number>` from `routes.merger` instead, whose card names each story that PR jumps. An approved story with no worktree opens first.

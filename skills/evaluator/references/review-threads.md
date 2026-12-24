@@ -387,7 +387,7 @@ card's **Re-check** and the CI join's refresh, which sits between the overlap's 
   **Review with Claude** (answer the waiting threads in a chat session first), **Re-check** (the operator has
   resolved or replied on GitHub, or a review session has recorded its decisions) or **End session** (the handoff
   re-runs `/ctrl-freaq:evaluator #<PR>`). **Re-check** re-runs prep with `--refresh --gated-head <gated head> --gated-base-file "<facts.carry_forward.base_path>"`,
-  then repeats this step from §2 (`flags`) onward, reusing `assess.json` (same head, no new judgment) — and, when the
+  then, unless the head moved or the base changed (SKILL.md §1), repeats this step from §2 (`flags`) onward, reusing `assess.json` (same head, no new judgment) — and, when the
   design gate held on a failed or unread comparison, `DESIGN_TARGET_MISMATCH` or `uncovered_design`, first re-runs §1
   step 7, since the operator may have fixed what failed: from the refreshed prep's `facts.design` (it re-reads the
   record, so a staging that mismatched stages the record that now stands, a `check` now `hold` is the hold

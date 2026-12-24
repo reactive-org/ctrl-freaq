@@ -1040,13 +1040,17 @@ def _build_epic_integration_facts(
 # ---------------------------------------------------------------------------
 
 _CACHE_SHA_LINE_RE = re.compile(r"^SHA:\s*([0-9a-f]+)\s*$", re.MULTILINE)
+_CACHE_TIER_LINE_RE = re.compile(r"^TIER:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
 
 
-def _health_cache_fact(pr_envelope, head_sha):
+def _health_cache_fact(pr_envelope, head_sha, viewer):
     """Build the ``health_cache`` fact from the PR envelope's marker-comment fields (populated by
     ``gh_pr_gather.run`` when called with ``marker=HEALTH_CACHE_MARKER``). ``hit`` iff a marker
-    comment is present and its embedded ``SHA:`` line equals the current PR head SHA
-    (architecture.md §4: "hit iff the cached SHA == PR head SHA").
+    comment is present, its embedded ``SHA:`` line equals the current PR head SHA, and the checks it reports still cover
+    the PR (architecture.md §4). A ``full`` run does at that head, and so does a comment with no ``TIER:`` line, which reads
+    as one. A ``targeted`` run's tests were picked from the diff against one branch, which the comment does not name and
+    its frozen schema has no room for: it counts only while an approval of this head for the PR's current branch, posted
+    after it, says which branch that was (#290). ``sha`` is reported on a miss too.
     """
     if not pr_envelope.get("marker_comment_present"):
         return {"sha": None, "hit": False}
@@ -1056,7 +1060,13 @@ def _health_cache_fact(pr_envelope, head_sha):
         marker_body = Path(pr_envelope["marker_comment_path"]).read_text(encoding="utf-8")
     match = _CACHE_SHA_LINE_RE.search(marker_body or "")
     cached_sha = match.group(1) if match else None
-    return {"sha": cached_sha, "hit": cached_sha is not None and cached_sha == head_sha}
+    hit = cached_sha is not None and cached_sha == head_sha
+    tier = _CACHE_TIER_LINE_RE.search(marker_body or "")
+    if hit and tier and tier.group(1) != "full":
+        record = carry_forward.approved_record(_load_thread(pr_envelope), viewer, pr_envelope["baseRefName"])
+        hit = (record is not None and record["head"] == head_sha
+               and (record["comment_id"] or 0) > pr_envelope["marker_comment_id"])
+    return {"sha": cached_sha, "hit": hit}
 
 
 # ---------------------------------------------------------------------------
@@ -1862,7 +1872,7 @@ def assemble_facts(pr_number, repo, root=".", scratch_dir=None, refresh=False, c
     pr_type = _detect_pr_type(
         pr_envelope.get("baseRefName"), pr_envelope.get("headRefName"), root_branch
     )
-    health_cache = _health_cache_fact(pr_envelope, pr_envelope.get("headRefOid"))
+    health_cache = _health_cache_fact(pr_envelope, pr_envelope.get("headRefOid"), current_user)
 
     if pr_type == "story":
         epic_facts, epic_notices = _build_epic_facts(

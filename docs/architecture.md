@@ -443,7 +443,7 @@ S4.6's backstop posts a highlight for each with no `thread` and either no `revie
 Rules: every fact is **re-derivable** — prep supports `--refresh` and is re-run at the points
 where currency matters (e.g. pre-merge PR state); `--refresh` re-derives only the volatile facts
 named in the calling step's DoD (for the evaluator: PR state, `ci`, `health_cache`, `merge_guard` —
-compared against the opening run's head, passed back as `--gated-head <sha>`, and the branch it judged the PR for, as `--gated-base-file <path>` (#290); `null` on a PR that
+compared against the opening run's head, passed back as `--gated-head <sha>`, and the branch it judged the PR for, as `--gated-base-file <path>` (#290); `health_cache` hits when the cached SHA is the PR head's and, on a `targeted` run, whose tests were picked from the diff against one branch, an approval of that head for the current branch posted after it vouches for it; `null` on a PR that
 isn't open — and `review_threads` with each `security.entries[].thread`) and does
 **not** re-assert the workspace, re-run the setup hooks, or re-read the gate-config blocks (static-checks,
 test-target, escalation-labels, merge-policy, the legacy health-checks block) or the sensitive-path

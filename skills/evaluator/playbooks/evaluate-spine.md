@@ -46,7 +46,7 @@ First, on a standard or story PR whose opening prep reads `merge_guard.skip_reas
 and a short `HEALTH_BODY` fragment for the verdict.
 
 **S3.1 Cache hit.** `facts.health_cache.hit` is true iff a `<!-- pr-evaluator-health-cache:v1 -->`
-comment exists whose `SHA:` equals the PR head. On a hit, parse `HEALTH_OK` from the cached comment's
+comment exists whose `SHA:` equals the PR head and, when its `TIER:` is `targeted`, a later approval of that head for the PR's current branch vouches for it: its tests were picked from the diff against one branch (#290). On a hit, parse `HEALTH_OK` from the cached comment's
 first-line state (in `facts.sections` marker path): `true` on "all green ✅" **or** "local-green over
 red CI ⚠️"; `false` on "N failed ❌". Set `HEALTH_BODY` to a re-use line naming the cached
 `<short-sha>` and `TIER:`. Skip to S4. (Rare exception: the user asked for the full suite this run and
@@ -64,7 +64,7 @@ failing check names when red):
   design-captures comment and S4.6's `review-post` go early, in that order, so the operator can answer the threads
   while CI runs; the S4-untick waits for the join, a sticky veto written only against a head the run goes on to gate;
   the thread-dismissal record and S5.5's writes stay after the gate (its §5). If `merge_guard.head_moved` is true the
-  head moved during the wait: stop at S7-skip as `head-moved`, no verdict, the evaluation discarded (its §6). A
+  head moved during the wait: stop at S7-skip as `head-moved`, no verdict, the evaluation discarded (its §6); if `merge_guard.base_changed` is, stop on the last-check row (its §4 step 2). A
   `base-moved` there changes nothing (its §4 step 3). (A refresh at a head a base update pushed carries `--expect-ci` when the pre-update `facts.ci.class` was not `none`, [`base-update.md`](../references/base-update.md) §3.)
 
 **S3.3 Local gate config.** `facts.config` carries the gate blocks read from the asserted PR-head
@@ -115,7 +115,7 @@ Compose the comment body **byte-for-byte** per
 `facts.sections`):
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py comment <owner/repo> pr <PR> \
-  "<facts.scratch>/health-cache.md" [--delete-marker-id <stale-cache-comment-id>]
+  "<facts.scratch>/health-cache.md" [--delete-marker-id <the existing cache comment's id, same SHA included>]
 ```
 Don't post a cache comment on the S3.3-skip path. Capture the returned URL for `HEALTH_BODY`.
 

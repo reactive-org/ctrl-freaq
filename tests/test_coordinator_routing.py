@@ -468,7 +468,8 @@ class MergerSessionTests(unittest.TestCase):
     def test_an_epic_run_starts_one_merger_for_the_branch(self):
         # #290: a branch has one lock, and naming the PRs would put the operator's order over the epic's edges.
         epic = _flat((PLAYBOOKS_DIR / "epic.md").read_text(encoding="utf-8"))
-        self.assertIn("Every approved story's `next` is the same `/ctrl-freaq:merger <epic branch>`, so it is one start, "
+        self.assertIn("The `next` of every approved story into the epic's branch is the same `/ctrl-freaq:merger <epic branch>` "
+                      "(`#<PR>` when that branch's name is unsafe on a command line), so it is one start, "
                       "offered once at least one of those entries has no unmet edge (one the plan does not list has none)", epic)
         self.assertIn("offer `/ctrl-freaq:merger #<its pr.number>` from `routes.merger` instead, whose card names each "
                       "story that PR jumps", epic)

@@ -59,7 +59,7 @@ class VerdictRecordContractTests(unittest.TestCase):
         self.assertIn("an APPROVE whose `Base` is not the PR's current base, or that names none, approves nothing", holds)
         self.assertIn("(`other-base`, or `no-approval-fields` when it names none)", holds)
         self.assertIn("The change of base alone voids nothing", holds)
-        self.assertIn("unless a merger run sent it back meanwhile", holds)
+        self.assertIn("unless the record was replaced or voided meanwhile", holds)
         self.assertIn("**What this does not cover.**", holds)
 
     def test_the_write_point_is_after_s6_and_just_before_the_review(self):
@@ -87,7 +87,7 @@ class VerdictRecordContractTests(unittest.TestCase):
         self.assertIn("With `--verdict APPROVE`, `render` requires `--merge` and `--base-file`", merge)
         self.assertIn("it refuses `--merge`, `--approved-at`, `--base-file` and the squash files", merge)
         self.assertIn("`--base-file` is `facts.carry_forward.base_path`", merge)
-        self.assertIn("the name is never put on a shell line", merge)
+        self.assertIn("neither `render` nor a refresh takes the name on a shell line", merge)
         self.assertIn("refuses any other line break (a carriage return included)", merge)
         # The record holds S6's choice; the merger's own card can merge an epic otherwise (#287).
         self.assertIn("**An epic-integration PR's merge card.**", merge)

@@ -142,7 +142,7 @@ class RenderParseTests(unittest.TestCase):
     def test_the_branch_is_one_name_or_absent(self):
         plain = carry_forward.render_record(HEAD_A, "APPROVE", "full", False, DIGEST)
         self.assertIsNone(carry_forward.parse_record(plain)["base"])  # a record written before #290
-        for name in ("main", "epic/9-widgets", "$(id)", "caf\u00e9"):
+        for name in ("main", "epic/9-widgets", "$(id)", "caf\u00e9", "a\u00a0b"):
             body = carry_forward.render_record(HEAD_A, "APPROVE", "full", False, DIGEST, base=name)
             self.assertEqual(carry_forward.parse_record(body)["base"], name)
         for name in ("", "a b", "main\n", "main\r", "main\n- Inputs: none", "a\x7f"):

@@ -1116,6 +1116,34 @@ class HealthCacheTests(PrepEvaluatorSandboxTestCase):
         self.assertTrue(envelope["health_cache"]["hit"])
         self.assertEqual(envelope["health_cache"]["sha"], envelope["workspace"]["sha"])
 
+    def test_a_targeted_run_counts_only_with_a_later_approval_for_the_prs_branch(self):
+        # #290: its tests were picked from the diff against one branch, and a new base moves no commit.
+        head = "a" * 40
+
+        def hit(tier="TIER: targeted\n", cache_id=10, base="main", record_head=head, record_id=20, record=True):
+            body = carry_forward.render_record(record_head, "APPROVE", "full", False, "none", base=base,
+                                               approved_at="2026-12-20T18:49:50Z",
+                                               merge={"strategy": "merge", "subject": None, "body": None})
+            comment = {"author": {"login": "me"}, "authorAssociation": "MEMBER", "body": body,
+                       "createdAt": "2026-12-20T18:49:50Z", "url": "https://x/pull/1#issuecomment-%d" % record_id}
+            pr = {"marker_comment_present": True, "marker_comment_mode": "inline", "marker_comment_id": cache_id,
+                  "marker_comment": "<!-- pr-evaluator-health-cache:v1 -->\nx\n\nSHA: %s\n%sSource: y\n" % (head, tier),
+                  "baseRefName": "main"}
+            with mock.patch.object(prep_evaluator, "_load_thread", return_value=[comment] if record else []):
+                fact = prep_evaluator._health_cache_fact(pr, head, "me")
+            self.assertEqual(fact["sha"], head)
+            return fact["hit"]
+
+        self.assertTrue(hit())
+        for name, change in {"no approval": {"record": False}, "for another branch": {"base": "epic/9-widgets"},
+                             "naming no branch": {"base": None}, "of another head": {"record_head": "b" * 40},
+                             "older than the run": {"cache_id": 30}, "an unknown tier": {"tier": "TIER: some\n", "record": False},
+                             "an empty tier": {"tier": "TIER:\n", "record": False}}.items():
+            with self.subTest(name):
+                self.assertFalse(hit(**change))
+        for tier in ("TIER: full\n", ""):
+            self.assertTrue(hit(tier=tier, record=False), tier)
+
     def test_mismatched_sha_is_a_miss_but_reports_the_stale_sha(self):
         envelope = self._envelope(fixture_case="prep_evaluator_cache_miss_sha_mismatch")
         self.assertFalse(envelope["health_cache"]["hit"])
