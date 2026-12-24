@@ -44,10 +44,12 @@ _Cached by `github-pr-evaluator`. Do not edit; will be regenerated when HEAD cha
 
 Rules (from the frozen schema):
 - Keyed **per head SHA** — the comment is deleted and reposted (never edited in place) whenever the PR
-  head SHA changes. On a stale cache, pass the prior comment's id as `--delete-marker-id`.
+  head SHA changes. On every rewrite, a miss at the same SHA included, pass the prior comment's id as `--delete-marker-id`:
+  two cache comments stop the next prep.
 - The **first-line state token** is one of exactly three: `all green ✅`, `N failed ❌`, `local-green
   over red CI ⚠️` (the CI/local discrepancy gate's operator-override outcome).
-- `TIER:` is `targeted` or `full`. A comment with no `TIER:` line predates targeting and is read as
+- `TIER:` is `targeted` or `full`. A `targeted` result is reused only while a later approval of the same head for the
+  PR's current branch vouches for it (`facts.health_cache.hit`, #290). A comment with no `TIER:` line predates targeting and is read as
   `full`.
 - The `_Cached by `github-pr-evaluator`._` footer is preserved **verbatim** — it is the marker text a
   reader recognizes on the PR; the v2 skill is named `evaluator` but the artifact string is a frozen

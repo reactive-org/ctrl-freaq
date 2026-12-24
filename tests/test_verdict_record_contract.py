@@ -54,13 +54,20 @@ class VerdictRecordContractTests(unittest.TestCase):
         self.assertIn("reads a record carrying the #286 lines as no record", holds)
         self.assertIn("its COMMENT voids none", holds)
 
-    def test_the_write_point_is_after_s6_and_before_s7_post_timing(self):
+    def test_an_approval_is_for_one_branch(self):
+        holds = _section(self.text, "## What it holds", "## When it is written")
+        self.assertIn("an APPROVE whose `Base` is not the PR's current base, or that names none, approves nothing", holds)
+        self.assertIn("(`other-base`, or `no-approval-fields` when it names none)", holds)
+        self.assertIn("The change of base alone voids nothing", holds)
+        self.assertIn("unless the record was replaced or voided meanwhile", holds)
+        self.assertIn("**What this does not cover.**", holds)
+
+    def test_the_write_point_is_after_s6_and_just_before_the_review(self):
         when = _section(self.text, "## When it is written", "## The approval time")
         self.assertIn("**Every APPROVE writes one**, on every PR type", when)
         self.assertIn("**after S5.5**", when)
         self.assertIn("**after S6**", when)
-        self.assertIn("**before S7's post timing**", when)
-        self.assertLess(when.index("**after S6**"), when.index("before S7's post timing, so"))
+        self.assertIn("**It is written last** (#287), just before the review posts", when)
         self.assertIn("The one exception is an APPROVE whose record no comment can hold", when)
 
     def test_the_approval_time_rule(self):
@@ -68,8 +75,8 @@ class VerdictRecordContractTests(unittest.TestCase):
         self.assertIn("`facts.carry_forward.approved_at`", rule)
         self.assertIn("passes it as `--approved-at` when it is non-null", rule)
         self.assertIn("When the flag is absent, `render` stamps the current UTC time", rule)
-        self.assertIn("the first APPROVE's since the last void", rule)
-        self.assertIn("Every later APPROVE that replaces a counted APPROVE keeps it", rule)
+        self.assertIn("the first APPROVE's into this branch since the last void", rule)
+        self.assertIn("Every later APPROVE that replaces a counted APPROVE for the same branch keeps it", rule)
         self.assertIn("A void resets it", rule)
         self.assertIn("**Read it from the latest full prep.**", rule)
 
@@ -77,8 +84,10 @@ class VerdictRecordContractTests(unittest.TestCase):
         merge = _section(self.text, "## The recorded merge", "## Replacing a record")
         self.assertIn("`--merge` is S6's strategy", merge)
         self.assertIn("as files, never on a shell line", merge)
-        self.assertIn("With `--verdict APPROVE`, `render` requires `--merge`", merge)
-        self.assertIn("it refuses `--merge`, `--approved-at` and the squash files", merge)
+        self.assertIn("With `--verdict APPROVE`, `render` requires `--merge` and `--base-file`", merge)
+        self.assertIn("it refuses `--merge`, `--approved-at`, `--base-file` and the squash files", merge)
+        self.assertIn("`--base-file` is `facts.carry_forward.base_path`", merge)
+        self.assertIn("neither `render` nor a refresh takes the name on a shell line", merge)
         self.assertIn("refuses any other line break (a carriage return included)", merge)
         # The record holds S6's choice; the merger's own card can merge an epic otherwise (#287).
         self.assertIn("**An epic-integration PR's merge card.**", merge)
@@ -116,7 +125,7 @@ class VerdictRecordContractTests(unittest.TestCase):
         fallback = _section(self.text, "## The `BODY_TOO_LONG` fallback")
         self.assertIn("re-renders with `--inputs none` and without the three block files", fallback)
         self.assertIn("**The fallback keeps the approval time and the recorded merge**", fallback)
-        self.assertIn("the same `--approved-at`, `--merge` and squash files", fallback)
+        self.assertIn("the same `--approved-at`, `--merge`, `--base-file` and squash files", fallback)
         self.assertIn("it can never be carried", fallback)
         # A squash body alone can pass the cap: the second refusal has a defined route, never an improvised one.
         self.assertIn("**When the fallback is refused too.**", fallback)

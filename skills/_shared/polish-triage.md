@@ -38,7 +38,7 @@ Propose one of the following, with a one-line reason as the entry's note:
   a different intent. The note names the bullet, or the two intents. This is a proposal, not a
   disposition: the operator's **Re-plan** answer records `apply` and the caller routes to the planner.
 - **`file`** — worth doing, but not in this PR at the caller's bar. Filed **after the merge** by the
-  skill that merged the PR (the merger into the default branch, else the evaluator's residual step), grouped per
+  merger, grouped per
   [`follow-up-filing.md`](follow-up-filing.md) (polish groups file as `incomplete-feature`) — never
   earlier, so a PR that never merges files nothing. An entry **outside** this PR's scope that also needs
   an intent decided files too — the note states the open question, so the follow-up's planner answers it

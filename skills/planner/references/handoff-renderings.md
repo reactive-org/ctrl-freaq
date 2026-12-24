@@ -158,7 +158,7 @@ Forward to the resolver on that story.
 
     /ctrl-freaq:resolver #151
 
-**Why:** #151's plan was authored just-in-time against `epic/150-chat-ux` HEAD and checked against the epic's `## Story contracts` (Dimension 8). The resolver opens a PR targeting the epic branch; when it merges, the evaluator hands off to plan the next story.
+**Why:** #151's plan was authored just-in-time against `epic/150-chat-ux` HEAD and checked against the epic's `## Story contracts` (Dimension 8). The resolver opens a PR targeting the epic branch; once the merger has merged and recorded it, its summary names the coordinator, which offers the next story.
 ```
 
 **Epic-plus-story composite, one session — the epic had no plan yet, so the planner bootstrapped it

@@ -48,11 +48,11 @@ class RenderParseTests(unittest.TestCase):
             "plan-threads": "src/x.py:3 — built differently\n",
         }
         body = carry_forward.render_record(HEAD_A, "APPROVE", "medium", True, DIGEST,
-                                           carried_from=HEAD_B, blocks=blocks)
+                                           carried_from=HEAD_B, blocks=blocks, base="epic/9-widgets")
         self.assertTrue(body.startswith(carry_forward.VERDICT_MARKER + "\n"))
         parsed = carry_forward.parse_record(body)
         self.assertEqual(parsed, {
-            "head": HEAD_A, "verdict": "APPROVE", "rigor": "medium", "full_rules": True,
+            "head": HEAD_A, "base": "epic/9-widgets", "verdict": "APPROVE", "rigor": "medium", "full_rules": True,
             "inputs": DIGEST, "carried_from": HEAD_B, "blocks": blocks,
             "approved_at": None, "merge": None,
         })
@@ -138,6 +138,19 @@ class RenderParseTests(unittest.TestCase):
         for name, kwargs in cases.items():
             with self.subTest(name), self.assertRaises(ValueError):
                 carry_forward.render_record(HEAD_A, "APPROVE", "full", False, DIGEST, **kwargs)
+
+    def test_the_branch_is_one_name_or_absent(self):
+        plain = carry_forward.render_record(HEAD_A, "APPROVE", "full", False, DIGEST)
+        self.assertIsNone(carry_forward.parse_record(plain)["base"])  # a record written before #290
+        for name in ("main", "epic/9-widgets", "$(id)", "caf\u00e9", "a\u00a0b"):
+            body = carry_forward.render_record(HEAD_A, "APPROVE", "full", False, DIGEST, base=name)
+            self.assertEqual(carry_forward.parse_record(body)["base"], name)
+        for name in ("", "a b", "main\n", "main\r", "main\n- Inputs: none", "a\x7f"):
+            with self.subTest(name), self.assertRaises(ValueError):
+                carry_forward.render_record(HEAD_A, "APPROVE", "full", False, DIGEST, base=name)
+        for line in ("- Base: ", "- Base: a b", "- Base: main\n- Base: main"):
+            with self.subTest(line):
+                self.assertIsNone(carry_forward.parse_record(plain.replace("- Verdict:", line + "\n- Verdict:")))
 
     def test_a_block_holding_a_backtick_fence_round_trips_verbatim(self):
         text = "before\n```\ninner fence\n```\n````more````\nafter\n"
@@ -250,14 +263,14 @@ class FindRecordTests(unittest.TestCase):
 class ApprovedRecordTests(unittest.TestCase):
     """#287: the one reading of "this PR is approved", shared by the merger's queue and the coordinator."""
 
-    def _body(self, verdict="APPROVE", **kwargs):
-        return carry_forward.render_record(HEAD_A, verdict, "full", False, DIGEST, **kwargs)
+    def _body(self, verdict="APPROVE", base="main", **kwargs):
+        return carry_forward.render_record(HEAD_A, verdict, "full", False, DIGEST, base=base, **kwargs)
 
     def _approved(self):
         return self._body(approved_at=APPROVED_AT, merge=SQUASH)
 
     def test_the_counted_approve_with_both_fields_is_returned_whole(self):
-        record = carry_forward.approved_record([_comment(self._approved())], VIEWER)
+        record = carry_forward.approved_record([_comment(self._approved())], VIEWER, "main")
         self.assertEqual((record["head"], record["approved_at"], record["merge"]), (HEAD_A, APPROVED_AT, SQUASH))
         self.assertEqual((record["comment_id"], record["created_at"]), (101, "2026-12-01T00:00:00Z"))
 
@@ -276,7 +289,18 @@ class ApprovedRecordTests(unittest.TestCase):
         }
         for name, comments in cases.items():
             with self.subTest(name):
-                self.assertIsNone(carry_forward.approved_record(comments, VIEWER))
+                self.assertIsNone(carry_forward.approved_record(comments, VIEWER, "main"))
+
+    def test_an_approval_is_for_the_branch_it_was_judged_for(self):
+        def approved(recorded, base):
+            comments = [_comment(self._body(base=recorded, approved_at=APPROVED_AT, merge=SQUASH))]
+            return carry_forward.approved_record(comments, VIEWER, base) is not None
+
+        self.assertTrue(approved("epic/9-widgets", "epic/9-widgets"))
+        self.assertFalse(approved("epic/9-widgets", "main"))
+        self.assertFalse(approved("main", "Main"))
+        self.assertFalse(approved(None, "main"))  # written before #290: it cannot show which branch it was for
+        self.assertFalse(approved(None, None))
 
 
 class InputsDigestTests(unittest.TestCase):
@@ -441,10 +465,10 @@ class _Sandbox(unittest.TestCase):
 
     # -- the call -----------------------------------------------------------------------------
     def record_comment(self, head=None, verdict="APPROVE", rigor="full", full_rules=False, inputs=None,
-                       blocks=None, approved_at=None, merge=None):
+                       blocks=None, approved_at=None, merge=None, base="main"):
         body = carry_forward.render_record(head or self.recorded, verdict, rigor, full_rules,
                                            inputs if inputs is not None else self.inputs, blocks=blocks,
-                                           approved_at=approved_at, merge=merge)
+                                           approved_at=approved_at, merge=merge, base=base)
         return _comment(body)
 
     def assertReasons(self, fact, expected):
@@ -685,12 +709,14 @@ class BuildCarryForwardTests(_Sandbox):
         fact, _ = self.fact()
         self.assertTrue(fact["holds"], fact)
 
-    def test_security_skip_needs_all_three_conditions(self):
+    def test_security_skip_needs_all_four_conditions(self):
         self.merge_base()
-        marked = {"reviewed_sha": self.recorded, "record": {"basis": "marker"}}
+        marked = {"reviewed_sha": self.recorded, "reviewed_base": "main", "record": {"basis": "marker"}}
         self.assertTrue(self.fact(security=marked)[0]["security_skip"])
         cases = {
             "another head": dict(marked, reviewed_sha="f" * 40),
+            "another branch": dict(marked, reviewed_base="release"),
+            "no branch named": dict(marked, reviewed_base=None),
             "an unmarked record": dict(marked, record={"basis": "heading"}),
             "no record": dict(marked, record=None),
         }
@@ -700,7 +726,7 @@ class BuildCarryForwardTests(_Sandbox):
         self.assertFalse(self.fact(security=marked, self_review=False)[0]["security_skip"])
 
     def test_security_skip_is_false_when_the_fact_does_not_hold(self):
-        marked = {"reviewed_sha": self.recorded, "record": {"basis": "marker"}}
+        marked = {"reviewed_sha": self.recorded, "reviewed_base": "main", "record": {"basis": "marker"}}
         fact, _ = self.fact(head=self.recorded, security=marked)
         self.assertFalse(fact["holds"])
         self.assertFalse(fact["security_skip"])
@@ -831,7 +857,7 @@ class CarryReasonsTests(_Sandbox):
     def test_no_partial_carry_when_only_a_later_check_fails(self):
         self.merge_base()
         blocks = {"blast-radius-judgment": "## Judgment\nverdict: hold\n"}
-        marked = {"reviewed_sha": self.recorded, "record": {"basis": "marker"}}
+        marked = {"reviewed_sha": self.recorded, "reviewed_base": "main", "record": {"basis": "marker"}}
         held, _ = self.fact(comments=[self.record_comment(blocks=blocks)], security=marked)
         self.assertReasons(held, [])
         self.assertTrue(held["security_skip"])
@@ -993,6 +1019,28 @@ class ApprovedAtFactTests(_Sandbox):
                 else:
                     self.assertIsNone(fact["record"])
 
+    def test_an_approval_for_another_branch_or_none_never_carries_and_reports_no_time(self):
+        head = self.merge_base()
+        self.assertTrue(self.fact()[0]["holds"])
+        for base in ("release", None):
+            for at, expected in ((head, ["other-base"]), (self.recorded, ["other-base", "same-head"])):
+                with self.subTest(base=base, expected=expected):
+                    comments = [self.record_comment(approved_at=APPROVED_AT, base=base)]
+                    fact, _ = self.fact(head=at, comments=comments)
+                    self.assertReasons(fact, expected)
+                    self.assertIsNone(fact["approved_at"])
+                    self.assertEqual(fact["record"]["base"], base)  # still counted, so a void or a replacement finds it
+
+    def test_the_prs_branch_is_staged_for_the_record(self):
+        fact, _ = self.fact(head=self.recorded, comments=[])
+        self.assertEqual(Path(fact["base_path"]).read_text(encoding="utf-8"), "main\n")
+        # The scratch dir is every session's on the PR: another branch takes another file, and the same one the same.
+        other = carry_forward._stage_base(self.scratch, "epic/9-$(id)")
+        self.assertNotIn("$", other)
+        self.assertEqual(Path(other).read_text(encoding="utf-8"), "epic/9-$(id)\n")
+        self.assertEqual(Path(fact["base_path"]).read_text(encoding="utf-8"), "main\n")
+        self.assertEqual(carry_forward._stage_base(self.scratch, "main"), fact["base_path"])
+
     def test_it_is_reported_before_any_check_fails(self):
         fact, _ = self.fact(head=self.recorded, comments=[self.record_comment(approved_at=APPROVED_AT)])
         self.assertReasons(fact, ["same-head"])
@@ -1000,7 +1048,16 @@ class ApprovedAtFactTests(_Sandbox):
 
 
 class RenderCliTests(unittest.TestCase):
-    def _run(self, args):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base_file = Path(tmp.name) / "record-base.txt"
+        self.base_file.write_text("epic/9-widgets\n", encoding="utf-8")
+
+    def _run(self, args, base=True):
+        """``render`` as given, with ``--base-file`` on an APPROVE unless ``base`` is false."""
+        if base and "APPROVE" in args:
+            args = args + ["--base-file", str(self.base_file)]
         return subprocess.run([str(SCRIPT)] + args, capture_output=True, encoding="utf-8", check=False,
                               env=dict(os.environ))
 
@@ -1023,6 +1080,27 @@ class RenderCliTests(unittest.TestCase):
             self.assertEqual(parsed["blocks"]["blast-radius-judgment"], "## Judgment\nverdict: hold\n")
             self.assertEqual(parsed["merge"], {"strategy": "merge", "subject": None, "body": None})
             self.assertEqual(env["merge"], "merge")
+            self.assertEqual(parsed["base"], "epic/9-widgets")
+
+    def test_the_branch_comes_from_a_file_exactly_with_an_approve(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "record.md"
+            render = ["render", "--head", HEAD_A, "--rigor", "full", "--inputs", "none", "--out", str(out), "--verdict"]
+            approve = render + ["APPROVE", "--merge", "merge"]
+            given = ["--base-file", str(self.base_file)]
+            for name, args in {"APPROVE without it": approve, "COMMENT with it": render + ["COMMENT"] + given,
+                               "unreadable": approve + ["--base-file", str(Path(tmp) / "nope")]}.items():
+                with self.subTest(name):
+                    result = self._run(args, base=False)
+                    self.assertEqual((result.returncode, result.stdout), (2, ""), msg=result.stderr)
+                    self.assertIn("base-file" if name != "unreadable" else "cannot read", result.stderr)
+            for text in ("", "\n", "a b\n", "main\r\n", "main\nother\n"):
+                with self.subTest(text=text):
+                    self.base_file.write_bytes(text.encode("utf-8"))
+                    result = self._run(approve)
+                    self.assertEqual((result.returncode, result.stdout), (2, ""), msg=result.stderr)
+                    self.assertIn("expected one branch name", result.stderr)
+            self.assertFalse(out.exists())
 
     def test_a_failed_write_is_a_hard_failure_not_a_usage_error(self):
         with tempfile.TemporaryDirectory() as tmp:

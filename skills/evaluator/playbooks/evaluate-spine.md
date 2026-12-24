@@ -1,9 +1,9 @@
 # Evaluate spine — shared across all evaluator routes
 
 The pre-merge flow every route runs: identify → health gate → evaluate the diff against the issue on five dimensions →
-verdict → merge strategy → merge-approval gate → merge (or, when `facts.merged_by` is `merger`, the handoff to the merger), a CI run pending at the opening overlapping the evaluation up to
+verdict → merge strategy → merge-approval gate → the handoff to the merger, a CI run pending at the opening overlapping the evaluation up to
 the threads' post, the threads gate and the verdict waiting for its CI join. PR-type differences here are **facts**
-(`pr_type`, `merged_by`, `base_ref`, escalation, `config.merge_policy`), never branches — the post-merge *actions* that differ live
+(`pr_type`, `base_ref`, escalation, `config.merge_policy`), never branches — what differs is the handoff,
 in the routed playbook (`standard.md` / `story.md` / `epic-integration.md`), which reads this spine first, then continues.
 
 All facts named below come from the prep facts block (SKILL.md §1, which also says which facts a later `--refresh` never replaces). All GitHub writes go through
@@ -19,7 +19,7 @@ authored it — if true, the final review posts as `--comment` whatever the verd
 
 `facts.sections` carries the PR body / thread / reviews (spilled to paths when large — read from the
 `*_path`). Each closing issue's `<!-- implementation-plan:v1 -->` plan is `facts.plans[<issue>]` (prep
-fetched it per `closingIssuesReferences`; `body_path` always — the whole plan, its part comments put back
+fetched it per `closingIssuesReferences`, or, with none on a base other than the default branch, where GitHub records none, for the branch's own issue, `facts.review_issue`; `body_path` always — the whole plan, its part comments put back
 ([`../../_shared/plan-parts.md`](../../_shared/plan-parts.md)) — `present: false` when there is none, and
 `ambiguous: true` with no body when the issue carries two — judge adherence without it and say so), with
 any legacy shipped-phase records in `.shipped` (`body_path` when `present`; read for the PR the plan's pointer names) — a pre-4.35.0
@@ -46,7 +46,7 @@ First, on a standard or story PR whose opening prep reads `merge_guard.skip_reas
 and a short `HEALTH_BODY` fragment for the verdict.
 
 **S3.1 Cache hit.** `facts.health_cache.hit` is true iff a `<!-- pr-evaluator-health-cache:v1 -->`
-comment exists whose `SHA:` equals the PR head. On a hit, parse `HEALTH_OK` from the cached comment's
+comment exists whose `SHA:` equals the PR head and, when its `TIER:` is `targeted`, a later approval of that head for the PR's current branch vouches for it: its tests were picked from the diff against one branch (#290). On a hit, parse `HEALTH_OK` from the cached comment's
 first-line state (in `facts.sections` marker path): `true` on "all green ✅" **or** "local-green over
 red CI ⚠️"; `false` on "N failed ❌". Set `HEALTH_BODY` to a re-use line naming the cached
 `<short-sha>` and `TIER:`. Skip to S4. (Rare exception: the user asked for the full suite this run and
@@ -60,13 +60,12 @@ failing check names when red):
 - `pending` → CI is configured and unfinished. On the **opening** prep, overlap the wait with the evaluation per
   [`ci-overlap.md`](../references/ci-overlap.md): start the CI watch as a background command from this main loop (not a
   sub-agent), run S4, S4.5 and S4.6 §1–§4 while it runs, then the **CI join** re-runs prep `--refresh --gated-head
-  <gated head>` and re-reads `facts.ci.class` before S4.6's gate and S5 (its §4). **Writes:** the S4.5 record, the
+  <gated head> --gated-base-file "<facts.carry_forward.base_path>"` and re-reads `facts.ci.class` before S4.6's gate and S5 (its §4). **Writes:** the S4.5 record, the
   design-captures comment and S4.6's `review-post` go early, in that order, so the operator can answer the threads
   while CI runs; the S4-untick waits for the join, a sticky veto written only against a head the run goes on to gate;
   the thread-dismissal record and S5.5's writes stay after the gate (its §5). If `merge_guard.head_moved` is true the
-  head moved during the wait: stop at S7-skip as `head-moved`, no verdict, the evaluation discarded (its §6). If it
-  reads `base-moved` instead, a standard or story PR this session merges (`facts.merged_by` `evaluator`) takes `ci-overlap.md` §4 step 3 (any other PR goes on to its step 4): the old head's conditional scratch
-  inputs and held S4-untick cleared, then the base updated per [`base-update.md`](../references/base-update.md) §1–§3 (a refresh at a head a base update pushed carries `--expect-ci` when the pre-update `facts.ci.class` was not `none`, `base-update.md` §3).
+  head moved during the wait: stop at S7-skip as `head-moved`, no verdict, the evaluation discarded (its §6); if `merge_guard.base_changed` is, stop on the last-check row (its §4 step 2). A
+  `base-moved` there changes nothing (its §4 step 3). (A refresh at a head a base update pushed carries `--expect-ci` when the pre-update `facts.ci.class` was not `none`, [`base-update.md`](../references/base-update.md) §3.)
 
 **S3.3 Local gate config.** `facts.config` carries the gate blocks read from the asserted PR-head
 worktree (`facts.config.source`):
@@ -107,7 +106,7 @@ a local gate ran:
 - Local gate green → CI and local **disagree**. Ask (`header: "CI vs local"`, naming the failing CI
   checks and the green local result): **Trust local gate** (`HEALTH_OK=true`; stamp first-line state
   "local-green over red CI ⚠️" so a re-run re-derives the warning; record the override in the review
-  body; on a PR the merger merges, the card says that the merger merges only on green CI, so this approval comes straight back as `ci-red` unless the check passes first) / **Treat as red** (`HEALTH_OK=false`, "N failed ❌"; the verdict hard-blocks citing the CI
+  body; the card says that the merger merges only on green CI, so this approval comes straight back as `ci-red` unless the check passes first) / **Treat as red** (`HEALTH_OK=false`, "N failed ❌"; the verdict hard-blocks citing the CI
   checks).
 
 Compose the comment body **byte-for-byte** per
@@ -116,13 +115,13 @@ Compose the comment body **byte-for-byte** per
 `facts.sections`):
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py comment <owner/repo> pr <PR> \
-  "<facts.scratch>/health-cache.md" [--delete-marker-id <stale-cache-comment-id>]
+  "<facts.scratch>/health-cache.md" [--delete-marker-id <the existing cache comment's id, same SHA included>]
 ```
 Don't post a cache comment on the S3.3-skip path. Capture the returned URL for `HEALTH_BODY`.
 
 ## S4 — Evaluate the diff against the issue (five dimensions)
 
-For each closing issue, judge these before drafting the verdict — under `facts.carry_forward.holds` all five, S4-untick and the catalogue confirm are carried from the recorded head instead ([`base-update.md`](../references/base-update.md) §4). Bound every doc/diff read to targeted slices (never the whole diff). Read grounding docs from the **workspace** (the PR head checkout prep ensured), so a PR that legitimately edits a doc is judged against its own post-edit copy.
+For each closing issue (with none recorded, the issue `facts.plans` holds, for items 3 and 5 whatever the `Issue link` answer), judge these before drafting the verdict — under `facts.carry_forward.holds` all five, S4-untick and the catalogue confirm are carried from the recorded head instead ([`base-update.md`](../references/base-update.md) §4). Bound every doc/diff read to targeted slices (never the whole diff). Read grounding docs from the **workspace** (the PR head checkout prep ensured), so a PR that legitimately edits a doc is judged against its own post-edit copy.
 
 1. **Scope.** Does the diff change what the issue asked, and only that? Drive-by edits are a flag;
    small incidental fixes are fine when the PR body calls them out.
@@ -146,7 +145,7 @@ For each closing issue, judge these before drafting the verdict — under `facts
    In both paths the **bullet text is the requirement**; annotations are attribution metadata. Never
    synthesize annotations from `## Phase tracker` + `closes-dod` — that would create a parallel
    projection authority and break the resolver/evaluator boundary.
-3. **Native `blocked by` holds the merge.** `facts.blocked_by[<issue>]` lists native blockers (empty
+3. **Native `blocked by` holds the merge.** `facts.blocked_by[<issue>]`, the branch's own issue included when no closing issue is recorded, lists native blockers (empty
    when none or `deps_available` false; prep also raised an `attention` line for open blockers). Any
    **open** blocker → the PR **must not merge**: soft-reject (`--comment`) citing the open blocker
    `#N` and that the in-scope work it gates can't be verified until the question is answered. An issue's
@@ -177,7 +176,7 @@ For each closing issue, judge these before drafting the verdict — under `facts
    plan's `## Deviations`, not a `## Plan override` in the PR body) → soft-reject, quoting the decision
    and diverging diff. A finer deviation you would otherwise pass goes in S4.6's `plan-threads.txt` (a plan thread where `flags` keeps the `plan` kind, else named in this dimension's assessment — `../references/review-threads.md` §2), unless it is one the operator already decided on a resolver card: an entry of `facts.decided_deviations` you match it to gets no thread and is listed in the review body, only when `facts.decided_deviations.trusted` holds (`../../_shared/review-threads.md` §12). No plan → note "adherence not evaluated," don't hard-block.
 
-**Story / epic context** (facts, not branches — the routed playbook handles the post-merge side): a
+**Story / epic context** (facts, not branches): a
 story PR's base must be `epic/<N>-<slug>` and its body must carry the integration-branch caveat; an
 epic-integration PR's base must be `main`, head `epic/<N>-<slug>`, body carrying `Fixes #<epic>`. Flag
 a missing caveat/`Fixes`. `facts.pr_type` and `facts.pr.baseRefName`/`headRefName` supply these.
@@ -220,7 +219,7 @@ finding (S4.5), as APPROVE counts it, unless its dismiss proposal waits on its t
 convention; `--request-changes` only on explicit user ask). When `HEALTH_OK == null` (skipped), proceed with the
 dimension-only verdict and carry `HEALTH_BODY` verbatim at the top of the review body.
 
-The verdict record waits for S5.5 and S6: S6's last step writes or voids it. Compose the review body: `HEALTH_BODY`, the dimension-by-dimension assessment, then the `## DoD verification`
+The verdict record waits: an APPROVE writes it only at S7-queued, after any card and the last refresh, because it is what queues the PR; a COMMENT voids a counted one before its review posts. Compose the review body: `HEALTH_BODY`, the dimension-by-dimension assessment, then the `## DoD verification`
 and `## Security review` fragments when [`review-comment.md`](../references/review-comment.md) includes them.
 
 **Other gates** in this dimension (ask only when genuine): unresolved `/code-review` issues (`header: "Open
@@ -233,14 +232,14 @@ evidently met by the accumulated diff (surface before approval).
 When `facts.polish` carries an `open` (or, where a card asks, `unasked`), unfixed `apply`, `file`, or `premise false` `drop` entry, or, at `resolver+backstop`, an `auto:` `drop` (the resolver's unfixed polish
 — [`../../_shared/polish-ledger.md`](../../_shared/polish-ledger.md)), adjudicate it per
 [`../references/polish-adjudication.md`](../references/polish-adjudication.md) **before S7's post timing** (under `facts.carry_forward.holds` its decided entries are carried, never put to the card again — [`base-update.md`](../references/base-update.md) §4) — under `auto` an
-APPROVE posts at once, and the merge follows with no further question. This is the backstop: the resolver's finalisation already decided every entry its final pass left — taking its own proposals unasked (`auto:`), asking only about a re-plan — and a decided entry is not re-asked
+APPROVE posts at once, and nothing asks about the ledger again before the merge. This is the backstop: the resolver's finalisation already decided every entry its final pass left — taking its own proposals unasked (`auto:`), asking only about a re-plan — and a decided entry is not re-asked
 unless it is an unfixed `apply`, a `premise false` drop whose claim holds at head, or, at `resolver+backstop`, an `auto:` drop the re-check disputes (`drop disputed`). All of that, this trigger included, needs `facts.polish.dispositions_trusted`; false, every entry and
 `unparsed` line is `open` (`polish-ledger.md`). Which entries the trigger and the re-check take follow `facts.rigor.steps.polish_card` (the reference's "Which entries, by `polish_card`": this backstop is its `full` value; an inherited `unasked` entry counts as `open` wherever a card asks, and an unfixed `apply` reaches the card at every value). Re-check each entry's claim at head and propose `apply` / re-plan / `file` /
 `drop` with a reason. The operator decides **every** entry this step takes under `facts.rigor.steps.polish_card`, and under `none` only an unfixed `apply`, on any verdict and under either policy — the reference's digest
 and `Polish` card, per the shared triage, asked before the S7-gate card, which never carries the ledger. An answer that
 applies an entry makes the verdict COMMENT, routed to the resolver (`#<issue>`) or — on a re-plan, or when applying it changes
 the plan — `planner revise`. Write the final dispositions once, restaged from the body last written (S4.5's record, or S4.6's dismissal record when one followed; after a CI join, as its refresh read it — `ci-overlap.md` §5) — after any answer,
-before the verdict review posts — with `gh_persist.py edit-pr-body`; `file` entries are filed after the merge by whichever skill `facts.merged_by` names: the playbook's residual step, or the merger. **`To file:` lines** (`facts.merged_by` `merger`, on a verdict still APPROVE once this step's answers are in): this session ends before the merge, so the same write also records in the body's `## Follow-ups` one `- To file: <type> — <item>` line per residual non-blocking finding this run surfaced, and per `Note:` line that warrants an issue, that nothing filed and no `To file:` line already records, in whatever words ([`../../_shared/follow-ups-section.md`](../../_shared/follow-ups-section.md)); a `## Polish` `file` entry gets none, since the merger reads the ledger. It runs with no ledger too, and re-checks the `To file:` lines an earlier approval left — each kept, or removed when it no longer holds at head or a `Filed:` line covers it (under `facts.carry_forward.holds` they stand as they are). Nothing to record or remove → no write.
+before the verdict review posts — with `gh_persist.py edit-pr-body`; `file` entries are filed after the merge, by the merger. **`To file:` lines** (on a verdict still APPROVE once this step's answers are in): this session ends before the merge, so the same write also records in the body's `## Follow-ups` one `- To file: <type> — <item>` line per residual non-blocking finding this run surfaced, and per `Note:` line that warrants an issue, that nothing filed and no `To file:` line already records, in whatever words ([`../../_shared/follow-ups-section.md`](../../_shared/follow-ups-section.md)); a `## Polish` `file` entry gets none, since the merger reads the ledger. It runs with no ledger too, and re-checks the `To file:` lines an earlier approval left — each kept, or removed when it no longer holds at head or a `Filed:` line covers it (under `facts.carry_forward.holds` they stand as they are). Nothing to record or remove → no write.
 
 ## S6 — Merge strategy
 
@@ -270,20 +269,23 @@ bug) before appending `(#<PR>)`. Body = the PR body's `## Summary` (or first par
 **Merge-readiness flags** — surface these **alongside** the verdict, never let them block approval
 (code merit and merge-readiness are orthogonal; the verdict never consults `merge_guard`). From
 `facts.merge_guard` / `pr.mergeStateStatus` / `reviewDecision` (also raised in `attention`):
-`merge_guard.base_moved` → "the base moved — a PR this session merges brings it in itself at the next check point ([`base-update.md`](../references/base-update.md) §1), a standard PR the merger merges leaves it to the merger, and an epic-integration PR skips as `base-moved` until the branch is
-updated and re-gated"; `DIRTY` → "conflicts — resolve before merging" (on a PR the merger merges, S7 stops on it before the approval); `BLOCKED` → "merge blocked by branch protection";
-`REVIEW_REQUIRED` owed to another reviewer → "approval will post, but merge may be gated." `CHANGES_REQUESTED` on a PR the merger merges → "a person asked for changes: the merger will not merge until they approve or their review is dismissed." **The verdict record.** Once S5.5's answers have settled the verdict and S6 has decided the merge (after any confirmation S6 asked), and before S7's post timing — or, on a PR the merger merges, at S7-queued, since a record is what queues the PR — an APPROVE writes the `<!-- evaluator-verdict:v1 -->` verdict record, which records S6's strategy, subject and body, and a COMMENT voids a counted one ([`base-update.md`](../references/base-update.md) §5). This runs on every verdict; a COMMENT's void needs no strategy.
+`merge_guard.base_moved` → "the base moved — the merger brings it in ([`base-update.md`](../references/base-update.md) §1), save on an epic-integration PR, or one whose record would hold `Inputs: none`, which S7 stops as `base-moved`";
+`DIRTY` → "conflicts — resolve before merging" (S7 stops on it before the approval); `BLOCKED` → "blocked by branch protection: the merger sends the PR back until that clears";
+`REVIEW_REQUIRED` owed to another reviewer → "approval will post, but merge may be gated." `CHANGES_REQUESTED` → "a person asked for changes: the merger will not merge until they approve or their review is dismissed." **The verdict record.** Once S5.5's answers have settled the verdict and S6 has decided the merge (after any confirmation S6 asked), an APPROVE writes the `<!-- evaluator-verdict:v1 -->` verdict record, which holds S6's strategy, subject and body, at S7-queued and just before its review posts, since a record is what queues the PR; a COMMENT voids a counted one ([`base-update.md`](../references/base-update.md) §5). This runs on every verdict; a COMMENT's void needs no strategy.
 
-## S7 — Merge-approval gate and merge
+## S7 — Merge-approval gate and the handoff to the merger
+
+**This session merges nothing** (#287, #290), whatever branch the PR is into: an approval ends at the posted verdict, **S7-queued**, and
+the merger merges it. S7-skip runs only for a stop found before the approval is written.
 
 **Resolve the policy.** `facts.config.merge_policy` is a per-PR-type `ask | auto` (default `ask` when
 absent or a type is omitted; prep already forces `epic-integration → ask`), and `facts.config.sensitive_paths.forced_ask`
 (a declared sensitive path, the declaration itself, the `<!-- ctrl-freaq-rigor -->` block or the `<!-- ui-prototype -->` block (#241) changed, or that read failed) makes it `ask`
-whatever the type's entry says; on a PR the merger merges, so does a `facts.pr.reviewDecision` of `CHANGES_REQUESTED`, which the merger never merges over. A COMMENT verdict never reaches a merge — it short-circuits to the soft-reject post below. **Who merges** is `facts.merged_by`. `evaluator`: S7 runs whole. `merger` (a base that is the default branch): this session merges nothing and ends at the posted verdict, **S7-queued**; S7-merge does not run, and S7-skip only for a stop found before the approval is written.
+whatever the type's entry says; so does a `facts.pr.reviewDecision` of `CHANGES_REQUESTED`, which the merger never merges over. It decides only whether the approval waits on the operator. A COMMENT verdict never reaches it — it short-circuits to the soft-reject post below.
 
 **Post timing.** Show the user the verdict + merge plan first, written per [`voice.md`](../../_shared/voice.md) (read it first if it is not already in context).
 - Verdict COMMENT → post the review now (S7-post) and take the soft-reject path.
-- Verdict APPROVE **and** policy `auto` for this type → post the approval now (S7-post), then S7-merge; on a PR the merger merges, S7-queued, which posts it.
+- Verdict APPROVE **and** policy `auto` for this type → S7-queued, which posts the approval.
 - Verdict APPROVE **and** policy `ask` → **defer** the post to the gate below (the review must reflect
   the operator's call, not a pre-emptive automated one). Stage the review body to `<facts.scratch>/review.md` now.
 
@@ -299,66 +301,39 @@ flip the PR back to draft so the resolver re-enters cleanly:
 gh pr ready <PR> --repo <owner/repo> --undo
 ```
 (best-effort — if it fails because the PR was already draft, log and continue; the handoff carries
-canonical state). The self-approval downgrade is the exception: it stays ready for manual merge.
+canonical state). The self-approval downgrade is the exception: it stays ready, since the merger's queue leaves a draft out.
 
-**S7-gate** (the deferred APPROVE-under-`ask` / epic-integration path — the operator decision gate; for a PR the merger merges, the only question asked about this PR's approval, #287):
-1. **Refresh** first (`prep_evaluator.py --refresh --gated-head <gated head> …`) so you act on current truth — the operator may have approved/commented/merged/closed on GitHub mid-run. **On a PR the merger merges**, S7-queued's stops 1–5 apply here first, in that order and by the same routes, before anyone is asked. Past them, a `base-moved` on one the merger merges goes on to the card, since the merger brings the base in. **On a PR this session merges**: `target.state` `merged`/`closed` → stop and treat as "merge did not run" (externally resolved); let the handoff carry it. `merge_guard.skip_reason` set → S7-skip now, with no card and no review post (no merge can follow, so the card would decide nothing; for `head-moved` a posted APPROVE would also attach to a head nobody gated) — except `base-moved`, which updates the base per [`base-update.md`](../references/base-update.md) §1–§3 and goes on from S3 at the new head, this card asked again there. **The card's default:** a human `CHANGES_REQUESTED` at head (on a PR the merger merges, any `facts.pr.reviewDecision` `CHANGES_REQUESTED`) → **Needs Revision**; else a human `APPROVED` at head → **Approve**.
+**S7-gate** (the deferred APPROVE-under-`ask` / epic-integration path — the operator decision gate, and the only question asked about this PR's approval, #287):
+1. **Refresh** first (`prep_evaluator.py --refresh --gated-head <gated head> --gated-base-file "<facts.carry_forward.base_path>" …`) so you act on current truth — the operator may have approved/commented/merged/closed on GitHub mid-run. S7-queued's stops 1–5 apply here first, in that order and by the same routes, before anyone is asked. Past them, a `base-moved` goes on to the card, since the merger brings the base in. **The card's default:** any `facts.pr.reviewDecision` `CHANGES_REQUESTED` → **Needs Revision**; else a human `APPROVED` at head → **Approve**.
 2. **Ask** (`header: "Approve PR"`): the `question` names the PR and its `url`, a one-line verdict + strategy
    recap, and — when the opening prep's `forced_ask` (a refresh carries no `config`) — each of its `matches`
-   pairs (or its `error`). Fixed option set: **Approve** (one, on the epic-integration PR too: the merger's own card asks how that one merges); **Needs Revision**; **Reject**. When the merger merges this PR, the brief says that **Approve** queues it and `/ctrl-freaq:merger` merges it, with no question of its own about a standard PR. When `facts.pr.reviewDecision` is `CHANGES_REQUESTED`, it also says who asked for changes (when the conversation shows it) and that an **Approve** cannot merge yet: the merger sends the PR back until that person approves or their review is dismissed. This account's own request is the exception, since the approving review replaces it. A default step 1 set, else the run's verdict, is the card's recommendation: that option goes first, marked per [`../../_shared/asking-the-user.md`](../../_shared/asking-the-user.md) "Honest options", the rest in this order. The tool's "Other"
-   covers "approve but merge manually later" (on a PR the merger merges, an **Approve**: nothing merges until the operator starts the merger). The operator's decision is authoritative and may override the verdict. The polish ledger is already decided (S5.5); the card does not re-ask it.
-3. **Post the review as the operator's decision** — the deferred S7-post (on an **Approve** of a PR the merger merges, S7-queued makes it, after its refresh and the record), with an operator-attribution
+   pairs (or its `error`). Fixed option set: **Approve** (one, on the epic-integration PR too: the merger's own card asks how that one merges); **Needs Revision**; **Reject**. The brief says that **Approve** queues the PR and `/ctrl-freaq:merger` merges it, asking nothing more about a standard or a story PR than its one card for the whole queue. When `facts.pr.reviewDecision` is `CHANGES_REQUESTED`, it also says who asked for changes (when the conversation shows it) and that an **Approve** cannot merge yet: the merger sends the PR back until that person approves or their review is dismissed. This account's own request is the exception, since the approving review replaces it. A default step 1 set, else the run's verdict, is the card's recommendation: that option goes first, marked per [`../../_shared/asking-the-user.md`](../../_shared/asking-the-user.md) "Honest options", the rest in this order. The tool's "Other"
+   covers "approve but merge later", which is an **Approve**: nothing merges until the operator starts the merger. The operator's decision is authoritative and may override the verdict. The polish ledger is already decided (S5.5); the card does not re-ask it.
+3. **Post the review as the operator's decision** — the deferred S7-post (on an **Approve**, S7-queued makes it, after its refresh and the record), with an operator-attribution
    header prepended per [`../references/review-comment.md`](../references/review-comment.md) (mirrors
    the `operator action <ISO-date>` form). Post with `--review-action approve` on Approve (or `comment`
    when self-authored), `comment` on Needs Revision / Reject.
-4. **Route:** `facts.merged_by` `merger` and an Approve → S7-queued. Else Approve, or the "Other" deferred-merge → S7-merge, whose pre-check refresh owns the guard and
-   DIRTY/BLOCKED — a fresh `merge_guard.skip_reason` outranks `deferred`, so a head or base that moved
-   while the card was open is named, never `deferred`. Needs Revision / Reject → void the verdict record ([`base-update.md`](../references/base-update.md) §5), flip to draft
-   (`gh pr ready <PR> --undo`) and take the soft-reject path (no merge; review already posted as `comment` in step 3).
+4. **Route:** Approve → S7-queued. Needs Revision / Reject → void the verdict record ([`base-update.md`](../references/base-update.md) §5), flip to draft
+   (`gh pr ready <PR> --undo`) and take the soft-reject path (review already posted as `comment` in step 3).
 
-**S7-queued** (APPROVE, `facts.merged_by` `merger`), under either policy. Refresh first (`--refresh --gated-head <gated head>`), since the card may have waited for hours and nothing after this step looks again. Then take the first of these that holds, even over an **Approve** just given. Stops 1–5 leave no new record and no review, so the handoff carries `review: not run` and names an **Approve** it did not act on; stops 1, 3 and 5 carry `merge: not run` and go back to the evaluator (the last-check row).
+**S7-queued** (APPROVE), under either policy. Refresh first (`--refresh --gated-head <gated head> --gated-base-file "<facts.carry_forward.base_path>"`), since the card may have waited for hours and nothing after this step looks again. Then take the first of these that holds, even over an **Approve** just given. Stops 1–5 leave no new record and no review, so the handoff carries `review: not run` and names an **Approve** it did not act on; stops 1, 3 and 5 carry `merge: not run` and go back to the evaluator (the last-check row).
 1. **Unread:** a refresh that failed is a stop, never an approval.
 2. **Not open:** a `state` that isn't `open` was merged or closed on GitHub: "merge did not run" (the merged-or-closed row).
-3. **Draft:** `facts.pr.isDraft` true — someone turned the PR back to draft during the run, and the merger's queue leaves a draft out. Evaluate it again once it is ready.
-4. **What the merger could only send back** → S7-skip: `head-moved`; on the epic-integration PR `base-moved` or `mergeStateStatus` `DIRTY`; on a standard PR `DIRTY`, or a `base-moved` when its record would hold `Inputs: none` ([`base-update.md`](../references/base-update.md) §5), which no base update can carry. Any other `base-moved` on a standard PR stops nothing.
+3. **Draft, or pointed at another branch:** `facts.pr.isDraft` true — someone turned the PR back to draft during the run, and the merger's queue leaves a draft out. Evaluate it again once it is ready. Or `merge_guard.base_changed` true (#290) — the PR is into another branch than the one this run judged it for, so its diff is no longer the one that was judged.
+4. **What the merger could only send back** → S7-skip: `head-moved`; on the epic-integration PR `base-moved` or `mergeStateStatus` `DIRTY`; on a standard or story PR `DIRTY`, or a `base-moved` when its record would hold `Inputs: none` ([`base-update.md`](../references/base-update.md) §5), which no base update can carry. Any other `base-moved` on a standard or story PR stops nothing.
 5. **Unsettled evidence:** a thread-cited `dismissed` security entry whose `thread.confirmed` is not `true` (name it), or a `/code-review` run that found issues (S2's signal) in the refreshed conversation and that this session has not judged, since the merger counts only one newer than the record.
 6. **A request for changes nobody was asked about:** `facts.pr.reviewDecision` `CHANGES_REQUESTED` that no card of this run showed → S7-gate, which asks under either policy. One the operator already approved over stops nothing; the handoff names it.
 7. **None of these:** the approval stands. Then write the verdict record ([`base-update.md`](../references/base-update.md) §5), then S7-post, and this session is done: no merge, no post-merge action, no cleanup. The handoff offers `/ctrl-freaq:merger #<PR>` with `merge: queued`. An APPROVE with no verdict record — one no comment can hold, or whose post failed twice ([`base-update.md`](../references/base-update.md) §5) — is not queued: `merge: skipped (no-record)`, back to the evaluator.
 
-**S7-merge** (APPROVE, `facts.merged_by` `evaluator`). The **gated head** is the opening prep's `pr.headRefOid` — what the worktree was asserted
-at and the health gate keyed on; after a base update, the full prep's at the new head ([`base-update.md`](../references/base-update.md) §3). Immediately before merging — on the `ask` path too, since the operator may have sat
-on the card — run `--refresh --gated-head <gated head>`. Stop if `state` isn't `open` or a refreshed thread-cited
-`dismissed` entry's `thread.confirmed` is not `true` (name it); a `base-moved` on a standard or story PR updates the base and goes on from S3 at the new head, never merging in this pass ([`base-update.md`](../references/base-update.md) §1–§3); go to S7-skip if `merge_guard.skip_reason` is set,
-`mergeStateStatus` is DIRTY/BLOCKED, or the operator deferred the merge; a refresh that failed is a stop, never a
-merge. Print the command so it's visible in the transcript, then run it. This is the merge executor — there is no
-`gh_persist.py` merge op, so the merge runs as a direct `gh pr merge`, pinned so GitHub refuses any head but the gated one. The squash subject comes from the file S6 wrote — never typed on the line, since the PR title it is built from is anyone's text:
-```bash
-# squash:
-gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <gated head> \
-  --subject "$(cat "<facts.scratch>/squash-subject.txt")" --body-file "<facts.scratch>/squash-body.md" [--delete-branch]
-# merge commit (S6's fallback where the repo allows no squash):
-gh pr merge <PR> --repo <owner/repo> --merge --match-head-commit <gated head> [--delete-branch]
-```
-Append `--delete-branch` only when `facts.merge_config.delete_branch_on_merge` is false. Never
-`--auto` (repo `allow_auto_merge` is false). On non-zero exit, refresh with `--gated-head`:
-`merge_guard.head_moved` → S7-skip as `head-moved`; otherwise surface the `gh` output and stop — do
-**not** proceed to the routed playbook's post-merge actions or cleanup. (The worktree is retained on
-every exit under v3 — success included; what a failed merge preserves is the *retry*, not the tree.)
-
-**S7-skip** (no merge — after an APPROVE verdict, or at S3.2's CI join before any verdict; a skip from S3.2's CI join, S7-gate
-step 1 or S7-queued comes before any verdict review, so it carries `review: not run`; a join skip follows the overlap's threads review, which
-`review:` does not record). The reason is the first that holds, in this order — a guard reason
-always outranks the rest: `merge_guard.skip_reason` (`head-moved`, then `base-moved` — passed over on a standard PR the merger merges unless its record would hold `Inputs: none`), `DIRTY`
-(conflicts), `BLOCKED` (branch protection), operator-`deferred`. `BLOCKED` / `deferred`: print the
-recommended `gh pr merge` — pinned with `--match-head-commit <gated head>` — for the user to run after
-clearing the blocker. `DIRTY` / `head-moved` / `base-moved`: print **no** `gh pr merge` — an approval
-covers one commit, and the branch or worktree must carry a new head that a fresh session re-gates (the
-route the routed playbook names for that reason). Name the reason, then stop — on a standard or story PR `base-moved` reaches here only in [`base-update.md`](../references/base-update.md) §2's four cases or by S7's `Inputs: none` stop (S7-queued's stop 4), and `BLOCKED` / `deferred` never on a PR the merger merges. Do **not** run the post-merge actions or
-cleanup — the worktree stays for the retry.
+**S7-skip** (a stop before the approval — at S3's opening base update or S3.2's CI join before any verdict, or at S7-gate
+step 1 or S7-queued after one; always `review: not run`; a join skip follows the overlap's threads review, which
+`review:` does not record). The reason is the first that holds, in this order: `merge_guard.skip_reason` (`head-moved`, then
+`base-moved`, passed over on a standard or story PR but for the cases this paragraph ends with), then `DIRTY`
+(conflicts). An approval covers one commit, so the branch or worktree must carry a new head that a fresh session
+re-gates (the route the routed playbook names for that reason): print no merge command. Name the reason, then stop. On a
+standard or story PR `base-moved` reaches here only in [`base-update.md`](../references/base-update.md) §2's three cases or by stop 4's `Inputs: none`.
 
 ## Return to the routed playbook
 
-After the merge runs (S7-merge), continue in the routed playbook (`standard.md` / `story.md` /
-`epic-integration.md`) for its post-merge actions. On any **no-merge** exit (COMMENT soft-reject,
-S7-queued, S7-skip, operator Needs-Revision / Reject, externally-resolved), skip straight to the routed
-playbook's handoff — the post-merge actions and cleanup do not run.
+On every exit, continue in the routed playbook (`standard.md` / `story.md` / `epic-integration.md`) for its handoff. No
+route has a post-merge action.

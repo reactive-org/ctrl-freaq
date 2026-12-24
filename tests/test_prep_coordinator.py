@@ -368,6 +368,41 @@ class StoryStageTests(unittest.TestCase):
             self.assertNotIn("gate", facts)
             self.assertNotIn("refusal", facts)
 
+    def test_every_approved_story_names_the_epics_branch_as_one_start(self):
+        """#290: one merger holds the branch's one lock, so an epic run's approved stories share one command, whether
+        or not a base moved; an unapproved one keeps its own evaluator."""
+        branch = EPIC_WT["branch"]
+        pr = {"draft": False, "merged": False, "approved": True, "base": branch}
+        units = {152: _unit(152, worktree=_wt("152-a"), pr=dict(pr, number=162)),
+                 153: _unit(153, worktree=_wt("153-b"), pr=dict(pr, number=163, base_moved=True)),
+                 154: _unit(154, worktree=_wt("154-c"), pr=dict(pr, number=164, approved=False)),
+                 155: _unit(155, pr=dict(pr, number=165))}
+        stories = [{"number": n, "closed": False, "worktree": u["worktree"]} for n, u in units.items()]
+        _state, stages = self._stages(stories, {n: _record(u) for n, u in units.items()})
+        for number in (152, 153):
+            self._assert(stages[number], pc.STAGE_PR_READY, pc.NEXT_SESSION, skill="merger",
+                         command="/ctrl-freaq:merger epic/150-inbox", folder=ROOT)
+        self._assert(stages[154], pc.STAGE_PR_READY, pc.NEXT_SESSION, command="/ctrl-freaq:evaluator #164")
+        # The merger opens no worktree: that comes first, and `pr.approved` says which start follows it.
+        self._assert(stages[155], pc.STAGE_NEEDS_WORKSPACE, pc.NEXT_OPEN, issue=155)
+        self.assertEqual({n: s["pr"]["approved"] for n, s in stages.items()},
+                         {152: True, 153: True, 154: False, 155: True})
+        # A run on the story itself merges that story's PR and no other.
+        parent = {"number": 150, "branch": branch, "worktree": EPIC_WT, "behind": False}
+        self.assertEqual(pc.derive_stage(_standalone(units[152], type_="story", parent=parent))["next"]["command"],
+                         "/ctrl-freaq:merger #162")
+
+    def test_an_approved_story_the_branch_form_cannot_merge_names_its_pr(self):
+        """A PR into another branch is never in the epic branch's queue, and the merger refuses an unsafe name."""
+        for base, branch in (("main", EPIC_WT["branch"]), ("epic/150-$(x)", "epic/150-$(x)"), ("epic/150-inbox", None)):
+            with self.subTest(base=base, branch=branch):
+                pr = {"number": 162, "draft": False, "merged": False, "approved": True, "base": base}
+                unit = _unit(152, worktree=_wt("152-a"), pr=pr)
+                _state, stages = self._stages([{"number": 152, "closed": False, "worktree": unit["worktree"]}],
+                                              {152: _record(unit)}, branch=branch)
+                self._assert(stages[152], pc.STAGE_PR_READY, pc.NEXT_SESSION, command="/ctrl-freaq:merger #162",
+                             folder=ROOT)
+
     def test_a_gated_story_carries_the_units_gate(self):
         gate = {"reason": "open-pr-other-active", "header": "PR", "options": [], "prior_pr": {"number": 9}}
         unit = _unit(152, gate=gate)
@@ -461,15 +496,15 @@ class StoryStageTests(unittest.TestCase):
                                  (expected["stage"], expected["next"]), number)
 
     def test_each_entry_carries_its_pr_or_none(self):
-        """#116's board keys: an open story read with a PR carries `{number, url, draft}` from its
+        """#116's board keys: an open story read with a PR carries `{number, url, draft, approved}` from its
         unit (the `_mixed_epic` units carry no url); every other entry carries `None`."""
         stories, records = self._mixed_epic()
         _state, stages = self._stages(stories, records)
         self.assertEqual({n: f["pr"] for n, f in stages.items()},
                          {151: None, 155: None, 152: None, 153: None, 157: None, 158: None, 159: None,
-                          154: {"number": 164, "url": None, "draft": False},
-                          160: {"number": 170, "url": None, "draft": False},
-                          156: {"number": 166, "url": None, "draft": False}})
+                          154: {"number": 164, "url": None, "draft": False, "approved": False},
+                          160: {"number": 170, "url": None, "draft": False, "approved": False},
+                          156: {"number": 166, "url": None, "draft": False, "approved": False}})
 
     def test_a_base_moved_entry_is_the_evaluators(self):
         stories, records = self._mixed_epic()
@@ -522,20 +557,20 @@ class BuildUnitBaseMovedTests(unittest.TestCase):
         self.assertNotIn("base_moved", self._unit("abc", contains=False, draft=True))
 
 
-def _verdict(verdict="APPROVE", login="alice", **kw):
+def _verdict(verdict="APPROVE", login="alice", base="main", **kw):
     """A PR comment holding a verdict record, as `gh pr view` returns it."""
     if verdict == "APPROVE" and not kw:
         kw = {"approved_at": "2026-12-20T01:02:03Z", "merge": {"strategy": "merge", "subject": None, "body": None}}
     return {"id": "IC_1", "url": "https://github.com/octo/widgets/pull/160#issuecomment-501",
             "author": {"login": login}, "authorAssociation": "OWNER", "createdAt": "2026-12-20T01:02:04Z",
             "includesCreatedEdit": False,
-            "body": pc.carry_forward.render_record("a" * 40, verdict, "full", False, "none", **kw)}
+            "body": pc.carry_forward.render_record("a" * 40, verdict, "full", False, "none", base=base, **kw)}
 
 
 class BuildUnitApprovedTests(unittest.TestCase):
-    """#287: `pr.approved` — the counted APPROVE the merger's queue reads, on a ready PR into the default branch."""
+    """#287: `pr.approved` — the counted APPROVE the merger's queue reads, on a ready PR into any branch (#290)."""
 
-    def _unit(self, comments, base="main", draft=False, worktree=True, pr_decision=None, default=("main", None)):
+    def _unit(self, comments, base="main", draft=False, worktree=True, pr_decision=None):
         fact = {"number": 160, "isDraft": draft, "headRefName": "152-date", "url": "u"}
         calls = self.calls = []
 
@@ -549,10 +584,6 @@ class BuildUnitApprovedTests(unittest.TestCase):
             def pr_facts(self, number):
                 calls.append(number)
                 return (None, pr_decision) if pr_decision else ({"thread": comments, "baseRefName": base}, None)
-
-            def default_branch(self):
-                calls.append("default")
-                return default
         with mock.patch.object(pc.branching, "partition_prs_for_issue", return_value=([fact], [])), \
                 mock.patch.object(pc.branching, "classify_prior_pr_row", return_value=("open-pr-yours", fact)), \
                 mock.patch.object(pc, "_worktree_for", return_value=_wt("152-date") if worktree else None):
@@ -563,20 +594,21 @@ class BuildUnitApprovedTests(unittest.TestCase):
         self.assertIsNone(decision)
         return unit["pr"]["approved"]
 
-    def test_a_counted_approval_into_the_default_branch_is_approved(self):
+    def test_a_counted_approval_is_approved_whatever_the_branch(self):
         self.assertIs(self._approved([_verdict()]), True)
         self.assertIs(self._approved([_verdict()], worktree=False), True)  # the folded open names its start
-
-    def test_a_story_pr_carrying_an_approval_is_not(self):
-        self.assertIs(self._approved([_verdict()], base="epic/150-inbox"), False)
+        for base in ("epic/150-inbox", "release/2"):
+            self.assertIs(self._approved([_verdict(base=base)], base=base), True, base)
+            unit, _decision = self._unit([_verdict(base=base)], base=base)
+            self.assertEqual(unit["pr"]["base"], base)  # which merger command can merge it (#290)
 
     def test_nothing_the_merger_would_not_queue_is_approved(self):
         cases = {"no record": [], "a voided one": [_verdict("COMMENT")], "another account's": [_verdict(login="bob")],
-                 "one from before #286": [_verdict(approved_at=None)]}
+                 "one from before #286": [_verdict(approved_at=None)],
+                 "one for another branch": [_verdict(base="epic/150-inbox")], "one that names none": [_verdict(base=None)]}
         for name, comments in cases.items():
             with self.subTest(name):
                 self.assertIs(self._approved(comments), False)
-                self.assertEqual(self.calls, [160], "the default branch is read only for an approval")
 
     def test_a_draft_reads_no_approval(self):
         unit, _decision = self._unit([_verdict()], draft=True)
@@ -586,7 +618,6 @@ class BuildUnitApprovedTests(unittest.TestCase):
     def test_a_reads_decision_is_passed_through(self):
         auth = {"code": "AUTH_REQUIRED"}
         self.assertEqual(self._unit([], pr_decision=auth), (None, auth))
-        self.assertEqual(self._unit([_verdict()], default=(None, auth)), (None, auth))
 
 
 class BuildUnitResearchTrustTests(unittest.TestCase):
@@ -690,13 +721,22 @@ class GatherStateDeliveryLogTrustTests(unittest.TestCase):
 
 
 class _StubGatherer:
-    def __init__(self, decisions):
+    def __init__(self, decisions, bases=None, closed=None):
         self.root = ROOT
+        self.bases = bases or {}  # a PR's base branch, the epic's by default
+        self.closed = closed or {}
         self.decisions = decisions
         self.notices = []
 
     def _memo(self, _key, fetch):
         return fetch()
+
+    def pr_facts(self, number):
+        return {"baseRefName": self.bases.get(number, "epic/150-inbox")}, None
+
+    def closed_prs(self, number, fatal=True):
+        assert not fatal, "an attention line never stops the run"
+        return self.closed.get(number, []), None
 
     def issue(self, number):
         number = int(number)
@@ -715,7 +755,7 @@ class GatherStoryUnitsTests(unittest.TestCase):
                {"number": 152, "title": "b", "closed": False, "worktree": None},
                {"number": 153, "title": "c", "closed": False, "worktree": None}]
 
-    def _gather(self, decisions=None, refused=(), units=None):
+    def _gather(self, decisions=None, refused=(), units=None, bases=None):
         refusals = {n: {"reason": pc.REFUSAL_OQ_BLOCKED, "issue": n, "context": {}} for n in refused}
         units = units or {}
         patches = [
@@ -732,7 +772,7 @@ class GatherStoryUnitsTests(unittest.TestCase):
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
-        return pc.gather_state(_StubGatherer(decisions or {}), 150)
+        return pc.gather_state(_StubGatherer(decisions or {}, bases), 150)
 
     def test_a_storys_decision_gates_only_its_entry(self):
         decision = {"code": "MARKER_AMBIGUOUS", "summary": "dup", "context": {}, "options": []}
@@ -756,8 +796,64 @@ class GatherStoryUnitsTests(unittest.TestCase):
     def test_an_open_story_whose_pr_merged_says_so_with_no_focus(self):
         merged = _unit(153, pr={"number": 163, "draft": False, "merged": True})
         state, _err = self._gather(units={153: merged})
-        self.assertIn("PR #163 merged but #153 is still open — close the issue (the evaluator normally does)",
+        # #290: closing it by hand alone would leave the stories behind it held, since no record releases them.
+        self.assertIn("PR #163 merged but #153 is still open — /ctrl-freaq:merger #163 finishes it: it records the story "
+                      "in the epic's delivery log, then closes it. Do both by hand only when that run's summary says the "
+                      "PR's author is not trusted; closing it alone leaves the stories that wait for it held",
                       state["attention"])
+
+    def test_a_merged_pr_on_an_open_issue_outside_an_epic_promises_no_record(self):
+        lines = []
+        merged = _unit(100, pr={"number": 7, "draft": False, "merged": True})
+        pc._unit_attention(_StubGatherer({}), merged, lines)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("PR #7 merged but #100 is still open — /ctrl-freaq:merger #7 finishes what the merge owes", lines[0])
+        self.assertNotIn("delivery log", lines[0])
+        for quiet in (dict(merged, closed=True), _unit(100), _unit(100, pr={"number": 7, "merged": False})):
+            pc._unit_attention(_StubGatherer({}), quiet, lines, 150)
+        self.assertEqual(len(lines), 1)
+
+    def test_a_story_merged_outside_its_epics_branch_is_promised_no_record(self):
+        merged = _unit(153, pr={"number": 163, "draft": False, "merged": True})
+        for base in ("main", "epic/151-other"):
+            state, _err = self._gather(units={153: merged}, bases={163: base})
+            line = next(line for line in state["attention"] if line.startswith("PR #163 merged"))
+            self.assertIn("it merged outside epic #150's branch, so no merger run records the story", line)
+            self.assertNotIn("/ctrl-freaq:merger", line)
+
+    def test_a_closed_storys_own_merged_pr_is_the_one_that_records_it(self):
+        def pr(number, branch="151-fix", merged_at="2026-12-01T00:00:00Z"):
+            return {"number": number, "headRefName": branch, "mergedAt": merged_at, "closingIssuesReferences": [],
+                    "state": "MERGED" if merged_at else "CLOSED"}
+
+        def found(*prs, **bases):
+            return pc._merged_pr(_StubGatherer({}, {int(k[1:]): v for k, v in bases.items()}, {151: list(prs)}), 151, 150)
+
+        self.assertEqual(found(pr(160), pr(161), pr(162, merged_at=None), pr(170, "152-other")), 161)
+        self.assertEqual(found(pr(160), pr(161), p161="main"), 160)
+        self.assertIsNone(found(pr(170, "152-other")))
+        self.assertIsNone(found())
+        self.assertIsNone(pc._merged_pr(_StubGatherer({}, closed={151: None}), 151, 150))  # the search failed
+
+    def test_a_pr_that_cannot_be_read_never_stops_an_advice_line(self):
+        g = mock.Mock()
+        g.pr_facts.side_effect = SystemExit(1)  # `gh_pr_gather`'s hard failure
+        self.assertIs(pc._into_epic(g, 7, 150), True)
+
+    def test_a_direct_run_on_a_merged_story_names_the_record_too(self):
+        merged = _unit(153, pr={"number": 163, "draft": False, "merged": True})
+        parent = {"number": 150, "branch": "epic/150-inbox", "worktree": None, "behind": False}
+        for epic, recorded in ((parent, True), (None, False)):
+            with self.subTest(epic=bool(epic)), \
+                    mock.patch.object(pc.workspace, "list_work_branches", return_value=[]), \
+                    mock.patch.object(pc, "_body_facts", return_value={}), \
+                    mock.patch.object(pc, "_refusal", return_value=(None, None, None)), \
+                    mock.patch.object(pc, "_parent_epic_facts", return_value=epic), \
+                    mock.patch.object(pc, "_epic_tip", return_value=None), \
+                    mock.patch.object(pc, "build_unit", return_value=(merged, None)):
+                state, _err = pc.gather_state(_StubGatherer({}), 153)
+                self.assertEqual(len(state["attention"]), 1)
+                self.assertIs("records the story in the epic's delivery log" in state["attention"][0], recorded)
 
     def test_closed_stories_are_never_read(self):
         state, _err = self._gather()
@@ -768,6 +864,20 @@ class GatherStoryUnitsTests(unittest.TestCase):
         self.assertIsNone(state["epic"]["concurrency"])
         self.assertEqual(state["story_concurrency"][152],
                          {"set": None, "start": None, "build": None, "merge": None})
+
+
+class AnyApprovedTests(unittest.TestCase):
+    def test_a_storys_approval_counts_like_the_targets_own(self):
+        # A stricter label on the epic is inherited by every story, and costs an approval that stands (#290).
+        def epic(*approved, integration=None):
+            return {"epic": {"stories": [{"pr": None}] + [{"pr": {"approved": a}} for a in approved],
+                             "integration": integration}}
+
+        self.assertFalse(pc._any_approved(epic(False)))
+        self.assertTrue(pc._any_approved(epic(False, True)))
+        self.assertTrue(pc._any_approved(epic(integration={"approved": True})))
+        self.assertTrue(pc._any_approved({"unit": {"pr": {"approved": True}}, "epic": None}))
+        self.assertFalse(pc._any_approved({"unit": {"pr": None}, "epic": None}))
 
 
 class ConcurrencyFactsTests(unittest.TestCase):
@@ -855,6 +965,11 @@ class ConcurrencyFactsTests(unittest.TestCase):
                           "settling its condition as not holding releases it: #202 edits the layout",
                           "story #203's `start` gate waits on #201, which is closed but not shipped in the "
                           "delivery log — the edge holds until the log records it or the epic plan is revised"])
+        # Its own PR merged: the merger run on that PR is what writes the record (#290).
+        _level, _per, attention = pc.concurrency_facts(self.DECLARED, [201, 202, 203], [], closed=[201],
+                                                       merged_pr={201: 211}.get)
+        self.assertIn("the edge holds until the log records it: its PR #211 merged, and /ctrl-freaq:merger #211 writes the "
+                      "record", attention[0])
         _level, _per, attention = pc.concurrency_facts(self.DECLARED, [201, 202, 203], [201], closed=[201])
         self.assertEqual(attention, [], "a shipped story's edges are merged, never held")
         _level, _per, attention = pc.concurrency_facts(self.DECLARED, [202, 203], [], closed=[202, 203])
@@ -1419,9 +1534,9 @@ class ScriptTests(unittest.TestCase):
 
 
 class ApprovedPrTests(CoordinatorSandboxTestCase):
-    """#287, the whole prep: a ready PR's own conversation and GitHub's default branch decide who is offered."""
+    """#287, the whole prep: a ready PR's own conversation decides who is offered."""
 
-    def _case(self, name, issue_pr, comments, default="main"):
+    def _case(self, name, issue_pr, comments):
         """A copy of fixture case ``name`` whose PR ``issue_pr`` is ready and carries ``comments``."""
         dest = Path(self.scratch) / "fixtures"
         shutil.copytree(shimenv.fixture_case_dir(name), dest)
@@ -1433,10 +1548,6 @@ class ApprovedPrTests(CoordinatorSandboxTestCase):
         self.assertEqual(view["number"], issue_pr)
         view.update(isDraft=False, comments=comments, baseRefName="main")
         (dest / "pr_view.json").write_text(json.dumps(view), encoding="utf-8")
-        (dest / "repo.json").write_text(json.dumps({"default_branch": default}), encoding="utf-8")
-        manifest = json.loads((dest / "manifest.json").read_text(encoding="utf-8"))
-        manifest.append({"argv": ["api", "repos/octo/widgets"], "stdout_file": "repo.json"})
-        (dest / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         return str(dest)
 
     def _viewer(self):
@@ -1487,12 +1598,6 @@ class ApprovedPrTests(CoordinatorSandboxTestCase):
         self.assertEqual(envelope["stage"], pc.STAGE_NEEDS_WORKSPACE)
         self.assertIs(envelope["epic"]["integration"]["approved"], True)
         self.assertIs(envelope["rigor_offer"]["first_run"], False)
-
-    def test_the_default_branch_is_githubs_not_the_clones(self):
-        # The clone's origin/HEAD still says `main`; the evaluator, which asks GitHub, would merge this PR itself.
-        self._add_worktree("100-fix-the-widget")
-        fixtures = self._case("prep_coordinator_draft_phases", 58, [_verdict(login=self._viewer())], default="trunk")
-        self.assertEqual(self._envelope(100, fixtures)["next"]["skill"], "evaluator")
 
     def test_an_approved_integration_pr_offers_the_merger_from_the_root(self):
         self._add_worktree("epic/150-inbox", push=True)

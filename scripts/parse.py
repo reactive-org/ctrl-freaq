@@ -1816,18 +1816,21 @@ _SECURITY_THREAD_SEP = " · thread: "
 _SECURITY_THREAD_URL_RE = re.compile(r"https://\S+")
 # A full 40-hex commit SHA, matched with `.fullmatch`; the one rule for parse and prep_resolver.
 FULL_SHA_RE = re.compile(r"[0-9a-f]{40}")
+# `<sha> · into <branch>` (#290): the branch is absent on a record written before it was recorded. No branch name holds an
+# ASCII space or a control character.
+_SECURITY_REVIEWED_VALUE_RE = re.compile(r"([0-9a-f]{40})(?: · into ([^\x00-\x20\x7f]+))?")
 
 
 def _security_section_is_record(section_lines):
     """The legacy fallback's test (#151): whether an unmarked section holds a line in the pipeline's own
-    grammar — a `- Reviewed:` line whose value is exactly 40 lowercase hex, or a `SEC-` row
+    grammar — a `- Reviewed:` line whose value is exactly 40 lowercase hex (and its branch), or a `SEC-` row
     `_SECURITY_ROW_RE` matches with a disposition in `SECURITY_DISPOSITIONS`. Every record step 6 ever
     wrote passes; a person's `- Reviewed: <name>` line or an off-grammar `SEC-` line does not. Used only
     through `scan_security`, whose choice `review_report`'s tally reads, so the two can never drift."""
     for line in section_lines:
         stripped = line.strip()
         reviewed = _SECURITY_REVIEWED_RE.match(stripped)
-        if reviewed and FULL_SHA_RE.fullmatch(reviewed.group(1).strip()):
+        if reviewed and _SECURITY_REVIEWED_VALUE_RE.fullmatch(reviewed.group(1).strip()):
             return True
         row = _SECURITY_ROW_RE.match(stripped)
         if row and row.group(2) in SECURITY_DISPOSITIONS:
@@ -1872,8 +1875,8 @@ def _security_sections(lines):
 
 def scan_security(pr_body_text):
     """Scan a PR body's `## Security review` record. Returns
-    `{"present", "reviewed_sha", "entries", "unparsed", "record", "other_sections"}` for a present
-    record; with no record, `absent_security()`, which adds `dismissals_trusted: False`:
+    `{"present", "reviewed_sha", "reviewed_base", "entries", "unparsed", "record", "other_sections"}` for a
+    present record; with no record, `absent_security()`, which adds `dismissals_trusted: False`:
 
       - `present` — the record exists (#151): the first section headed exactly `## Security review`
         whose first non-blank body line is `SECURITY_RECORD_MARKER` (`_security_section_is_marked`),
@@ -1890,6 +1893,8 @@ def scan_security(pr_body_text):
         never rewritten.
       - `reviewed_sha` — the last `Reviewed:` value when it is exactly 40 lowercase hex characters,
         else `None` (a short or malformed SHA never claims a head was reviewed).
+      - `reviewed_base` — the branch that line says the PR was into, so whose diff the pass read (#290), or `None`: no
+        reader may take a pass over one branch's diff for a review of another's (SEC-2 on PR #299).
       - `entries` — `{"id", "seq", "disposition", "commit_sha", "claim", "anchor", "note", "reason",
         "thread_url"}` dicts in source order. `commit_sha` is set only on `fixed`; `note` is `None` when
         absent. On a `dismissed` entry, `reason` is the operator's reason (after `operator: `, before any
@@ -1934,7 +1939,7 @@ def scan_security(pr_body_text):
         absent["other_sections"] = other_sections
         return absent
 
-    reviewed_sha, entries, unparsed, seen_ids = None, [], [], set()
+    reviewed_sha, reviewed_base, entries, unparsed, seen_ids = None, None, [], [], set()
     for raw_line in record_lines:
         stripped = raw_line.strip()
         if not stripped:
@@ -1945,8 +1950,8 @@ def scan_security(pr_body_text):
             # above a hand-edited line must never claim the head was reviewed. It never goes to
             # `unparsed`, which holds findings (an unparsed line counts as an open one): a bad SHA
             # only costs the evaluator's skip, so the pass reruns and rewrites it.
-            value = reviewed.group(1).strip()
-            reviewed_sha = value if FULL_SHA_RE.fullmatch(value) else None
+            value = _SECURITY_REVIEWED_VALUE_RE.fullmatch(reviewed.group(1).strip())
+            reviewed_sha, reviewed_base = value.groups() if value else (None, None)
             continue
         match = _SECURITY_ROW_RE.match(stripped)
         fields = match.group(4).split(_SECURITY_FIELD_SEP) if match else []
@@ -1984,6 +1989,7 @@ def scan_security(pr_body_text):
     return {
         "present": True,
         "reviewed_sha": reviewed_sha,
+        "reviewed_base": reviewed_base,
         "entries": entries,
         "unparsed": unparsed,
         "record": record,
@@ -2007,6 +2013,7 @@ def absent_security():
     return {
         "present": False,
         "reviewed_sha": None,
+        "reviewed_base": None,
         "entries": [],
         "unparsed": [],
         "record": None,

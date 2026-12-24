@@ -55,6 +55,22 @@
     },
     {
         "argv": [
+            "pr",
+            "list",
+            "--repo",
+            "octo/widgets",
+            "--state",
+            "closed",
+            "--search",
+            "151 in:body",
+            "--json",
+            "number,title,author,state,mergedAt,headRefName,headRefOid,url,updatedAt,body,closingIssuesReferences"
+        ],
+        "stdout_file": "empty.json",
+        "exit_code": 0
+    },
+    {
+        "argv": [
             "api",
             "user"
         ],

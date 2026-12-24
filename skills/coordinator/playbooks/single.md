@@ -30,9 +30,9 @@ choosing a stage yourself.
   phase, and the stage becomes `pr-ready`.
 - **A soft-reject** flips the PR back to draft with every phase ticked — `resolving` again, as a
   revision run. A re-plan the evaluator asks for arrives only in its handoff (spine §3).
-- **The merge** (#287). A PR into the default branch ends its evaluation approved, not merged: the stage stays
+- **The merge** (#287, #290). A PR ends its evaluation approved, not merged, whatever branch it is into: the stage stays
   `pr-ready` and `next` becomes `/ctrl-freaq:merger #<PR>` from the project root, which merges this issue's PR and
-  no other (spine §6). A story's PR is merged by its evaluator, so a story never reaches the merger.
+  no other (spine §6). For a story, naming the PR makes the merger's card ask before it merges ahead of any story the epic plan puts first.
 - **Research, slicing and design** are detours the planner asks for in its handoff (planner → researcher,
   planner → slicer, planner → designer); they come back to the planner (spine §3).
 

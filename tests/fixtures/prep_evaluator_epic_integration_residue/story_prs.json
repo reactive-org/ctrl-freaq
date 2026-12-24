@@ -28,6 +28,6 @@
     "headRefName": "fix-typo",
     "closingIssuesReferences": [],
     "mergedAt": "2026-02-03T00:00:00Z",
-    "body": "## Follow-ups\n- Filed: #303 \u2014 unreadable\n- Filed: #89 \u2014 since adopted as a story \u00b7 covers P1.1\n\n## Polish\n- P1.1 \u00b7 file \u2014 covered by the adopted story \u2014 c.py / m \u2014 follow-up\n"
+    "body": "## Follow-ups\n- Filed: #303 \u2014 unreadable\n- To file: bug \u2014 the importer drops a trailing row, as #61 asks\n- Filed: #89 \u2014 since adopted as a story \u00b7 covers P1.1\n\n## Polish\n- P1.1 \u00b7 file \u2014 covered by the adopted story \u2014 c.py / m \u2014 follow-up\n"
   }
 ]

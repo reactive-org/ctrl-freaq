@@ -127,7 +127,7 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py comment <owner/repo> issue <M> "<fac
 
 ## Filing protocol — sub-agent proxy-confirms via the drafter
 
-The drafter-proxy filing round-trip is shared with the evaluator and the merger (their post-merge residual filing),
+The drafter-proxy filing round-trip is shared with the merger (its post-merge residual filing),
 so it lives in [`../../_shared/follow-up-filing.md`](../../_shared/follow-up-filing.md) — the single
 source of truth for the `general-purpose` sub-agent prompt, the three proxy-confirm checks, and the URL
 return. For the groups the user has approved at the checkpoint, spawn one sub-agent per group, all in one

@@ -53,6 +53,7 @@ def clean_facts():
         "blocked_by": {"42": []},
         "design": None,
         "workspace": {"setup": {"succeeded": True}},
+        "epic": {"waits_on": []},  # read on a story alone
     }
 
 
@@ -89,7 +90,7 @@ class RouteTableTests(unittest.TestCase):
         for path, value in (changes or {}).items():
             _set(facts, path, value)
         reasons = (facts["carry_forward"] or {}).get("reasons", ["same-head"])
-        moved = facts["pr_type"] == "standard" and "same-head" not in reasons
+        moved = facts["pr_type"] != "epic-integration" and "same-head" not in reasons
         args = dict(pass_reason=None, record=RECORD, conversation=[],
                     flags={"new": [], "untriaged": []} if moved else None, updates=0, unregistered=0,
                     cache_green=False, tip_missing=False, author_trusted=True)
@@ -106,8 +107,23 @@ class RouteTableTests(unittest.TestCase):
             self.assertEqual(self.derive({"target.state": state, "merge_guard": None}), ("gone", None, []))
 
     def test_every_pass_reason_passes_over_whatever_else_fails(self):
-        for reason in set(merge_route.PASS_REASONS) - {"no-checks"}:
+        for reason in set(merge_route.PASS_REASONS) - {"no-checks", "waits-on"}:
             self.assertEqual(self.derive({"pr.isDraft": True}, pass_reason=reason), ("pass-over", None, [reason]))
+
+    def test_a_story_that_waits_for_another_is_passed_over_until_that_wait_is_gone_or_accepted(self):
+        waits = [{"story": 7, "gate": "merge", "condition": None}, {"story": 8, "gate": "start", "condition": "it ships"}]
+        story = {"pr_type": "story", "epic.waits_on": waits}
+        passed = ("pass-over", None, ["waits-on"])
+        # The approval is kept whatever else fails, and the edge is no gate of any other PR type.
+        self.assertEqual(self.derive(dict(story, **{"pr.isDraft": True})), passed)
+        self.assertEqual(self.derive(dict(story, pr_type="standard")), ("route", "merge", []))
+        self.assertEqual(self.derive(dict(story, **{"epic.waits_on": []})), ("route", "merge", []))
+        self.assertEqual(self.derive(story, accepted_waits=frozenset({7})), passed)
+        self.assertEqual(self.derive(story, accepted_waits=frozenset({9})), passed)
+        self.assertEqual(self.derive(story, accepted_waits=frozenset({7, 8})), ("route", "merge", []))
+        # Every other pass reason comes first.
+        self.assertEqual(self.derive(story, pass_reason="dirty-worktree"), ("pass-over", None, ["dirty-worktree"]))
+        self.assertEqual(merge_route.waits_detail(waits), "#7 (merge); #8 (start), if it ships")
 
     def test_a_worktree_whose_setup_failed_is_no_usable_worktree(self):
         """The evaluator's assembly runs the repo's setup commands and reports a failure as a value. A local gate or an
@@ -150,6 +166,9 @@ class RouteTableTests(unittest.TestCase):
     def test_an_approval_that_does_not_cover_the_pr_leaves(self):
         self.assertEqual(self.derive({"pr.isDraft": True}), ("route", "leave", ["draft"]))
         self.assertEqual(self.derive(record=None), ("route", "leave", ["no-record"]))
+        for pr_type in ("standard", "epic-integration"):
+            changes = {"pr_type": pr_type, "carry_forward.reasons": ["other-base", "same-head"]}
+            self.assertEqual(self.derive(changes, record=None), ("route", "leave", ["other-base"]))
         for reason in carry_forward.CARRY_REASONS:
             if reason not in ("same-head", "base-touches-pr-file"):
                 self.assertEqual(self.derive({"carry_forward.reasons": [reason]}), ("route", "leave", [reason]))
@@ -363,7 +382,8 @@ class RouteTableTests(unittest.TestCase):
     def test_no_fact_the_table_reads_can_go_missing_and_still_merge(self):
         # At a moved head, below `full`, on a forced ask and a planned UI issue: the rows that read the most.
         full = clean_facts()
-        for path, value in dict(FORCED, design={"check": "none"}).items():
+        for path, value in dict(FORCED, design={"check": "none"}, pr_type="story",
+                                **{"config.merge_policy": {"story": "auto"}}).items():
             _set(full, path, value)
         args = dict(pass_reason=None, record=MEDIUM, conversation=[], flags={"new": [], "untriaged": []}, updates=0,
                     unregistered=0, cache_green=False, tip_missing=False, author_trusted=True)
@@ -375,7 +395,7 @@ class RouteTableTests(unittest.TestCase):
             "config.sensitive_paths.forced_ask", "carry_forward", "carry_forward.reasons",
             "review_threads", "review_threads.available", "review_threads.truncated", "review_threads.threads",
             "highlights", "highlights.phases", "security", "security.entries", "blocked_by", "design", "design.check",
-            "workspace", "workspace.setup", "workspace.setup.succeeded",
+            "workspace", "workspace.setup", "workspace.setup.succeeded", "epic", "epic.waits_on",
         ]
         for path in paths:
             facts = copy.deepcopy(full)
@@ -396,6 +416,39 @@ class RouteTableTests(unittest.TestCase):
         reasons = merge_route.PASS_REASONS + merge_route.LEAVE_REASONS + merge_route.EJECT_REASONS
         self.assertEqual(len(set(reasons)), len(reasons))
         self.assertEqual(set(reasons) - given, {"operator", "merge-refused"})
+
+
+class JudgedIssuesTests(unittest.TestCase):
+    """The issues a PR was judged against, and the PR's issues as GitHub's own fields give them (#290)."""
+
+    def test_the_branch_issue_counts_only_where_the_assembly_read_it_as_the_prs(self):
+        def judged(closing, plans):
+            return merge_route._judged_issues({"pr": {"closingIssuesReferences": [{"number": n} for n in closing]},
+                                               "review_issue": 43, "plans": dict.fromkeys(plans, {"present": False})})
+
+        self.assertEqual(judged([42], ["42"]), [42])
+        self.assertEqual(judged([], ["43"]), [43])
+        self.assertEqual(judged([], []), [])  # into the default branch: the PR names no issue
+
+    def test_the_first_judged_issues_plan_reaches_the_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "plan"
+            path.write_text("the plan", encoding="utf-8")
+            facts = {"pr": {"closingIssuesReferences": []}, "review_issue": 43,
+                     "plans": {"43": {"present": True, "body_path": str(path)}}}
+            self.assertEqual(merge_route._plan_texts(facts), ("the plan", []))
+
+    def test_an_answers_issues_fall_back_on_every_base_but_the_default_one(self):
+        def issues(base, head="43-fix", closing=()):
+            pr = {"baseRefName": base, "headRefName": head, "url": "https://github.com/octo/widgets/pull/1",
+                  "closingIssuesReferences": [issue_node(n) for n in closing]}
+            return [issue["number"] for issue in merge_route._pr_issues(pr, "main", [])]
+
+        self.assertEqual(issues("epic/9-x"), [43])
+        self.assertEqual(issues("release"), [43])
+        self.assertEqual(issues("release", closing=[7]), [7])
+        self.assertEqual(issues("release", head="fix"), [])
+        self.assertEqual(issues("main"), [])
 
 
 class CountTests(MergerSandbox):
@@ -476,10 +529,26 @@ class CheckCase(MergerSandbox):
 class CheckTests(CheckCase):
     def test_a_passed_over_pr_costs_no_facts_and_writes_nothing(self):
         self.write(self.worktree(self.pr), {"dirty.txt": "x\n"})
-        self.gh_fail = [["api"]]  # every read the facts would need
+        # Every read the facts would need: the check itself reads the PR and the repo's default branch alone.
+        self.gh_fail = [["api", "user"], ["api", "graphql"], ["issue"]]
         answer = self.route("check", self.pr)
         self.assertEqual((answer["step"], answer["reasons"]), ("pass-over", ["dirty-worktree"]))
         self.assertIsNone(answer["evidence_path"])
+
+    def test_a_repo_read_that_fails_costs_no_approval_the_pr_read_alone_would_keep(self):
+        self.gh_fail = [["api", "repos/%s" % REPO]]
+        for subcommand in ("check", "update"):
+            with self.subTest(subcommand):
+                answer = self.route(subcommand, self.pr)
+                self.assertEqual((answer["outcome"], answer["reasons"]), ("leave", ["gate-unread"]))
+                dirty = self.worktree(self.pr) / "dirty.txt"
+                dirty.write_text("x\n", encoding="utf-8")
+                answer = self.route(subcommand, self.pr)
+                self.assertEqual((answer["step"], answer["reasons"]), ("pass-over", ["dirty-worktree"]))
+                self.pr.state = "MERGED"
+                self.assertEqual(self.route(subcommand, self.pr)["step"], "gone")
+                self.pr.state = "OPEN"
+                dirty.unlink()
 
     def test_a_pr_merged_closed_or_pointed_elsewhere_is_gone(self):
         self.pr.base = "release"
@@ -487,6 +556,51 @@ class CheckTests(CheckCase):
         self.assertEqual((answer["step"], answer["base"]), ("gone", "release"))
         self.pr.base, self.pr.state = "main", "CLOSED"
         self.assertEqual(self.route("check", self.pr)["state"], "CLOSED")
+
+    def test_an_approval_for_another_branch_leaves_and_names_the_record_to_remove(self):
+        # Judged for `release` and pointed at the target since: its head never moved.
+        self.pr.comments.clear()
+        number = self.approve(self.pr, base="release")
+        answer = self.route("check", self.pr)
+        self.assertEqual((answer["outcome"], answer["reasons"]), ("leave", ["other-base"]))
+        self.assertEqual(answer["record"]["comment_id"], number)
+        self.pr.comments.clear()
+        self.approve(self.pr)
+        self.assertEqual(self.route("check", self.pr)["outcome"], "merge")
+
+    def test_a_pr_pointed_elsewhere_while_its_gates_are_read_is_gone(self):
+        # SEC-3 on PR #299: the gates can take minutes, and the merge call pins the head, never the base.
+        folder = self.scratch / "pr-1"
+        real = merge_route.derive_route
+
+        def check(derived):
+            with self.in_process(), mock.patch.object(merge_route, "derive_route", side_effect=derived):
+                return merge_route.build_check(REPO, 1, "main", self.token, str(self.root), folder)[0]
+
+        def moved(**change):
+            def derived(*args, **kwargs):
+                answer = real(*args, **kwargs)
+                view = dict(merge_route.read_pr(REPO, 1, cwd=str(self.root)), **change)
+                patcher = mock.patch.object(merge_route, "read_pr", return_value=view)
+                patcher.start()
+                self.addCleanup(patcher.stop)
+                return answer
+            return derived
+
+        self.assertEqual(check(real)["outcome"], "merge")
+        answer = check(moved(baseRefName="release"))
+        self.assertEqual((answer["step"], answer["outcome"], answer["base"], answer["merge"]), ("gone", None, "release", None))
+        mock.patch.stopall()
+
+        def unread(*args, **kwargs):
+            answer = real(*args, **kwargs)
+            patcher = mock.patch.object(merge_route, "read_pr", side_effect=SystemExit(1))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+            return answer
+
+        answer = check(unread)
+        self.assertEqual((answer["outcome"], answer["reasons"]), ("leave", ["gate-unread"]))
 
     def test_a_contributors_pr_merged_while_it_is_read_is_gone(self):
         self.pr.author = "someone"
@@ -762,7 +876,7 @@ class MismatchTests(unittest.TestCase):
 
     PUSHED = {"code": "WORKSPACE_MISMATCH", "context": {"head_sha": HEAD}, "summary": "s"}
 
-    FACTS = {"config": {"sensitive_paths": None}, "carry_forward": None}
+    FACTS = {"pr_type": "standard", "config": {"sensitive_paths": None}, "carry_forward": None}
     DROPPED = "REVIEW_THREADS_UNAVAILABLE: x"
 
     def assemble(self, answers, after_push=None):
@@ -792,7 +906,7 @@ class MismatchTests(unittest.TestCase):
 
     def test_which_reads_another_try_can_clear(self):
         def dropped(*notices, error=None, reasons=()):
-            return merge_route._dropped_read({"config": {"sensitive_paths": {"error": error}},
+            return merge_route._dropped_read({"pr_type": "standard", "config": {"sensitive_paths": {"error": error}},
                                               "carry_forward": {"reasons": list(reasons)}}, list(notices))
 
         for name in merge_route._DROPPED_READS:
@@ -802,6 +916,10 @@ class MismatchTests(unittest.TestCase):
         self.assertTrue(dropped(reasons=["history-unreadable"]))
         self.assertFalse(dropped())
         self.assertFalse(merge_route._dropped_read(self.FACTS, []))
+        # An epic that could not be read: its `waits_on` is null, and an empty one is an answer.
+        for waits_on, again in ((None, True), ([], False)):
+            story = dict(self.FACTS, pr_type="story", epic={"waits_on": waits_on})
+            self.assertEqual(merge_route._dropped_read(story, []), again)
         self.assertFalse(dropped("REVIEW_THREADS_TRUNCATED: x", "RIGOR_BLOCK_CHANGED: the branch changes it",
                                  error='unreadable declaration: "x"', reasons=["same-head"]))
 
@@ -811,6 +929,7 @@ class MismatchAnswerTests(MergerSandbox):
         pr = self.open_pr(1)
         self.scratch.mkdir()
         with mock.patch.object(merge_route, "read_pr", return_value=self._view(pr)), \
+                mock.patch.object(merge_route, "read_default_branch", return_value="main"), \
                 mock.patch.object(merge_route, "_assemble", return_value=(None, [], MismatchTests.PUSHED)):
             answer, _notices = merge_route.build_check(REPO, 1, "main", "t", str(self.root), self.scratch)
         self.assertEqual((answer["step"], answer["reasons"]), ("pass-over", ["stale-worktree"]))
@@ -863,7 +982,12 @@ class NarrowRecheckTests(MergerSandbox):
             lines[int(number[1:]) - 1] = line
         return "\n".join(lines) + "\n"
 
-    def recheck(self, touched, *plans):
+    def test_a_story_pr_is_compared_by_its_branch_issues_plan(self):
+        # GitHub records no closing reference on it, so the plan is the branch issue's, which the assembly lists.
+        plan = "## Test plan\n- `tests/a_test.py`\n"
+        self.assertTrue(self.recheck("src/a.py", plan, story=True)["passed"])
+
+    def recheck(self, touched, *plans, story=False):
         """The re-check once the target changed ``touched``, with one closing issue per plan (``None``: it has none)."""
         self.push_to_main({"src/a.py": self.text(), "tests/a_test.py": self.text()})
         pr = self.open_pr(1, {"src/a.py": self.text(l1="mine"), "tests/a_test.py": self.text(l1="mine")})
@@ -873,9 +997,11 @@ class NarrowRecheckTests(MergerSandbox):
         git(["fetch", "-q", "origin"], worktree)
         git(["merge", "-q", "--no-ff", "--no-edit", "origin/main"], worktree)
         facts = {"workspace": {"path": str(worktree)}, "pr": {"baseRefName": "main", "closingIssuesReferences": []},
-                 "merge_guard": {"gated_head": git(["rev-parse", "HEAD"], worktree)}, "plans": {}}
+                 "merge_guard": {"gated_head": git(["rev-parse", "HEAD"], worktree)}, "plans": {},
+                 "review_issue": 0}
         for number, plan in enumerate(plans):
-            facts["pr"]["closingIssuesReferences"].append({"number": number})
+            if not story:
+                facts["pr"]["closingIssuesReferences"].append({"number": number})
             path = self.tmp / ("plan-%d.md" % number)
             path.write_text(plan or "", encoding="utf-8")
             facts["plans"][str(number)] = {"present": plan is not None, "body_path": str(path)}
@@ -914,7 +1040,7 @@ class PlannedTestsTests(unittest.TestCase):
     def spans(self, *plans):
         """``_planned_tests`` over one closing issue per plan: its text, ``None`` for no plan, or a facts entry."""
         with tempfile.TemporaryDirectory() as tmp:
-            facts = {"pr": {"closingIssuesReferences": []}, "plans": {}}
+            facts = {"pr": {"closingIssuesReferences": []}, "plans": {}, "review_issue": None}
             for number, plan in enumerate(plans):
                 facts["pr"]["closingIssuesReferences"].append({"number": number})
                 if not isinstance(plan, dict):
@@ -1035,6 +1161,10 @@ class MovedSiteTests(MergerSandbox):
 class UpdateTests(MergerSandbox):
     def setUp(self):
         super().setUp()
+        # The tests that replace `read_pr` run with no shim; `test_an_epic_named_head…` reads the branch for real.
+        patched = mock.patch.object(merge_route, "read_default_branch", return_value="main")
+        patched.start()
+        self.addCleanup(patched.stop)
         self.pr = self.open_pr(1)
         self.approve(self.pr)
         self.prep()
@@ -1052,6 +1182,13 @@ class UpdateTests(MergerSandbox):
         self.route("release", None)
         self.prep()
         self.assertEqual(self.route("update", self.pr)["result"], "already-current")
+
+    def test_an_epic_named_head_is_updated_unless_it_goes_into_the_default_branch(self):
+        self.open_epic()
+        pr = self.open_pr(2, branch="epic/102-inner", base=self.epic.branch)
+        self.approve(pr)
+        self.prep("--target", self.epic.branch)
+        self.assertEqual(self.route("update", pr)["result"], "already-current")
 
     def test_a_worktree_that_became_unusable_keeps_the_approval(self):
         self.write(self.worktree(self.pr), {"dirty.txt": "x\n"})
@@ -1198,6 +1335,7 @@ class PostMergeTests(MergerSandbox):
         pr = self.merged()
         owed = self.route("post-merge", pr)
         self.assertEqual((owed["merged"], owed["trusted"], owed["issues"]), (True, True, [101]))
+        self.assertEqual((owed["pr_type"], owed["story"], owed["epic"], owed["delivery"]), ("standard", None, None, None))
         self.assertEqual(owed["slices"], [{"number": 201, "title": "One", "parent": 101}])
         self.assertEqual([(i["type"], i["line"]) for i in owed["to_file"]],
                          [("bug", "- To file: bug — the timer keeps running (`x.py`), see #9")])
@@ -1245,6 +1383,17 @@ class PostMergeTests(MergerSandbox):
         self.gh_fail = ()
         self.assertEqual(set(owed), set(self.route("post-merge", pr)))
 
+    def test_a_repo_that_cannot_be_read_hides_no_merge(self):
+        pr = self.merged()
+        self.gh_fail = [["api", "repos/%s" % REPO]]
+        owed = self.route("post-merge", pr)
+        self.assertEqual((owed["merged"], owed["pr_type"], len(owed["slices"]), len(owed["to_file"])), (True, None, 1, 1))
+        self.assertEqual(owed["notices"], [])
+        pr.unlinked = True
+        owed = self.route("post-merge", pr)
+        self.assertEqual((owed["merged"], len(owed["to_file"])), (True, 1))
+        self.assertTrue(owed["notices"][0].startswith("SLICES_UNREAD: the default branch"))
+
     def test_a_read_dropped_once_or_a_worktree_unread_costs_no_finding(self):
         pr = self.merged(author="someone")
         with self.in_process(), \
@@ -1263,6 +1412,307 @@ class PostMergeTests(MergerSandbox):
             owed = self.route("post-merge", pr)
             self.assertEqual((owed["merged"], owed["slices"], owed["to_file"], owed["polish_groups"]),
                              (False, [], [], []))
+
+
+class StoryPostMergeTests(MergerSandbox):
+    """What a merged story owes its epic (#290): story 101, merged by PR 1, with 102 still open."""
+
+    SHAPE = "`Clock.now()` returns UTC."
+
+    def setUp(self):
+        super().setUp()
+        self.open_epic()
+        self.pr = self.open_story(1)
+        self.pr.plan = "## Epic contract\n- Delivers: `clock`\n"
+        self.pr.sub_issues = [{"number": 201, "title": "One", "state": "OPEN"}]
+        self.epic.others = [102]
+
+    def merged(self, how="squash"):
+        self.merge(self.pr, how)
+        self.prep("1")
+        return self.route("post-merge", self.pr)
+
+    def entry(self, shape=SHAPE):
+        self.write(self.tmp, {"shape.txt": shape})
+        return self.route("delivery-entry", self.pr, "--shape-file", self.tmp / "shape.txt")
+
+    def line(self, pr=1, story=101, shape=SHAPE):
+        return "- #%d — delivered: %s @ `%s` (PR #%d, merged 2026-12-21)" % (story, shape, self.pr.merge_commit, pr)
+
+    def record(self, *args, **kwargs):
+        story = kwargs.get("story", 101)
+        return "<!-- epic-delivery-log:v2:story:%d -->\n%s" % (story, self.line(*args, **kwargs))
+
+    def notices(self, answer):
+        return [notice.split(":")[0] for notice in answer["notices"]]
+
+    def test_what_a_merged_story_owes(self):
+        owed = self.merged()
+        self.assertEqual((owed["pr_type"], owed["issues"], owed["notices"]), ("story", [101], []))
+        self.assertEqual(owed["slices"], [{"number": 201, "title": "One", "parent": 101}])
+        self.assertEqual(owed["story"], {"number": 101, "recorded": False, "counted": False})
+        self.assertEqual(owed["epic"], {"number": 9, "open_stories": 1, "total": 2, "tick_path": None})
+        delivery = owed["delivery"]
+        self.assertIsNone(delivery["previous_path"])
+        self.assertIn("+change 1", Path(delivery["diff_path"]).read_text(encoding="utf-8"))
+        self.assertIn("Delivers: `clock`", Path(delivery["plan_path"]).read_text(encoding="utf-8"))
+
+    def test_the_diff_is_the_storys_own_whatever_the_merge_made(self):
+        # The epic branch gains a commit, brought into the PR before the merge: it is no part of what the story delivered.
+        other = self.open_story(2)
+        self.merge(other)
+        worktree = self.worktree(self.pr)
+        git(["fetch", "-q", "origin"], worktree)
+        git(["merge", "-q", "--no-edit", "origin/" + self.epic.branch], worktree)
+        git(["push", "-q", "origin", self.pr.branch], worktree)
+        before = self.remote(self.epic.branch)
+        diffs = []
+        for how in ("squash", "merge"):
+            git(["update-ref", "refs/heads/" + self.epic.branch, before], self.origin.path)
+            git(["fetch", "-q", "origin", "+%s:refs/remotes/origin/%s" % (self.epic.branch, self.epic.branch)], self.root)
+            self.pr.state, self.pr.head = "OPEN", None
+            diffs.append(Path(self.merged(how)["delivery"]["diff_path"]).read_text(encoding="utf-8"))
+            self.route("release", None)
+        self.assertEqual(diffs[0], diffs[1])
+        self.assertIn("file1.txt", diffs[0])
+        self.assertNotIn("file2.txt", diffs[0])
+
+    def test_each_write_reaches_the_record_the_story_already_has(self):
+        self.merged()
+        entry = self.entry()
+        self.assertEqual({key: entry[key] for key in ("write", "comment_id", "epic", "story")},
+                         {"write": "comment", "comment_id": None, "epic": 9, "story": 101})
+        self.assertEqual(Path(entry["path"]).read_text(encoding="utf-8"), self.record())
+
+        earlier = self.earlier_pr()
+        self.epic.comments = ["a note", self.record(pr=earlier, shape="old")]
+        owed = self.route("post-merge", self.pr)
+        self.assertEqual(owed["story"], {"number": 101, "recorded": False, "counted": True})  # another PR's
+        self.assertEqual(Path(owed["delivery"]["previous_path"]).read_text(encoding="utf-8"), self.epic.comments[1])
+        entry = self.entry()
+        self.assertEqual((entry["write"], entry["comment_id"]), ("edit-comment", 901))
+        self.assertEqual(Path(entry["path"]).read_text(encoding="utf-8"), self.record())
+
+        legacy = "<!-- epic-delivery-log:v1 -->\n**Epic delivery log** — #9 Epic\n%s\n%s"
+        self.epic.comments = [legacy % (self.line(story=102), self.line(pr=earlier, shape="old"))]
+        owed = self.route("post-merge", self.pr)
+        self.assertEqual(Path(owed["delivery"]["previous_path"]).read_text(encoding="utf-8"),
+                         self.line(pr=earlier, shape="old"))
+        entry = self.entry()
+        self.assertEqual((entry["write"], entry["comment_id"]), ("replace-legacy", 900))
+        self.assertEqual(Path(entry["path"]).read_text(encoding="utf-8"), legacy % (self.line(story=102), self.line()))
+
+    def test_a_pr_merged_behind_its_epic_shows_only_its_own_work(self):
+        self.merge(self.open_story(2))
+        self.merge(self.pr, behind=True)
+        self.prep("1")
+        diff = Path(self.route("post-merge", self.pr)["delivery"]["diff_path"]).read_text(encoding="utf-8")
+        self.assertIn("file1.txt", diff)
+        self.assertNotIn("file2.txt", diff)
+
+    def earlier_pr(self, at="2026-12-21T09:29:59Z"):
+        """PR 5, which delivered the story too and merged ``at``."""
+        other = self.open_pr(5, branch="101-change-v2", base=self.epic.branch)
+        other.issue, other.state, other.head, other.merged_at = 105, "MERGED", self.remote(other.branch), at
+        return other.number
+
+    def test_a_record_naming_a_pr_that_merged_later_stands(self):
+        self.epic.comments = [self.record(pr=self.earlier_pr("2026-12-21T09:30:01Z"))]
+        owed = self.merged()
+        self.assertEqual((owed["story"], owed["delivery"]), ({"number": 101, "recorded": False, "counted": True}, None))
+        self.assertEqual((self.notices(owed), len(owed["slices"])), (["DELIVERY_NEWER"], 1))
+        self.assertEqual(self.entry()["write"], "none")
+        self.gh_fail = [["pr", "view", "5"]]
+        owed = self.route("post-merge", self.pr)
+        self.assertEqual((owed["story"], self.notices(owed)), (None, ["EPIC_UNREAD"]))
+        self.assertIn("names #5, which could not be read", owed["notices"][0])
+
+    def test_two_legacy_logs_are_said_and_a_story_in_either_gets_no_third_record(self):
+        legacy = "<!-- epic-delivery-log:v1 -->\n%s"
+        self.epic.comments = [legacy % self.line(), legacy % self.line(story=102)]
+        owed = self.merged()
+        self.assertEqual((owed["delivery"], self.notices(owed)), (None, ["DELIVERY_LOG_AMBIGUOUS"]))
+        for comment in (900, 901):
+            self.assertIn("issuecomment-%d" % comment, owed["notices"][0])
+        self.assertIsNone(self.entry()["write"])
+        self.epic.comments[0] = legacy % self.line(story=103)
+        owed = self.route("post-merge", self.pr)
+        self.assertIsNotNone(owed["delivery"])
+        self.assertEqual(self.notices(owed), ["DELIVERY_LOG_AMBIGUOUS"])
+        self.assertEqual(self.entry()["write"], "comment")
+
+    def test_a_branch_pushed_onto_the_epics_is_read_whole(self):
+        self.commit(self.worktree(self.pr), {"later.txt": "a second commit\n"})
+        git(["push", "-q", "origin", self.pr.branch], self.worktree(self.pr))
+        diff = Path(self.merged("push")["delivery"]["diff_path"]).read_text(encoding="utf-8")
+        self.assertIn("file1.txt", diff)
+        self.assertIn("later.txt", diff)
+        self.pr.base_oid = self.pr.head
+        self.assertEqual(self.notices(self.route("post-merge", self.pr)), ["DELIVERY_DIFF_UNREAD"])
+
+    def test_a_pr_already_recorded_writes_nothing_and_still_owes_the_rest(self):
+        for body in (self.record(), "<!-- epic-delivery-log:v1 -->\n%s" % self.line()):
+            self.epic.comments = [body]
+            owed = self.merged() if self.pr.state == "OPEN" else self.route("post-merge", self.pr)
+            self.assertEqual((owed["story"], owed["delivery"]), ({"number": 101, "recorded": True, "counted": True}, None))
+            self.assertEqual(len(owed["slices"]), 1)
+            entry = self.entry()
+            self.assertEqual((entry["write"], entry["path"]), ("none", None))
+
+    def test_an_epic_that_cannot_be_read_leaves_the_story_alone(self):
+        self.pr.body = "## Follow-ups\n- To file: bug — a finding\n"
+        self.merged()
+        self.gh_fail = [["issue", "view", "9"]]
+        owed = self.route("post-merge", self.pr)
+        self.assertEqual((owed["story"], owed["epic"], owed["delivery"], owed["slices"]), (None, None, None, []))
+        self.assertEqual((self.notices(owed), len(owed["to_file"]), owed["issues"]), (["EPIC_UNREAD"], 1, [101]))
+        entry = self.entry()
+        self.assertEqual((entry["write"], entry["story"], self.notices(entry)), (None, None, ["EPIC_UNREAD"]))
+
+    def test_a_diff_that_cannot_be_read_records_nothing(self):
+        self.merge(self.pr)
+        git(["update-ref", "-d", "refs/pull/1/head"], self.origin.path)
+        self.prep("1")
+        owed = self.route("post-merge", self.pr)
+        self.assertEqual((owed["delivery"], self.notices(owed)), (None, ["DELIVERY_DIFF_UNREAD"]))
+        self.assertEqual(owed["story"], {"number": 101, "recorded": False, "counted": False})
+
+    def test_a_story_recorded_twice_names_both_comments_and_takes_no_third(self):
+        self.epic.comments = [self.record(story=102), self.record(story=102), self.record(pr=5), self.record(pr=6)]
+        owed = self.merged()
+        self.assertEqual((owed["delivery"], self.notices(owed)), (None, ["DELIVERY_LOG_AMBIGUOUS"]))
+        self.assertFalse(owed["story"]["counted"])
+        for comment in (902, 903):
+            self.assertIn("issuecomment-%d" % comment, owed["notices"][0])
+        self.assertNotIn("issuecomment-900", owed["notices"][0])
+        entry = self.entry()
+        self.assertEqual((entry["write"], self.notices(entry)), (None, ["DELIVERY_LOG_AMBIGUOUS"]))
+        # Another story's two records are no reason to leave this one out.
+        self.epic.comments = self.epic.comments[:2]
+        self.assertIsNotNone(self.route("post-merge", self.pr)["delivery"])
+        self.assertEqual(self.entry()["write"], "comment")
+
+    def test_a_record_an_untrusted_author_posted_is_no_record(self):
+        self.epic.comments = [self.record()]
+        thread = self.epic.thread
+        self.epic.thread = lambda: [dict(comment, author_association="NONE") for comment in thread()]
+        owed = self.merged()
+        self.assertFalse(owed["story"]["recorded"])
+        self.assertEqual(self.notices(owed), ["MARKER_UNTRUSTED"])
+        self.assertEqual(self.entry()["write"], "comment")
+
+    def test_an_untrusted_authors_story_is_named_and_gets_nothing_to_write(self):
+        self.epic.native, self.epic.others = False, []
+        self.epic.body = "## Stories\n- [ ] #101 — Clock\n"
+        self.pr.author = "someone"
+        real = self._answers
+        self._answers = lambda: ((argv, "NONE" if ".author_association" in argv else answer) for argv, answer in real())
+        owed = self.merged()
+        self.assertEqual((owed["trusted"], owed["story"]), (False, {"number": 101, "recorded": False, "counted": False}))
+        self.assertEqual((owed["delivery"], owed["epic"]["tick_path"]), (None, None))
+
+    def test_a_legacy_epics_line_is_staged_ticked(self):
+        self.epic.native, self.epic.others = False, []
+        self.epic.body = "## Stories\n- [ ] #101 — Clock\n- [ ] #102 — Other\n- [x] #103 — Done\n"
+        epic = self.merged()["epic"]
+        self.assertEqual((epic["open_stories"], epic["total"]), (1, 3))
+        self.assertEqual(Path(epic["tick_path"]).read_text(encoding="utf-8"),
+                         self.epic.body.replace("- [ ] #101", "- [x] #101"))
+        self.epic.body = Path(epic["tick_path"]).read_text(encoding="utf-8")
+        self.assertIsNone(self.route("post-merge", self.pr)["epic"]["tick_path"])
+
+    def test_the_last_story_leaves_none_open(self):
+        self.epic.closed = {102}
+        self.assertEqual(self.merged()["epic"], {"number": 9, "open_stories": 0, "total": 2, "tick_path": None})
+
+    def test_a_pr_that_names_none_of_the_epics_stories_closes_nothing(self):
+        self.epic.native = False
+        owed = self.merged()
+        self.assertEqual((owed["story"], owed["delivery"], owed["slices"], owed["issues"]), (None, None, [], [101]))
+        self.assertEqual(owed["epic"]["number"], 9)
+        self.epic.native = True  # linked, the same command finishes it
+        self.assertEqual(self.route("post-merge", self.pr)["story"]["number"], 101)
+        self.epic.native = False
+        self.write(self.tmp, {"shape.txt": self.SHAPE})
+        refused = self.route_result("delivery-entry", self.pr, "--shape-file", self.tmp / "shape.txt")
+        self.assertEqual((refused.returncode, refused.stdout), (2, ""))
+        self.assertIn("merged no story", refused.stderr)
+
+    def test_a_pr_into_another_branch_owes_its_branch_issues_slices_and_no_record(self):
+        git(["push", "-q", "origin", "HEAD:refs/heads/release"], self.root)
+        self.target = "release"
+        pr = self.open_pr(3, branch="103-change", base="release")
+        pr.sub_issues = [{"number": 203, "title": "Three", "state": "OPEN"}]
+        self.merge(pr)
+        self.prep("3")
+        owed = self.route("post-merge", pr)
+        self.assertEqual((owed["pr_type"], owed["issues"], [s["number"] for s in owed["slices"]]),
+                         ("standard", [103], [203]))
+        self.assertEqual((owed["story"], owed["epic"], owed["delivery"]), (None, None, None))
+
+    def test_a_shape_that_is_no_delivered_paragraph_is_a_usage_error(self):
+        self.merged()
+        for shape in ("", " \n", "## Delivered\n`Clock`", "code: AMBIGUOUS\nno diff"):
+            self.write(self.tmp, {"shape.txt": shape})
+            result = self.route_result("delivery-entry", self.pr, "--shape-file", self.tmp / "shape.txt")
+            self.assertEqual((result.returncode, result.stdout), (2, ""), shape)
+        result = self.route_result("delivery-entry", self.pr, "--shape-file", self.tmp / "absent.txt")
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+
+    def test_a_shape_may_speak_of_a_refusal(self):
+        self.merged()
+        entry = self.entry("The `scan` verdict is one line, or `code: AMBIGUOUS`; see #9.")
+        self.assertEqual(entry["write"], "comment")
+
+    def test_an_untrusted_plan_comment_is_no_plan_and_is_said(self):
+        thread = self.pr.issue_thread
+        self.pr.issue_thread = lambda: [dict(comment, author_association="NONE") for comment in thread()]
+        owed = self.merged()
+        self.assertIsNone(owed["delivery"]["plan_path"])
+        self.assertIn("MARKER_UNTRUSTED", self.notices(owed))
+
+    def test_a_plan_that_could_not_be_read_whole_is_said_and_no_plan_is_not(self):
+        self.merged()
+        real, calls = merge_route.read_issue, []
+
+        def flaky(number, *args):
+            calls.append(number)
+            if number == 101 and calls.count(101) <= failures:
+                raise merge_route._Unread("dropped")
+            return real(number, *args)
+
+        def owed():
+            calls.clear()
+            with self.in_process(), mock.patch.object(merge_route, "read_issue", flaky):
+                payload, notices = merge_route.build_post_merge(REPO, 1, self.target, str(self.root),
+                                                                self.scratch / "pr-1")
+            return payload["delivery"]["plan_path"] is not None, [notice.split(":")[0] for notice in notices]
+
+        failures = 1
+        self.assertEqual(owed(), (True, []))
+        failures = 2
+        self.assertEqual(owed(), (False, ["SLICES_UNREAD", "DELIVERY_PLAN_UNREAD"]))
+        failures = 0
+        self.pr.issue_comments = [self.pr.plan_body]
+        self.assertEqual(owed(), (False, ["DELIVERY_PLAN_UNREAD"]))
+        said = self.route("post-merge", self.pr)["notices"][0]
+        self.assertIn("carries 2 plan comments", said)
+        self.assertIn("issuecomment-10101", said)
+        self.pr.plan, self.pr.issue_comments = None, []
+        self.assertEqual(owed(), (False, []))
+
+    def test_two_records_beside_a_legacy_line_do_not_count(self):
+        self.epic.comments = [self.record(pr=5), self.record(pr=6), "<!-- epic-delivery-log:v1 -->\n%s" % self.line(pr=4)]
+        self.earlier_pr()
+        self.prs[4] = self.prs[5]
+        self.prs[4].number = 4
+        self.assertFalse(self.merged()["story"]["counted"])
+
+    def test_a_failed_read_writes_nothing(self):
+        self.merged()
+        self.gh_fail = [["pr", "view"]]
+        entry = self.entry()
+        self.assertEqual((entry["write"], self.notices(entry)), (None, ["POST_MERGE_UNREAD"]))
 
 
 class UsageTests(MergerSandbox):

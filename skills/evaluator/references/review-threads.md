@@ -20,7 +20,8 @@ reads the same values). On `facts.rigor.full_rules` (a forced `ask` over the PR'
 whatever the level.
 
 1. **The plan.** The first closing issue, in `closingIssuesReferences` order, whose `facts.plans[<issue>]` is
-   `present` and not `ambiguous`, supplies the plan: its `body_path`. Every other closing issue's present,
+   `present` and not `ambiguous`, supplies the plan: its `body_path`. With no closing issue on a base other than the
+   default branch (every story PR), the branch's own issue does (`facts.review_issue`, whose plan `facts.plans` then holds). Every other closing issue's present,
    unambiguous plan is an extra `--plan`, so its spans count as planned. An `ambiguous` plan has no
    `body_path` and is never passed.
 2. **The diff.** Reuse `<facts.scratch>/security-diff.patch` when S4.5 staged it. Otherwise (the
@@ -50,7 +51,7 @@ whatever the level.
    every thread source even when this read's own sensitive match differs from the prep's — and because the prep's
    `RIGOR_UNTRUSTED_PR` case sets `full_rules` without changing `level`, no script can see it (SEC-4 on PR #199).
 
-   **No plan** (no closing issue with a present, unambiguous plan), and every **epic-integration PR**: no
+   **No plan** (neither a closing issue nor, with none, the branch's own has a present, unambiguous plan), and every **epic-integration PR**: no
    judgment dispatch, and `assess "<facts.workspace.path>" --phase 1 --final --base-ref <base> --rigor <facts.rigor.level, or full on facts.rigor.full_rules>` with no `--plan`
    and no `--judgment` (an epic-integration PR's `facts.rigor` is always `full`'s, `chosen_by: epic-integration`). Its `out_of_plan` is empty, so only sensitive matches and security entries thread; each
    story PR threaded and cleared its own files, and existing and operator threads still gate the integration PR.
@@ -124,6 +125,10 @@ new, and posting would duplicate live threads and reuse their `F` ids. A failed 
 and do not approve (§5). `flags` refuses a missing `--threads` file for the same reason.
 `REVIEW_THREADS_TRUNCATED` alone (the oldest conversation comments, or a long thread's oldest comments, cut)
 still runs it: every thread is listed.
+
+**Pass each optional file only when this run wrote it**, or copied it in place from the carried ones ([`base-update.md`](base-update.md)
+§4): `facts.scratch` is one folder per PR and outlives a session, so an earlier run's triage, sites or design files can
+still be there, about another head. That holds for §1's `--judgment` too.
 
 Write the model inputs, one line each, to files in `facts.scratch`:
 
@@ -381,8 +386,8 @@ card's **Re-check** and the CI join's refresh, which sits between the overlap's 
 - **Otherwise**, when the verdict would otherwise approve, render the `Threads` judgment card:
   **Review with Claude** (answer the waiting threads in a chat session first), **Re-check** (the operator has
   resolved or replied on GitHub, or a review session has recorded its decisions) or **End session** (the handoff
-  re-runs `/ctrl-freaq:evaluator #<PR>`). **Re-check** re-runs prep with `--refresh --gated-head <gated head>`,
-  then repeats this step from §2 (`flags`) onward, reusing `assess.json` (same head, no new judgment) — and, when the
+  re-runs `/ctrl-freaq:evaluator #<PR>`). **Re-check** re-runs prep with `--refresh --gated-head <gated head> --gated-base-file "<facts.carry_forward.base_path>"`,
+  then, unless the head moved or the base changed (SKILL.md §1), repeats this step from §2 (`flags`) onward, reusing `assess.json` (same head, no new judgment) — and, when the
   design gate held on a failed or unread comparison, `DESIGN_TARGET_MISMATCH` or `uncovered_design`, first re-runs §1
   step 7, since the operator may have fixed what failed: from the refreshed prep's `facts.design` (it re-reads the
   record, so a staging that mismatched stages the record that now stands, a `check` now `hold` is the hold

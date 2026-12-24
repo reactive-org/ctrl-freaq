@@ -2,7 +2,7 @@
 two-tier read: the native sub-issue relation first, the legacy ``## Stories`` checklist second,
 unioned by issue number with native state winning on overlap.
 
-**Why this module exists.** Four preps read an epic's stories — ``prep_planner`` (just-in-time story
+**Why this module exists.** Several preps read an epic's stories — ``prep_planner`` (just-in-time story
 planning, ``stories_filed``), ``prep_slicer`` (the resume set it cuts the remainder against),
 ``prep_evaluator`` (sibling routing on the story and epic-integration routes) and ``prep_coordinator``
 (stage derivation). Each carried its own copy of the union until this module, which is the
@@ -22,8 +22,8 @@ diff per caller.
 Every function is a pure, non-emitting core (architecture.md §2's pure-core pattern, the S8 lock):
 never prints, never exits. The one live read — a checklist-only story's state — is the caller's,
 injected as ``fetch_state``, so its failure handling (a decision, or the prep's own hard exit) stays
-the caller's too. There is no CLI surface (no shebang, no ``main()``): the only callers are prep
-scripts, exactly like ``branching.py``.
+the caller's too. There is no CLI surface (no shebang, no ``main()``): the callers are the prep
+scripts and ``merge_route.py`` (:func:`tick`), in-process.
 """
 
 import sys
@@ -105,6 +105,24 @@ def source(native, checklist):
         return SOURCE_SUB_ISSUES
     if checklist:
         return SOURCE_CHECKLIST
+    return None
+
+
+def tick(issue_body, story):
+    """``issue_body`` with ``story``'s line in the legacy ``## Stories`` checklist checked, every other byte kept, or
+    ``None`` when no unticked line names it. The lines are the ones ``parse.parse_stories_section`` reads."""
+    lines = issue_body.splitlines(keepends=True)
+    inside = False
+    for index, line in enumerate(lines):
+        if not inside:
+            inside = parse._is_stories_heading(line.rstrip("\r\n"))
+            continue
+        if parse._LEVEL2_HEADING_RE.match(line):
+            return None
+        filed_line = parse._STORY_FILED_RE.match(line.strip())
+        if filed_line and int(filed_line.group(2)) == story and filed_line.group(1) == " ":
+            lines[index] = line.replace("[ ]", "[x]", 1)
+            return "".join(lines)
     return None
 
 
