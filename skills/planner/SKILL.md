@@ -8,7 +8,7 @@ description: Plan *how* to build an already-filed GitHub issue (or an entire Epi
 The planning stage of the pipeline: a filed issue in → a verified, durable `<!-- implementation-plan:v1 -->`
 comment plus a `## Handoff` out. One planning attempt, one session; a fresh session on every re-entry (nothing
 survives between runs except what is persisted to GitHub). Scripts own the mechanical work; yours is the
-judgment — classification, grounding, gates, drafting, review verdicts, and the handoff `Why:`.
+judgment — classification, grounding, gates, drafting, review verdicts, and the handoff `Why:`. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 ## 1. Prep
 
@@ -99,7 +99,7 @@ Universal across every route:
 - **A tracked open question is a human's call** — never resolved from precedent or the decision gate.
   Record it in `## Open questions`; if the whole plan is gated, re-route rather than post a hollow plan.
 - **Handoff on clean exit** (§4). One `## Handoff` block ends every clean run — the seam gate's
-  epic-shaped abort included (comment posted, no plan, no label); it replaces any ad-hoc narration. Its one sanctioned companion is the
+  epic-shaped abort included (comment posted, no plan, no label); it replaces any ad-hoc closing narration. Its one sanctioned companion is the
   `## Plan summary` block ([`../_shared/plan-summary.md`](../_shared/plan-summary.md)) — rendered immediately before it whenever this session posted or refreshed a plan, and **read-only after it**: answer from what is in hand, write nothing.
 
 ## 4. Handoff

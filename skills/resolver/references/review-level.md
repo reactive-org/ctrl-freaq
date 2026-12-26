@@ -185,6 +185,11 @@ the head moves. It adds the pass to its phase, recomputes the head, and writes t
 replacing the old one (the line `parse.scan_rigor` reads, or a `Rigor:`-led second line; a person's other `Rigor:`-led
 prose stays). The envelope's `line` is what it wrote.
 
+**The `Test gate:` line** (#301) sits directly under the `Rigor:` line and records the pass's pre-push test outcome at the
+pushed HEAD ([`test-overlap.md`](test-overlap.md) §7, which owns its grammar, outcomes and writer). Run
+`parse.py test-gate-line` over the same staged body **after** `rigor-line`, which re-inserts the second line. The same
+writes carry it, and the epic integration PR carries none.
+
 **`## Out-of-plan changes`** is the third section written from the same calls, and the only one a script parses
 ([`../../_shared/review-threads.md`](../../_shared/review-threads.md) §8, `parse.scan_out_of_plan`): one
 `` - `<path>` — <reason> `` line per path any `assess` call in the run reported in `out_of_plan` — the §2 call and, on a

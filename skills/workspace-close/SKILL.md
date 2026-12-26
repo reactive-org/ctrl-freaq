@@ -10,7 +10,7 @@ The operator-side closer of the v3 workspace lifecycle: **open → work → eval
 workspace — merged, abandoned, or mis-opened — is reclaimed the same way, through this tool: it
 runs the consuming repo's `<!-- worktree-teardown -->` hooks (best-effort, **before** removal —
 the teardown commands live inside the worktree, and the block is discovered there too, so a branch
-may version its own teardown), then removes it, refusing on dirty or unpushed state. One interactive session; ends with a plain summary, never a `## Handoff`.
+may version its own teardown), then removes it, refusing on dirty or unpushed state. One interactive session; ends with a plain summary, never a `## Handoff`. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 ## 1. Prep
 

@@ -15,7 +15,7 @@ The target is the issue; the PR is the open PR whose head is the checkout's bran
     review     {head, available, truncated, viewer, counts, untrusted, next_f, threads_path} | null (no PR)
     items      [{key, seq, of, id, f, o, origin, url, path, subject, rank, flags, phase, claim,
                  reply_reason, advisory, group, security, root_text_path, link, excerpt, members,
-                 what_to_decide, impact, design, summary, explanations, captures, on_page}]  — `design`
+                 title, change, why_flagged, what_to_decide, impact, checked, not_checked, design, summary, explanations, captures, on_page}]  — `design`
                {target, summary} on a design thread or a design summary (#206, #241); `summary` a design
                summary's hash and `explanations` the explanation ids it approves (#241, else null and []); `captures` on
                a design item whose counted root carries a captures line (#237): `{state, caption, record, build}`, the
@@ -70,11 +70,14 @@ thread is counted once in `left_out`. **Order** (`rank`, `order_items`): the low
 keys — security 1; design, design-departure (#241), highlight (#257), sensitive, judgment 2; plan 3; out-of-plan 4; a thread with no known key 5 (an operator thread, or the flagless successor of a human-rooted one); routine 6 — then
 an advisory batch after every other thread of its rank (#181), then `F<n>`, then `O<n>`.
 
-**The template lines** (#181, `template_lines`): `what_to_decide` / `impact` are the text after the thread
-template's `**What to decide:**` / `**Impact:**` labels (`skills/_shared/review-threads.md` §2) on a pipeline
-root the reader counted, else `null` — never taken from a root anyone else wrote. A root posted before #245
-carries `**For users:**` in place of `**Impact:**`; `impact` reads it when no `**Impact:**` line is there, with no
-expiry, since those roots live on open PRs. `advisory` and `group` are
+**The template parts** (#181, `template_parts`): `title` is the root heading's, and `change` / `why_flagged` /
+`what_to_decide` / `impact` / `checked` / `not_checked` the text after the thread template's `**The change:**` /
+`**Why it's flagged:**` / `**Decide:**` / `**Impact:**` / `**Checked:**` / `**Not checked:**` labels
+(`skills/_shared/review-threads.md` §2) on a pipeline root the reader counted, else `null` — never taken from a root
+anyone else wrote. `what_to_decide` and `impact` are one line; the others run to the next label, so a list stays
+whole. A root posted before the shared layout carries `**What to decide:**` for `**Decide:**` and none of the new
+parts, and one before #245 `**For users:**` for `**Impact:**`; both are read with no expiry, since those roots live
+on open PRs. `advisory` and `group` are
 `read_threads`' stamp fields.
 
 **Phase mode** (`--phase <P>`, #172): the review of one resolver phase review (#257; a review pause before it).
@@ -690,31 +693,75 @@ def _root_text(comment):
     return "\n".join(lines).strip("\n") + "\n"
 
 
-# The thread template's two model lines (#181, contract §2 "Thread template"), read from a pipeline root's text:
-# each key's labels in the order they are tried. `impact`'s second label is the legacy one (#245): roots posted
-# before the rename carry `**For users:**`, and they are read with no expiry.
-_TEMPLATE_LINE_RE = {
-    "what_to_decide": (re.compile(r"^\s*\*\*What to decide:\*\*[ \t]*(\S.*?)\s*$", re.MULTILINE),),
-    "impact": (re.compile(r"^\s*\*\*Impact:\*\*[ \t]*(\S.*?)\s*$", re.MULTILINE),
-               re.compile(r"^\s*\*\*For users:\*\*[ \t]*(\S.*?)\s*$", re.MULTILINE)),
+# The thread template's one-line parts (#181, contract §2 "Thread template"), read from a pipeline root's text: each
+# key's labels in the order they are tried. The second label is the legacy one, read with no expiry: `**What to
+# decide:**` before the layout the walk and the thread share, `**For users:**` before #245.
+_TEMPLATE_LINE_LABELS = {
+    "what_to_decide": ("Decide", "What to decide"),
+    "impact": ("Impact", "For users"),
 }
+# The parts that may run over several lines (a list of members, of places to look): each ends at the next label.
+_TEMPLATE_SECTION_LABELS = {
+    "change": "The change",
+    "why_flagged": "Why it's flagged",
+    "checked": "Checked",
+    "not_checked": "Not checked",
+}
+# A curly apostrophe in a label reads as the straight one.
+_LABEL_RE = re.compile(r"^[ \t]*\*\*(%s):\*\*[ \t]*" % "|".join(
+    re.escape(label).replace("'", "['\u2019]") for label in sorted(
+        [label for labels in _TEMPLATE_LINE_LABELS.values() for label in labels]
+        + list(_TEMPLATE_SECTION_LABELS.values()))), re.MULTILINE)
+_FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 
 
-def template_lines(thread, comment):
-    """``{what_to_decide, impact}``: each the text after its label on the first such line of a pipeline
-    root the reader counted (`origin: pipeline`, its root `marked`), else ``None`` — absent, empty, or a root
-    anyone else wrote, whose text is never taken as the pipeline's (the plan's trusted-roots watchpoint).
-    ``impact`` is the `**Impact:**` line's, else the legacy `**For users:**` line's (#245). Pure."""
-    out = {key: None for key in _TEMPLATE_LINE_RE}
+def _fenced_spans(text):
+    """The ``(start, end)`` offsets of each closed fenced code block in ``text``, so a label quoted in one is never
+    read as a part. An unclosed fence is no span: every part after it would otherwise be lost. Pure."""
+    spans, opened, offset = [], None, 0
+    for line in text.split("\n"):
+        match = _FENCE_RE.match(line)
+        if match:
+            run, rest = match.groups()
+            if opened is None:
+                if run[0] == "~" or "`" not in rest:  # a backtick in the info string makes it inline code
+                    opened = (run, offset)
+            elif run[0] == opened[0][0] and len(run) >= len(opened[0]) and not rest.strip():
+                spans.append((opened[1], offset + len(line)))
+                opened = None
+        offset += len(line) + 1
+    return spans
+
+
+TEMPLATE_KEYS = ("title", "change", "why_flagged", "what_to_decide", "impact", "checked", "not_checked")
+
+
+def template_parts(thread, comment):
+    """The thread template's parts (:data:`TEMPLATE_KEYS`): the heading's title and the text after each label's first
+    use in a pipeline root the reader counted (`origin: pipeline`, its root `marked`), else ``None`` — absent, empty,
+    or a root anyone else wrote, whose text is never taken as the pipeline's (the plan's trusted-roots watchpoint).
+    A section part ends at the next label or the script's closing line; a line part at its line's end. A label inside
+    a fenced code block is quoted text, not a part. Pure."""
+    out = {key: None for key in TEMPLATE_KEYS}
     if thread.get("origin") != "pipeline" or not (comment or {}).get("marked"):
         return out
-    text = _root_text(comment)
-    for key, patterns in _TEMPLATE_LINE_RE.items():
-        for pattern in patterns:
-            match = pattern.search(text)
-            if match:
-                out[key] = match.group(1)
-                break
+    text = _root_text(comment).replace("\r\n", "\n").rstrip()
+    out["title"] = review_threads.root_title(text)
+    for closing in review_threads.CLOSINGS.values():
+        if text.endswith("\n" + closing):
+            text = text[:-len(closing)]
+            break
+    found = {}
+    fences = _fenced_spans(text)
+    matches = [m for m in _LABEL_RE.finditer(text) if not any(start <= m.start() < end for start, end in fences)]
+    for match, following in zip(matches, matches[1:] + [None]):
+        body = text[match.end():following.start() if following else len(text)]
+        found.setdefault(match.group(1).replace("\u2019", "'"), body)
+    for key, label in _TEMPLATE_SECTION_LABELS.items():
+        out[key] = found.get(label, "").strip() or None
+    for key, labels in _TEMPLATE_LINE_LABELS.items():
+        out[key] = next((line for line in (found.get(label, "").split("\n")[0].strip() for label in labels) if line),
+                        None)
     return out
 
 
@@ -1032,7 +1079,7 @@ def build_items(threads, stored, root, head, pr_range, pr_url, scratch, repo=Non
             "link": change_link(pr_url, anchor_path, rng, files) if path else None,
             "excerpt": excerpt,
             "members": members,
-        }, **template_lines(thread, comments[0] if comments else None)))
+        }, **template_parts(thread, comments[0] if comments else None)))
     design_page = None
     design_items = [item for item in items if review_threads.is_design_flags(item["flags"])]
     if stage_captures and design_items:

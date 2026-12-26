@@ -153,7 +153,7 @@ operator/decision-only phase is the operator-phase handoff above, not a revision
 the cursor selects nothing; an evaluator soft-reject lands exactly here. `dod_rejected` in `facts.revision.reasons` →
 re-route to `/ctrl-freaq:planner revise #<issue>` before any code: a veto no re-plan has reassigned
 (`facts.dod_vetoes[].reassigned_to` null) clears only by re-planning. Otherwise no phase ships and S6 projects only
-vetoes reassigned to phase 1 (single-phase — this push is that phase shipping): S5.1 runs at the **final** scope,
+vetoes reassigned to phase 1 (single-phase — this push is that phase shipping): with `facts.test_gate.settles_head` false the pass first runs the §8 gate it owes ([`../references/test-overlap.md`](../references/test-overlap.md) §1), then S5.1 runs at the **final** scope,
 iteration 1's input being the `facts.review_threads` threads a trusted human waits on and its trusted conversation, which holds the evaluator's review (`review-fix-round.md` "Resume hint"; `review_threads` in `reasons` says such a thread exists), plus, when `facts.polish.dispositions_trusted`, every `apply` entry.
 There is no nothing-to-do shortcut — `reasons` only shapes that input; a first round that settles with nothing
 committed pushes nothing and hands off forward, as an aborted or accepted loop's re-entry must.
@@ -164,10 +164,10 @@ Read [`../references/common-pitfalls.md`](../references/common-pitfalls.md) befo
 review work (anti-patterns extracted so they don't consume the load budget). Implement the current
 phase's `ships` in the workspace, iterating at unit-test granularity locally. **Doc catalogue:** a phase that adds, moves, removes, or materially rewrites a document in the catalogue's scope updates `docs/README.md`'s `<!-- doc-catalogue -->` block in the same commit — routine upkeep the plan never has to authorize — running `${CLAUDE_PLUGIN_ROOT}/scripts/doc_catalogue.py check --root "<facts.workspace.path>" --base-ref "origin/<facts.audit_ref>"` first, per [`../../_shared/doc-catalogue.md`](../../_shared/doc-catalogue.md) "Keeping it current" (`DOC_CATALOGUE_MALFORMED` → fix and re-run; a non-empty `confirm` → one consent card, `header: "Catalogue"`, reverting what the operator declines).
 
-**§8 pre-push verification gate** (mandatory before the loop's **first** `code-review`, and so before the phase's
-single push — the only test invocation before the loop starts; `code-review` runs no tests). Run the static checks
+**§8 pre-push verification gate** (mandatory on every pass that builds, and on any other that owes it, before the phase's
+single push; `code-review` runs no tests). Its front half blocks: run the static checks
 (`facts.config.static_checks`) and the **test-selection sub-agent** per
-[`../references/pre-push-test-selection.md`](../references/pre-push-test-selection.md) "§8". **If the selected command begins with
+[`../references/pre-push-test-selection.md`](../references/pre-push-test-selection.md) "§8". Then commit the phase's work, start the selected tests as a background run this main loop owns, and enter S5.1 without waiting: the loop's first `code-review` runs while they do. [`../references/test-overlap.md`](../references/test-overlap.md) owns that overlap — the cases that keep today's order (the tests run to completion before the commit), what may run meanwhile, **the join** that takes the result before any worktree edit, other test run, loop exit or push, and the recorded outcome; read it here. **If the selected command begins with
 `xcodebuild`** (or a wrapper that runs it), delegate to the `apple-platform-build-tools:builder` sub-agent, bounded to
 "run this exact command in this exact cwd, report pass/fail + first error; do NOT edit source, re-run with modified
 flags, or investigate." The gate is capped at 3 runs with a forced research breakpoint per
@@ -176,7 +176,7 @@ with reds** (`## Known failures` in the PR body) / **Defer the tests** (file fol
 (re-route to the planner). Never run the **full** canonical suite at this gate — targeted selection is the whole cost
 model (the full suite runs only in the epic baseline flow, in CI, and in the evaluator).
 
-**Stage the PR, commit, then loop — nothing is pushed until S5.2.** Commit the phase's work in the workspace. Fresh
+**Stage the PR, commit, then loop — nothing is pushed until S5.2.** Commit the phase's work in the workspace, between the gate's front half and its test run. Fresh
 mode: stage the body to `<facts.scratch>/pr.md` now (it gains sections during the loop) and open the PR only at S5.2.
 The body's **first line must be `Fixes #<issue-number>` (or `Closes #<issue-number>`)** — mandatory, not optional
 prose — so GitHub auto-links and auto-closes the issue on merge; without it the issue never auto-closes and the
@@ -187,11 +187,11 @@ change ([`pr-screenshots.md`](../references/pr-screenshots.md)). Title is `Fix: 
 (mandatory shape — `<summary>` is a short present-tense description of the fix; the evaluator's later squash-subject
 derivation reads a Conventional-Commits-prefixed title, so a consistently-shaped fresh-PR title keeps that derivation
 clean). Continue mode stages nothing here: the PR exists, and its closing keyword and title were set at fresh-PR open.
-Then run the **review loop** (S5.1).
+Then start the test run (`test-overlap.md` §2) and the **review loop** (S5.1).
 
 **Interrupted prior run.** An active `facts.interrupted` — read from this pass's full prep, never a `--refresh` one — resumes its phase per [`../references/phase-continuation.md`](../references/phase-continuation.md) §4.3. Absent or inactive → `facts.workspace.unpushed_commits` > 0 (either mode) means an earlier run stopped before
 its S5.2 push (workspace-open or the prior session's S5.2 pushed the branch, so the count is exactly that run's
-commits): they are its work — review them, don't rebuild them. When `<facts.scratch>/loop-comment.md` survives from
+commits): they are its work — review them, don't rebuild them — and untested until this pass's §8 gate runs, even with nothing left to build: a surviving `test-gate.log` is no evidence. When `<facts.scratch>/loop-comment.md` survives from
 it, seed the refuted-items list, any `Cold read:` record and the record's counters (`review-fix-round.md`) from it and keep it as the comment's opening section.
 
 ### S5.1 — Review loop
@@ -223,7 +223,7 @@ the three-dot range on **every** phase — the scope rule's `<base>`, the cumula
 `code-review` left to find its own target reads the stale PR, or only the commits since upstream; `<context>` on every
 phase = `facts.phases` with the current phase marked, the plan's `## Architecture decisions` / `## UI decisions` /
 `## Deviations from project docs` bullets (so the reviewer reads a half-wired seam as deferred and a locked decision as
-locked), the reference's **materiality** bar for doc findings, in its words, and `facts.config.review_guidance.text`
+locked), the reference's **materiality** bar for doc findings, in its words, the fixed sentence "Review by reading only: do not edit any file in this checkout and do not run its tests, because a test run may be using it.", and `facts.config.review_guidance.text`
 when present, under `Repo review guidance (owner-written):`. Assemble `<context>` once at loop entry and reuse it
 verbatim every round; only the current-phase marker differs between phases. `code-review` honours `<level>`; its target
 is every token after the level, so the range lands first and `<context>` reaches it as text on the same line — the fix
@@ -253,17 +253,17 @@ not tell a round of nits from a round of new bugs.
    prior rounds' `Settled (not addressed):` blocks (`facts.resume`), and treats every `facts.polish` entry marked `apply` as
    Addressable whatever its tier when `facts.polish.dispositions_trusted`), deadlock-check against both lists, send
    step 4's qualifying dismissals to the **dismissal check**, list the **fix plan** for every item it will fix (the **fix-design** sub-agent
-   designs a hot seam's lines) and check it as a set before the first edit, fix them, defect-inject every new
+   designs a hot seam's lines) and check it as a set before the first edit, take the join before that edit while the §8 run is out (`test-overlap.md` §4; the failures it leaves join this round as defects, §5 there), fix them, defect-inject every new
    or changed assertion, run the §10.6 pre-push gate (main-conversation test selection, [`../references/pre-push-test-selection.md`](../references/pre-push-test-selection.md) §10.6), commit, and
    stage the round's reply — the push and the reply both wait for S5.2. "Approved" is **not** the exit
    condition — you re-classify every listed item; soft politeness ("not blocking") does not move an item out
    of Addressable. A guard rail (deadlock / architectural / verification failure / grounding violation) is a
    direct `AskUserQuestion` card per the reference, rendered at the point it fires. A
    **grounding-violation** item is never filed as a follow-up — the hard block exists to stop the ship.
-3. Take the round's `round` usage reading first (`phase-continuation.md` §4.2): `wrap` → its 90% wrap-up, ending S5.1 and the session unpushed. Otherwise branch on the round's **defect count**, not on the verdict's approval line:
+3. Take the round's `round` usage reading first (`phase-continuation.md` §4.2): `wrap` → its 90% wrap-up, which stops a §8 run still out, ending S5.1 and the session unpushed. Otherwise branch on the round's **defect count**, not on the verdict's approval line:
    - **Zero** — the round addressed nothing that keeps the loop open: an approved verdict with no defect,
      *or* a non-approving verdict whose every item classified as Explicitly-deferred (registered),
-     Plan-settled, Deferred-by-plan, Refuted, or polish → the loop has **settled** (a reviewer that never approves
+     Plan-settled, Deferred-by-plan, Refuted, or polish → the loop has **settled** — provisionally while the §8 run is out: step 4 may run, then wait at the join, where a failed run reopens the loop with a fix round of its own (`test-overlap.md` §5) — (a reviewer that never approves
      must not spin an unchanged PR; name the outstanding items with their follow-up URLs or plan
      citations in the PR body — fresh mode: the staged `pr.md`). A round whose only fixes were polish
      first gets one **light re-review** while `steps.review_rounds` is `null` (the `full` value): `code-review` at `medium` over that round's own commits
@@ -278,13 +278,13 @@ not tell a round of nits from a round of new bugs.
      renders the **stall card** while the pass's `steps.stall_card` is true (the `full` value; false → re-run step 1, the "Limit" bullet replacing the card). **Churn** — at least 2 defects, most of them loop-induced — is the
      card's evidence and adds its **Re-plan** option. A round that rendered the `Review loop` or
      `Settled item` card does not also render the stall card — the repeated item is the more specific signal.
-   - **Limit** — a set `steps.review_rounds` caps S5.1 at that many `code-review` rounds per pass (a resumed interrupted pass, a revision run's included, continues its count of S5.1 rounds from its record; any other revision run or changes-required pass starts at 0; the cold read's, the security round's, finalisation's and an `apply` round's reviews never count — an `apply` round being a revision run's: the `apply` entries the evaluator sent back are fixed in iteration 1, and that round takes one light re-review over its commit, uncounted, with no Reset: a defect it finds is left open, polish it finds is recorded unfixed, and a dismissal in it takes the dismissal check under the pass's `steps.dismissal_check`, an overturned one a defect it found). The last permitted round's defects are fixed, any it cannot fix becoming follow-ups; when it found a defect the loop exits **`budget`** — no later S5.1 round checks those fixes, and it is never `accepted`, never the operator's answer — else it settles. The `budget` exit itself is a highlight warning sign, is named in the PR body as an `Accept current` override is, and is one review-deferred follow-up for S7's checkpoint card: a re-check of the fixes no later S5.1 round checked, its description naming the round limit and the last round's defect `R` ids — the defects stay fixed, never reopened or filed one by one. Every defect the level leaves open unfixed — here, in step 4's one-time reviews, in an `apply` round, or in finalisation's bounded rounds (`finalisation.md` §1.5, §4) — is **left open**: a review-deferred follow-up for S7's checkpoint card, named in the PR body as an `Accept current` override is, and a highlight warning sign (`phase-continuation.md` §2). Under a limit the Zero branch's polish-only light re-review does not run, and there is no Reset; the `apply` round's and finalisation's bounded light re-reviews still do.
+   - **Limit** — a set `steps.review_rounds` caps S5.1 at that many `code-review` rounds per pass (a resumed interrupted pass, a revision run's included, continues its count of S5.1 rounds from its record; any other revision run or changes-required pass starts at 0; the cold read's, the security round's, finalisation's and an `apply` round's reviews never count, nor does the one run a gate failure's fix gets once the rounds are spent (`test-overlap.md` §5) — an `apply` round being a revision run's: the `apply` entries the evaluator sent back are fixed in iteration 1, and that round takes one light re-review over its commit, uncounted, with no Reset: a defect it finds is left open, polish it finds is recorded unfixed, and a dismissal in it takes the dismissal check under the pass's `steps.dismissal_check`, an overturned one a defect it found). The last permitted round's defects are fixed, any it cannot fix becoming follow-ups; when it found a defect the loop exits **`budget`** — no later S5.1 round checks those fixes (one that carried a gate failure still gets that one run), and it is never `accepted`, never the operator's answer — else it settles. The `budget` exit itself is a highlight warning sign, is named in the PR body as an `Accept current` override is, and is one review-deferred follow-up for S7's checkpoint card: a re-check of the fixes no later S5.1 round checked, its description naming the round limit and the last round's defect `R` ids — the defects stay fixed, never reopened or filed one by one. Every defect the level leaves open unfixed — here, in step 4's one-time reviews, in an `apply` round, or in finalisation's bounded rounds (`finalisation.md` §1.5, §4) — is **left open**: a review-deferred follow-up for S7's checkpoint card, named in the PR body as an `Accept current` override is, and a highlight warning sign (`phase-continuation.md` §2). Under a limit the Zero branch's polish-only light re-review does not run, and there is no Reset; the `apply` round's and finalisation's bounded light re-reviews still do.
    - **Reset** — when a light re-review, the cold read or finalisation's round reopens a settled loop with
      a defect or a dismissal to check, the next round counts as round 1: a fresh baseline, an unused grace round (the
      ceiling's count carries on).
-   - **An operator message** that arrived during the round is acted on now, after the round's commit, never by abandoning it ([`../references/phase-continuation.md`](../references/phase-continuation.md) §4.4): notes on this phase are the next round's input (a settled loop re-opens on them, Reset) — except, on the final pass, a note naming polish ledger ids after finalisation's announcement, a disposition answer [`finalisation.md`](../references/finalisation.md) §3 handles; notes on an earlier shipped phase are posted and held for its changes round.
+   - **An operator message** that arrived during the round is acted on now, after the round's commit (a change request, after the join too), never by abandoning it ([`../references/phase-continuation.md`](../references/phase-continuation.md) §4.4): notes on this phase are the next round's input (a settled loop re-opens on them, Reset) — except, on the final pass, a note naming polish ledger ids after finalisation's announcement, a disposition answer [`finalisation.md`](../references/finalisation.md) §3 handles; notes on an earlier shipped phase are posted and held for its changes round.
    - Settled (or `budget`) and the cold read has **not** run on this phase — in this pass, nor per step 4's PR record
-     at this HEAD → step 4. Settled and it **has** → S5.1 is done; go to S5.2 (a `budget` exit too).
+     at this HEAD → step 4. Settled and it **has** → S5.1 is done; go to S5.2 (a `budget` exit too). S5.1 is never done while the §8 run is out: here and in step 4, "S5.1 is done" holds only once the join is taken and no failure reopened the loop.
 
    After `code-review`'s verdict lands, your next emissions are the round's **operational beats** (the
    classification, the fix plan, the edits, the gate), not a recap — stopping at the verdict is
@@ -304,13 +304,13 @@ not tell a round of nits from a round of new bugs.
    progress call the model makes on its own work, not a budget — reaching it means the rule misfired. Card and ceiling are the pass's `steps.stall_card` at true, the `full` value; false → neither, the "Limit" bullet replacing both.
 
    **A guard rail's answer can end the run.** **Re-plan** and **Restructure** re-route to the planner,
-   **Abort** / **Abort loop** stop the run: each leaves S5.1 immediately — no further `code-review`, no cold
-   read; a **Re-plan** first fixes the round's independent defects (the reference's "Guard rails") —
+   **Abort** / **Abort loop** stop the run: each stops a §8 run still out (`test-overlap.md` §6) and leaves S5.1 immediately — no further `code-review`, no cold
+   read; a **Re-plan** first fixes the round's independent defects, taking the join instead of the stop when there are any (the reference's "Guard rails") —
    pushes what it has committed via S5.2 (in fresh mode that opens the PR; the remote ends where
    today's per-round pushes left it) and runs S7, then goes to the routed playbook's handoff, whose
    `Why:` quotes what triggered it. Only the continuing answers (**Try another angle**, **Accept + defer**,
    **Push with reds**, **Defer the tests**, a named architectural path, **Continue**) resume this loop.
-4. **Cold-read audit — once per phase, after settle.** The PR is the record: the round reply carries
+4. **Cold-read audit — once per phase, after settle** — a provisional one included: it may run before the join, and still counts for the phase when a failed run then reopens the loop. The PR is the record: the round reply carries
    `Cold read: phase <N> @ <sha>` (`<N>` the phase number, `1` for a single-phase issue; `<sha>` HEAD at
    dispatch — a local commit S5.2 pushes unchanged), seeded on resume only from a trusted comment (`facts.resume`) or an interrupted run's local `loop-comment.md` ("Resume hint"), so a forged line never skips this audit. A prior record for this phase whose `<sha>` **is**
    HEAD → nothing committed since; skip it, S5.1 is done. A record whose `<sha>` is an ancestor of HEAD →
@@ -325,16 +325,16 @@ not tell a round of nits from a round of new bugs.
    per-finding conversation reaches only rounds later, if at all — never the round-by-round history.
    `code: AMBIGUOUS` (missing or empty staged diff) → repair the staging and re-dispatch, or surface the
    failure to the operator; never read it as "no findings". An empty `## Findings` → stage the
-   `Cold read: phase <N> @ <sha>` line into the loop comment; S5.1 is done. Findings → run one fix round (step 2,
+   `Cold read: phase <N> @ <sha>` line into the loop comment; S5.1 is done, the join taken (step 3). Findings → run one fix round (step 2,
    those findings as the verdict; its reply carries the `Cold read:` line), then continue at step 1 under
    step 3's rules — the cold read is never dispatched twice for one phase, so the next settle ends S5.1.
-   `code-review` stays the terminal gate; the cold read supplements the reviewer, never substitutes for it. All of this is the pass's `steps.cold_read` at `every-phase-loop`, the `full` value. At `every-phase-once` it runs on every phase, after a `budget` exit too, and its findings get one fix round then, when that round committed, one `code-review` at the pass's level over its commit (`<round sha>^...HEAD`), neither counted by the limit, with no Reset: a defect that review finds is left open, and polish either read finds is recorded unfixed; S5.1 is then done. At `final-once` it runs on the final pass only (a non-final pass skips this step) and always runs, after a `budget` exit too: one fix round with no re-review, polish recorded unfixed, uncounted; S5.1 is then done. A dismissal in either one-time review takes step 4's dismissal check under the pass's `steps.dismissal_check`, and an overturned one is a defect that review found.
+   `code-review` stays the terminal gate; the cold read supplements the reviewer, never substitutes for it. All of this is the pass's `steps.cold_read` at `every-phase-loop`, the `full` value. At `every-phase-once` it runs on every phase, after a `budget` exit too, and its findings get one fix round then, when that round committed, one `code-review` at the pass's level over its commit (`<round sha>^...HEAD`), neither counted by the limit, with no Reset: a defect that review finds is left open, and polish either read finds is recorded unfixed; S5.1 is then done. At `final-once` it runs on the final pass only (a non-final pass skips this step) and always runs, after a `budget` exit too: one fix round with no re-review, polish recorded unfixed, uncounted; S5.1 is then done. A dismissal in either one-time review takes step 4's dismissal check under the pass's `steps.dismissal_check`, and an overturned one is a defect that review found. Either value's fix round that also carries a gate failure takes its review from `test-overlap.md` §5 instead, and S5.1 is done only after it.
 
 ### S5.2 — Push the phase, once
 
 Every exit from S5.1 lands here — settle, **Accept current**, `budget`, or a terminating guard-rail answer — and this is the
 phase's **only** push (a final pass's CI fixes excepted, [`ci-watch.md`](../references/ci-watch.md) §7): the loop commits locally and never pushes, because each per-round push started CI on code the
-next round was about to change. Uncommitted edits are never pushed. On the **final** pass (S5.1 "Scope"), a settle or
+next round was about to change. Uncommitted edits are never pushed. **It pushes only on a settled test gate** — `passed`, `none-selected`, or `accepted` on the `Tests red` card (`test-overlap.md` §7) — or on a terminating answer, whose outcome may be `failed` or `unfinished` (the epic route records none: its evidence is the `Baseline established` comment and its rounds' own gates). On the **final** pass (S5.1 "Scope"), a settle or
 **Accept current** exit first runs **finalisation** once (a `budget` exit too) — the security pass, then the polish triage, fixes landing
 in one more S5.1 round — per [`../references/finalisation.md`](../references/finalisation.md).
 Push from the workspace:
@@ -353,7 +353,7 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py create-pr <owner/repo> "<facts.scrat
 
 On a standard or story final pass, start the CI step now — the PR exists — per [`ci-watch.md`](../references/ci-watch.md) §1–§2, so S5.2's remaining writes, S6 and S7 run while CI runs. `--base`/`--head` are always explicit facts from the workspace (never inferred from cwd). Continue mode (a non-final pass after its shipped-diff call, [`review-level.md`](../references/review-level.md) §5): when the
 loop changed the PR body (outstanding settled items, ledger entries or note rewrites, an `Accept current` or left-open override,
-`## Known failures`, `## Out-of-plan changes`, `## Decided deviations`, `## Design departures`) — and on every later phase, to refresh `## Risk` / `## How to revert`, and on every pass, to refresh the `Rigor:` line with that pass (`parse.py rigor-line`, [`review-level.md`](../references/review-level.md) §4; the epic route excepted) — stage the updated body and apply it with `edit-pr-body`. Both writes take one `--attach` per
+`## Known failures`, `## Out-of-plan changes`, `## Decided deviations`, `## Design departures`) — and on every later phase, to refresh `## Risk` / `## How to revert`, and on every pass, to refresh the `Rigor:` line with that pass (`parse.py rigor-line`, [`review-level.md`](../references/review-level.md) §4; the epic route excepted) and, after it, the `Test gate:` line with the pass's outcome at the pushed HEAD (`parse.py test-gate-line`, `test-overlap.md` §7; the same exception; fresh mode's staged `pr.md` takes both before `create-pr`) — stage the updated body and apply it with `edit-pr-body`. Both writes take one `--attach` per
 screenshot ([`pr-screenshots.md`](../references/pr-screenshots.md) §4). Either mode, the `## Polish` ledger
 ([`../../_shared/polish-ledger.md`](../../_shared/polish-ledger.md)) gains one entry per polish item the loop left
 — `open`, `drop` if no shown cost, or finalisation's disposition (taken unasked, `auto:`, or answered) — and `applied (commit <sha>)` on each `apply` item it

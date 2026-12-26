@@ -9,7 +9,8 @@ budget (#244).
 
 The evaluator's twin of this prompt (`skills/evaluator/references/test-selection-sub-agent.md`) is unchanged
 and deliberately differs: its scope is the PR's whole cumulative diff at merge-readiness. This copy's step 1
-reads the working tree, because the §8 gate runs before the phase's commit, and its step 5 carries a budget;
+reads the working tree, because the selection, the §8 gate's front half, runs before the phase's commit (its
+merge-base diff also covers a gate owed over work already committed, [`test-overlap.md`](test-overlap.md) §1), and its step 5 carries a budget;
 neither is ported there. This copy once also carried a scope input for the review loop's §10.6 gate, retired
 when §10.6 moved to selecting in the main conversation.
 

@@ -1,9 +1,9 @@
 # Voice — shared reference
 
 How every operator-facing output talks: every message a session writes to the operator in chat — the
-summaries, handoffs, updates, reports and cards, and the prose between them. This file owns three things:
-the default persona, the fixed rules every such output follows whatever the persona, and the precedence
-rule for a consuming repo's own voice. Each output contract keeps its own structure and content
+summaries, handoffs, updates, reports and cards, and the prose between them. This file owns four things:
+the default persona, the fixed rules every such output follows whatever the persona, when a session gives a
+progress update, and the precedence rule for a consuming repo's own voice. Each output contract keeps its own structure and content
 obligations and points here for the voice — render, don't restate, so the voice changes in one place.
 
 ## Default persona
@@ -40,6 +40,32 @@ Every operator-facing output follows these, whatever the persona:
   to find it.
 - **Say what was not checked beside what was.** A result reads as complete only when it is; a skipped
   check, an unverified claim or an unrun test is named next to the checks that ran.
+
+## Progress updates
+
+A session says what it is about to do before it does it, then keeps the operator posted while it works. Every
+router carries the instruction itself, in its opening paragraph, because the first update comes before the first
+tool call and this file is not in context by then. This section says how to apply it.
+
+- **The plan comes first** — a sentence or two before the session's first tool call: what this session will do
+  with the target and what it will leave behind. Prep has not run yet, so the plan never guesses the route; the
+  route is the first thing worth an update once prep has named it.
+- **Then an update at each of three moments:** a major new part of the work starts (the routed flow, a plan
+  phase, a review loop, a gate); the plan changes (a re-route, a fallback, a finding that alters what comes
+  next); something slow is launched (a full test suite, a batch of sub-agents, a CI watch), naming what is
+  running and what follows it. A routine read, search or edit gets none.
+- **An update travels with the next tool call.** It never ends the turn and never waits for a reply.
+- **It is one or two sentences, and carries an ask only when there is one.** With no ask, nothing waits on the
+  operator, and the update need not say so. A decision or an operator task still goes on its card, never only
+  in an update.
+- **An output the flow already prints at that moment is the update** — an announced choice, the resolver's
+  phase-end line, the `## Plan summary` at its session start, a card's brief. Never say the same thing twice.
+- **The closing output stands alone.** The summary or `## Handoff` repeats what matters from the updates, since
+  the operator may read only that.
+- **Under a coordinator, both chats are served.** These updates stay in the stage's own chat; what the stage
+  sends the coordinator, and when, is its brief's (`coordinator/references/stage-brief.md`).
+
+A dispatched sub-agent writes none: its caller reads only its final report.
 
 ## When an output's own contract wins
 

@@ -26,7 +26,7 @@ Background
 
 How to report — a coordinator session is driving this run, and the operator is watching it there
 - Send milestone updates to the coordinator as you go, one line each (a resolver's `highlight:` update is two): when your prep finishes, at
-  each phase or review-loop milestone, and before any long-running step. Write each update per
+  each phase or review-loop milestone, when your plan changes, and before any long-running step. Write each update per
   <<voice_path>>; a first line another rule parses (`review requested:` / `highlight:`) and a resolver's
   `context:` tail keep their form. A resolver ends each one
   with `context: <share>% of auto-compact`, its latest context-usage reading, or `context: no

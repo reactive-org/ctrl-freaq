@@ -148,6 +148,18 @@ class DesignSummaryContractTests(unittest.TestCase):
             self.assertIn("`%s`" % reason, flags, reason)
         self.assertIn("Its `full` value holds all eight kinds", flags)
 
+    def test_the_template_and_both_posters_name_every_part_the_walk_reads(self):
+        labels = ("The change", "Why it's flagged", "Decide", "Impact", "Checked", "Not checked")
+        template = self._section("### Thread template", "`decision` (#169)")
+        order = [template.index("**%s:**" % label) for label in labels]
+        self.assertEqual(order, sorted(order))
+        for name in ("evaluator/references/review-threads.md", "resolver/references/phase-continuation.md"):
+            text = (REPO_ROOT / "skills" / name).read_text(encoding="utf-8")
+            self.assertIn("Title:", text, name)
+            self.assertNotIn("What to decide", text, name)
+            for label in labels:
+                self.assertRegex(text, r"\*\*%s:?\*\*" % label, name)
+
     def test_the_closing_order_follows_closing_kind(self):
         template = self._section("### Thread template", "`decision` (#169)")
         order = [template.index(s) for s in ("any `security:` key →", "a design summary (every key",

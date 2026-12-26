@@ -160,12 +160,12 @@ The **pipeline stages** are `drafter`, `researcher`, `slicer`, `designer`, `plan
 `review-report` (#98) is read-only: one prep call reads a repo's PRs and reports how the review loop
 behaved, from the record [`skills/_shared/review-loop-record.md`](skills/_shared/review-loop-record.md)
 defines. `review` (#171) runs in an issue's worktree and walks the operator through the PR's review
-threads still waiting on a person, one at a time, after a linked orientation and agenda (#245): each item a heading,
-a summary paragraph, its bold **Decide** / **Impact** lines and links first — the thread, and its change in the Files
+threads still waiting on a person, one at a time, after a linked orientation and agenda (#245): each item a titled heading,
+the poster's own labelled parts (**The change**, **Why it's flagged**, **Decide**, **Impact**, **Checked**, **Not checked**) and links first — the thread, and its change in the Files
 view, line-anchored where the thread's lines are in the diff — then its script-cut excerpt, rendered by the script as
 labelled code blocks in the file's language, Before and After for changed code, each linked to its change, which the
 walk prints as they stand (#277) (`scripts/prep_review.py` reads and orders them and builds both links, an advisory batch after every gating item; it
-takes each item's **What to decide** and **Impact** verbatim from a pipeline root's thread template, #181 — a root posted before #245 carries **For users**, still read — and shows every
+takes each item's parts verbatim from a pipeline root's thread template (`template_parts`), #181 — an older root carries **What to decide** and, before #245, **For users**, both still read — and shows every
 file a batch, a sensitive group or a file with its riders covers, one link each; for a design item, #237, it reads both captures from
 the counted root's captures line, stages them — an uploaded one through `design_record.fetch_capture`'s allowlist, a
 repo path from the checkout, a local path never — and writes one page for every design finding, each side by side with Flip and Overlay controls, through
@@ -341,6 +341,12 @@ is no intermediary agent between a skill and its scripts (v1's mechanical execut
 lived under `agents/`, was retired at S20 — its eight rules landed on the scripts and the router,
 per [architecture.md §7](docs/architecture.md)'s mapping table).
 
+- **The resolver's first review overlaps its pre-push tests** (#301,
+  `skills/resolver/references/test-overlap.md`, a main-loop procedure). The §8 gate's static checks and selection
+  block; the phase is committed; the selected command then runs in the background, owned by the main loop, while the
+  first `code-review` and other read-only work run. The **join** takes the result before the first worktree edit, any
+  other test run, the loop's end or S5.2's push. A no-background host and the Apple builder delegation keep the serial
+  order. The outcome is the PR body's script-written `Test gate:` line.
 - **The facts block.** `prep_<skill>.py` assembles the session's entire starting state in **one
   call** and emits it as the envelope payload ([prd.md §9.2](docs/prd.md)): repo, scratch dir, root
   SHA, target, the state `vector`, `suggested_playbook`, workspaces, pinned config, parsed DoD,
@@ -596,7 +602,11 @@ per [architecture.md §7](docs/architecture.md)'s mapping table).
   `review_threads.py flags` its one reader. And `scan_rigor` / `rigor_of_phase` (#198) — the PR body's `Rigor:`
   line (`Rigor: <level>[ · phase <N> <passes>…]`, `!` marking a pass on `full` rules; never raising), which
   `review_report.py` and `prep_evaluator`'s `facts.rigor_record` read — plus `rigor-line`, the resolver's S5.2
-  writer subcommand for it, always `ok`. And `scan_design_comparison` (#206) — the design comparison's
+  writer subcommand for it, always `ok`. And `scan_test_gate` (#301) — the PR body's `Test gate: <outcome> @ <40-hex
+  sha>` line under it (`TEST_GATE_OUTCOMES`; `TEST_GATE_SETTLED` the three a push may carry on a normal exit; never
+  raising, a line off the grammar is no line), which `prep_resolver`'s `build_test_gate` joins with own-account trust and
+  the workspace HEAD into `facts.test_gate` — `settles_head` false makes a pass that builds nothing run the §8 gate
+  first — plus `test-gate-line`, its S5.2 writer, run after `rigor-line`. And `scan_design_comparison` (#206) — the design comparison's
   `## Comparison` verdict (`` - `<state-id>` · match `` / `` - `<state-id>` · differs `` lines over
   `DESIGN_VERDICTS`, each `differs` followed since #241 by one indented `- <aspect> — <difference>` line per
   difference, the aspect one of `DESIGN_ASPECTS` (`flow` / `state` / `copy` / `layout`), each reported in
@@ -799,11 +809,11 @@ per [architecture.md §7](docs/architecture.md)'s mapping table).
   read), and `prep_evaluator`'s `facts.highlights` lists each highlighted shipped phase with its live highlight head
   or none and any head a review retired when its file left the diff, the evaluator's backstop. No readable verdict
   (`OUT_OF_PLAN_TRIAGE_UNREAD`) batches nothing. Every root follows one **thread template** (#181,
-  `skills/_shared/review-threads.md` §2): `stamp_root` writes the stamp and `**F<n>**`, a `file` thread's
+  `skills/_shared/review-threads.md` §2): `stamp_root` writes the stamp and the heading (`### F<n> · <title>`, lifted from the body's `Title:` line; `**F<n>**` without one), a `file` thread's
   `[View the change](…)` link, one per file on a multi-file thread at its head name, up to `LINK_LINE_CAP` then one `LINK_REMAINDER` line to the Files view (`flags`' `link_paths`; `diff_link`, whose `diff_anchor` is the one formula `phase_review.build_links` also
   uses — its URLs byte-identical), and one closing line from `CLOSINGS` (`closing_kind`: security, group, batch,
   advisory batch, general), so the instruction always matches how the answer is read; the model writes the body
-  between — the signal, `**What to decide:**`, `**Impact:**` (#245; `prep_review.py` still reads the legacy `**For users:**`), what it checked. `review-post` builds the link from
+  between — `**The change:**`, `**Why it's flagged:**`, `**Decide:**`, `**Impact:**`, `**Checked:**`, `**Not checked:**`, which the review walk prints verbatim (`prep_review.py` still reads the legacy `**What to decide:**` and `**For users:**`). `review-post` builds the link from
   its own `<owner/repo>` and `<pr>` with no read, keeping the size gate ahead of the first `gh` call.
   `confirm_dismissals`, composed by both preps, sets `facts.security.entries[].thread`: a dismissal citing a
   thread counts only when that thread is the finding's own (its root's `Claim:` line equals the entry's claim,
@@ -1031,7 +1041,10 @@ now the same rule everything else follows rather than an exception.
   follows whatever the persona (conclusion first; say what the operator must do or decide, or that nothing is
   needed; the operator's altitude; no undecoded pipeline vocabulary; every reference paired with its name;
   internals out of prose; link to the thing
-  itself; say what was not checked), the rule that an output's own contract wins inside its ids, `file:line`
+  itself; say what was not checked), when a session gives a progress update (its plan before the first tool call, then a short
+  update alongside the next one when a major new part starts, the plan changes or something slow is launched; from the
+  Opus 5.6 prompting guide, and carried word for word in every router's opening paragraph because that first update
+  precedes any read of `voice.md`), the rule that an output's own contract wins inside its ids, `file:line`
   evidence, quotes and parsed lines (proposed GitHub text shown for approval keeping its own template), and the
   precedence rule for the consuming repo's `<!-- ctrl-freaq-voice -->` block, which replaces the persona and
   nothing else. Its reach is every message a session writes to the operator in chat: all eighteen routers carry
@@ -1087,6 +1100,8 @@ now the same rule everything else follows rather than an exception.
   finalisation proposes `apply` for anything in scope, true at head and clearly right (applying costs a
   fix round), the evaluator only for the ledger's "Apply criteria" (applying costs a session). Never
   restate the card's options outside it.
+- (`Rigor:` and `Test gate:`, the PR body's second and third lines, are the resolver's own: `review-level.md` §4 and
+  `test-overlap.md` §7 in `skills/resolver/references/`, not `_shared` contracts.)
 - `security-review.md` — the security pass's PR-body `## Security review` record (a `Reviewed:` SHA plus
   `SEC-<n>` entries, `open` / `fixed (commit <sha>)` / `dismissed`) and the one procedure both callers
   run: stage the cumulative diff, dispatch the sub-agent, match findings to entries, re-check at head. Only

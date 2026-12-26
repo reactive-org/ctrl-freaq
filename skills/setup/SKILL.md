@@ -13,7 +13,7 @@ operator for what can't be inferred, confirms every draft as a diff, stages the 
 and **offers** the landing (commit + push + PR) as one final gate. One interactive session; it edits
 local Markdown and the repo-root `.gitattributes`; its only GitHub writes are the landing PR and the `rigor:*` labels beside it (§3). Read this router, run prep, run the one flow, close with a summary.
 Your judgment is detection/grounding, the interview answers, the diff-and-confirm, and the
-research-and-propose blocks.
+research-and-propose blocks. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 ## 1. Prep
 

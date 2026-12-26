@@ -57,6 +57,12 @@ Its PR line carries the PR's actual state — `draft` on a multi-phase PR, `open
 (S5.2 opens only a multi-phase PR as a draft) — and the `Workspace:` line points at this worktree either
 way, since the revise grounds on the PR head.
 
+**Test gate in the `Why:`.** When the pass pushed with a `failed` or `unfinished` test gate
+([`test-overlap.md`](test-overlap.md) §7 — only a terminating answer does), every shape's `Why:` says so: which tests
+failed, or that the tests did not finish, and that the next session runs the gate before its own push. The 90% wrap-up's
+`Why:` says the same of its unpushed commits when it stopped a run or the run had failed. An `accepted` gate is named with
+the operator's **Tests red** answer. The `PR:` line's `health:` stays `not run`: the field is the evaluator's.
+
 **CI step in the `Why:`.** On a standard or story route's final pass ([`ci-watch.md`](ci-watch.md); the epic route runs no CI step), every shape's `Why:` names the CI step's
 outcome, check by check: green at the pushed head, fixed (commit), recorded as a known failure (with its issue), or
 an operator's **Tests red** answer. A skipped step says so with its reason — no CI, checks not registered, CI

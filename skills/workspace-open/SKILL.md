@@ -11,7 +11,7 @@ call derives the branch (linked-first — an existing GitHub-linked branch is ad
 never re-derived), links it to the issue, creates or reuses `.worktrees/<branch>` under the main
 checkout, and runs the consuming repo's `<!-- worktree-setup -->` hooks. It ends with a plain
 summary telling the operator **where to start the next session** — it never proceeds into
-planning or resolution itself.
+planning or resolution itself. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 ## 1. Prep
 

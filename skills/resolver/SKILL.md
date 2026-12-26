@@ -9,7 +9,7 @@ The implementation stage of the pipeline: a filed, planned issue in → a PR (or
 `## Handoff` out. One issue-resolution attempt per session, shipping phases until a checkpoint; a fresh
 session on every re-entry (nothing survives between sessions except what is persisted to GitHub). Read
 this router, run prep, route to exactly one playbook, then hand off. Scripts own the mechanical work; your
-judgment is the audit call, the plan-gate call, the code, the review verdicts, and the handoff `Why:`.
+judgment is the audit call, the plan-gate call, the code, the review verdicts, and the handoff `Why:`. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 ## 1. Prep
 
@@ -30,7 +30,7 @@ labels/`blocked_by`/`blocking`), `vector` (`type` × `mode` × `prior_pr_row`, p
 `comment_only`), `suggested_playbook`, `prior_pr`, `plan` (present/SHA/comment-id/url), `phases` (parsed `##
 Phases`), `tracker` (continue mode: the prior PR's `## Phase tracker` rows plus `diff` — the row set reconciled
 against `phases`, with `diff.conflict` the gate — and `last_shipped`, the shipped phase nearest HEAD: the non-final
-review's diff base), `phase_changes` (#257: shipped phases with a thread in `changes-requested` — S4's changes round), `polish` (the PR's `## Polish` ledger), `out_of_plan` (its `## Out-of-plan changes` lines, with `reasons_trusted` — this account's PR — for a phase review's thread text), `design_departures` (#241: its `## Design departures` lines, which S5.2 keeps, with `trusted` on the same terms for design-check step 3.1), `review_threads` (its review threads + trusted conversation, [`../_shared/review-threads.md`](../_shared/review-threads.md)), `revision` (`active` + `reasons`: the S4 revision run),
+review's diff base), `phase_changes` (#257: shipped phases with a thread in `changes-requested` — S4's changes round), `polish` (the PR's `## Polish` ledger), `out_of_plan` (its `## Out-of-plan changes` lines, with `reasons_trusted` — this account's PR — for a phase review's thread text), `design_departures` (#241: its `## Design departures` lines, which S5.2 keeps, with `trusted` on the same terms for design-check step 3.1), `test_gate` (#301: its `Test gate:` line — `settles_head` false means a pass that enters the review loop without building owes the §8 gate first, [`references/test-overlap.md`](references/test-overlap.md) §1), `review_threads` (its review threads + trusted conversation, [`../_shared/review-threads.md`](../_shared/review-threads.md)), `revision` (`active` + `reasons`: the S4 revision run),
 `dod` (the issue's `## Definition of done` bullets, each with its annotation), `open_questions` +
 `open_questions_gate` (the hard gate), `audit_ref` (a **bare** branch name), `config` (the three gate-config blocks
 read from **this worktree's working tree**, uncommitted edits included; `config.source` names the checkout/branch/SHA
@@ -130,7 +130,7 @@ Universal across every route:
 - **Faithful reporting.** Lead with the outcome; report failures verbatim with evidence; declare
   skipped work. Print each judgment sub-agent's rationale before acting on it — the plan summary is one
   such print, compressing the state-distiller's effective plan rather than restating its raw output.
-- **Handoff on clean exit** (§4). One `## Handoff` block ends every clean session; it replaces any ad-hoc narration. Separate from it, and at session **start** rather than exit, the code-shipping routes render the
+- **Handoff on clean exit** (§4). One `## Handoff` block ends every clean session; it replaces any ad-hoc closing narration. Separate from it, and at session **start** rather than exit, the code-shipping routes render the
   `## Plan summary` block ([`../_shared/plan-summary.md`](../_shared/plan-summary.md)) — the digest of the plan this run is about to build, focused on the phase it will ship.
 
 ## 4. Handoff

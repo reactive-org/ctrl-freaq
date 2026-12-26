@@ -2,7 +2,7 @@
 name: review
 model: sonnet
 effort: medium
-description: Review a pull request's open review threads with the operator in this chat session, one thread at a time — each with a summary, its Decide and Impact lines and links to the thread and the change, then free discussion of the code — and record each answer in its thread as a decision reply the evaluator reads (accept, changes required, dismiss a security finding, or file a follow-up issue). Run it in the issue's worktree as `/ctrl-freaq:review #<N>`, where `<N>` is the issue, not the PR — or `/ctrl-freaq:review #<N> --phase <P>` for the threads one resolver phase review posted, which the resolver's phase-end line prints for a highlighted phase while it keeps building. Use it only when the operator runs that command or a coordinator's brief names it — never on a general request to review a PR or a diff, is it ready, or approve it (that is the evaluator or code-review), and never from a resolver or evaluator session itself, which only prints the command. Not a pipeline stage — it ends with a plain summary.
+description: Review a pull request's open review threads with the operator in this chat session, one thread at a time — each with what changed, why it is flagged, its Decide and Impact lines and links to the thread and the change, then free discussion of the code — and record each answer in its thread as a decision reply the evaluator reads (accept, changes required, dismiss a security finding, or file a follow-up issue). Run it in the issue's worktree as `/ctrl-freaq:review #<N>`, where `<N>` is the issue, not the PR — or `/ctrl-freaq:review #<N> --phase <P>` for the threads one resolver phase review posted, which the resolver's phase-end line prints for a highlighted phase while it keeps building. Use it only when the operator runs that command or a coordinator's brief names it — never on a general request to review a PR or a diff, is it ready, or approve it (that is the evaluator or code-review), and never from a resolver or evaluator session itself, which only prints the command. Not a pipeline stage — it ends with a plain summary.
 ---
 
 # review — router
@@ -12,7 +12,7 @@ waiting on a person, one at a time, and records each answer in its thread at onc
 finish a PR's review without opening GitHub, and the evaluator's next run reads every decision. The
 threads, their states and the decision reply are the contract in
 [`../_shared/review-threads.md`](../_shared/review-threads.md); this skill renders it. It ends with a
-plain summary, not a `## Handoff`.
+plain summary, not a `## Handoff`. **Progress updates** ([`voice.md`](../_shared/voice.md) "Progress updates"): before the session's first tool call, tell the operator in a sentence or two what you plan to do. While you work, give the operator a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
 
 ## Voice
 
@@ -36,7 +36,7 @@ It returns one envelope (`architecture.md §3`): `issue` (`number` / `title` / `
 `files_url` / `head_ref` / `base_ref` / `head`, or `null` when the branch carries no open PR), `workspace`, `plan` (`present`,
 `body_path` — assembled from trusted authors' plan comments only, so `present: false` when only an untrusted
 commenter posted one), `review` (`head` / `available` / `truncated` / `viewer` / `counts` / `untrusted` / `next_f` /
-`threads_path`, every thread with its state; or `null`), `items` (the threads waiting on a person, in review order, each with `what_to_decide` / `impact`, its thread
+`threads_path`, every thread with its state; or `null`), `items` (the threads waiting on a person, in review order, each with the parts its poster wrote — `title` / `change` / `why_flagged` / `what_to_decide` / `impact` / `checked` / `not_checked`, `null` where the root has none — its thread
 link `url` (the root comment), its change link `link` (line-anchored where the thread's lines are in the PR's diff;
 each of `members` has its own) and its excerpt, printed with every item as it stands (`kind: code`: a file prep rendered of labelled code blocks in the file's language, Before and After for changed code, each linked to its change's diff — #277); a design item's `captures` (`state` / `caption` / `record` / `build`) holds the approved design's and the build's capture, each staged in `scratch` — #237; a design summary item's `summary` is its hash and `explanations` the `D<n>` / `U<n>` / `X<n>` ids it approves, with no excerpt — #241; `on_page`, true when `design_page.ids` lists its `id` — #270), `design_page` (`path` / `ids` /
 `approve_reply_path`, or `null`: the one page prep wrote in `scratch` for every design item, the thread `id`s it shows in

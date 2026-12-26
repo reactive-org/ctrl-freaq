@@ -242,6 +242,17 @@ ground these are produced by implementation step S1. Lettered items are individu
     the push it replies in each thread that round addressed; it opens threads only at a highlighted
     phase's review (§5.4(f), #257), posted like the evaluator's (§5.5(e)), and never resolves or unresolves one
     ([`skills/_shared/review-threads.md`](../skills/_shared/review-threads.md)).
+    The loop's first `code-review` runs while the pre-push tests do (#301): the static checks and the test
+    selection still finish first, the phase's work is committed, and the selected tests then run in the
+    background while the session only reads. It takes their result before its first edit, any other test run,
+    the end of the loop or the push, so nothing is edited under a running suite, and nothing is pushed until
+    the gate is green, its only failures are known pre-existing ones, or the operator has accepted the result; a
+    re-plan, restructure or abort exit pushes what is committed and says so. Test failures join the first fix
+    round as defects. A host that cannot run a command in the background, or a test command delegated to a build
+    sub-agent, keeps the tests ahead of the review. The PR body's script-written `Test gate:` line records the
+    outcome (passed, none selected, accepted by the operator, failed or unfinished) at the pushed commit, and a
+    later session that builds nothing runs the gate itself unless a settled line names exactly the commit it
+    starts from ([`skills/resolver/references/test-overlap.md`](../skills/resolver/references/test-overlap.md)).
     None of these PR-side records but `## Decided deviations` and `## Design departures` is a §7 frozen
     artifact: each is defined by its contract file.
   - (f) Multi-phase issues ship their phases onto one PR, one push per phase (plus the CI step's fix pushes on the
@@ -340,7 +351,7 @@ ground these are produced by implementation step S1. Lettered items are individu
     conflict or an unsettled intent re-routes to the planner with the failure named, and one in reach is fixed in a
     cycle treated as code — the edit, the targeted gate including the failing tests, one `code-review` over the
     cumulative diff, the security pass, a PR-body refresh keeping `## Out-of-plan changes`, `## Risk`, `## How to
-    revert` and the `Rigor:` line true at the new head — then a push CI checks again, at most three CI runs per session.
+    revert` and the `Rigor:` and `Test gate:` lines true at the new head — then a push CI checks again, at most three CI runs per session.
     Every other failure, one it cannot reproduce or design, and a third red run go to the operator on one **Tests red**
     card (Push with reds / Defer the tests / Restructure). The PR body's `## CI failures` records each failing check's
     outcome, the cycle's review findings under it, and every failure the targeted gate let through that the resolver
@@ -718,15 +729,17 @@ merges anything.
   batch last — an advisory batch (#181) after every gating item, its summary saying it does not hold approval.
   The walk opens with a short orientation (#245) — the issue, the PR and its Files view, linked, how many items
   wait and which deserve the most attention — and a one-line-per-item agenda. Each item gets a heading with its
-  id, path and position, a one-paragraph summary, its bold **Decide** and **Impact** lines, and two links prep
+  id, title, path and position, then the thread's own labelled parts — **The change**, **Why it's flagged**, **Decide**,
+  **Impact**, **Checked** and **Not checked** — and two links prep
   builds: the thread on GitHub and its change in the Files view, line-anchored where the thread's lines are in
   the diff. A script-cut code excerpt — at most 40 code lines, never a whole file — prints with every item, after
   its links and before its card, as labelled, syntax-highlighted blocks in the file's language (#277): added code on
   its own, Before and After blocks for changed code, removed code on its own (unchanged lines between two changes
   stay in such a block, unmarked), and a small edit as a diff, each block
   labelled with its file and lines and linked to that change's diff in the Files view; the card no longer offers "more", and text typed in it is discussion. The item ends with a consent card whose question is the compact core. The
-  **What to decide** and **Impact** lines (#245; a root posted before it carries **For users**, still read) are the thread's own, taken verbatim
-  from the template every pipeline thread carries (#181), and derived only for a thread without them; a
+  parts are taken verbatim from the template every pipeline thread carries (#181), so GitHub and the walk show one
+  finding in one layout, and are derived only for a thread without them (a root posted before this layout carries
+  **What to decide**, and one before #245 **For users**, both still read); a
   thread covering several files (a batch, a sensitive group, a file with the tests that ride on it) links
   each of them. A design item (#237) shows the approved design's capture and the build's: prep reads the two
   from the thread root's script-written captures line (a root the reader counted, never text anyone else wrote),
