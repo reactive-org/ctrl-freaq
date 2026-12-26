@@ -286,7 +286,11 @@ class DesignRuleLanguageTests(unittest.TestCase):
                       "review is still running, and that session has sent no `## Plan summary` or `## Handoff`.", spine)
         self.assertIn("Unless its note reports a card, an error or an early stop, it counts as running on every turn",
                       spine)
-        self.assertIn("offer no start, close, sync or archive", spine)
+        self.assertIn("for that issue offer no start or close", spine)
+        # The host archives every finished linked session, and stories share the epic worktree: both holds are run-wide.
+        self.assertIn("neither offer nor run, for any issue, an archive", spine)
+        self.assertIn("or a sync of the worktree it grounds in", spine)
+        self.assertIn("other stories' steps that need neither carry on", spine)
         self.assertIn("if its session is gone the operator can say so here; then offer to re-start it", spine)
         self.assertIn("${CLAUDE_PLUGIN_ROOT}/skills/_shared/asking-the-user.md", self.router)
 
