@@ -39,10 +39,11 @@ session's loaded instructions contain no other type's flow — a router plus one
 - **Session** — one Claude Code run of one skill. **Handoff** — the summary + copy-pasteable
   next-command block a pipeline session emits on clean exit; the only bridge between sessions.
   Under the `coordinator` (§6.8) a stage session also messages the coordinator: milestone updates,
-  each of its human-readable summaries verbatim (the planner's `## Plan summary`; the resolver's
+  each of its human-readable summaries verbatim (the planner's draft digest, labelled unreviewed, and its `## Plan summary`; the resolver's
   `## Plan summary`, Polish digest with finalisation's announcement of what it took, and `## Session summary`; the evaluator's verdict and merge
   plan), and a verbatim copy of its handoff. That channel copies what the stage already printed and
-  carries notifications; it never carries state of its own.
+  carries notifications, and carries one thing the other way: the operator's own comment on a draft plan,
+  forwarded word for word to the planner session (#304). It never carries state of its own.
 - **Gate** — an explicit decision question put to the operator.
 - **Router / playbook** — a skill's always-loaded routing prompt (the router) and the single
   on-demand flow document (the playbook) a session executes.
@@ -86,7 +87,9 @@ deterministic layer.
 - **§4.1 Session-per-stage.** Each pipeline stage runs in its own session with fresh context.
   Cross-session state travels only through GitHub artifacts (§7) and the handoff. The
   coordinator's message channel (§6.8) is not a third path: it carries verbatim copies of the
-  stage's human-readable summaries and its handoff, and progress notifications, nothing else. The
+  stage's human-readable summaries and its handoff, and progress notifications, and, to the planner session, the operator's own comment
+  on a draft plan, forwarded word for word (#304), nothing else. That comment is the operator speaking, not
+  pipeline state: what it changes reaches later sessions only through the posted plan or the handoff. The
   board mod's `$.store` (its stage log, orientation cache, phase-paragraph cache and the stage-session sightings it records
   at each stage's start) and the coordinator prep's `<scratch>/envelope.json` feed file and
   `<scratch>/history-cache.json` (closed stories' `history`, which only the prep's own next run reads)
@@ -184,6 +187,12 @@ ground these are produced by implementation step S1. Lettered items are individu
     a deviation the operator agrees to (`DEVIATION (agreed <date>)`, citing the state ids), never silent;
     with no level the planner plans against everything the record shows and names `/ctrl-freaq:setup`. A
     revise adopts a revised record by re-citing it.
+  - (m) Shows the operator the draft as its plan review starts (#304), once per plan drafted, on every
+    route and at every rigor level: a digest in the plan summary's shape, labelled unreviewed and not
+    posted, linking the full draft. The review never waits for a reply. Every comment made before the plan
+    posts is settled first — a question answered, a change applied or refused with the reason — with no new
+    card, and a change of substance gets a review pass outside the pass cap. The final summary says what
+    changed since that draft, or that nothing of substance did.
 - **§5.4 resolver.**
   - (a) Implements exactly one issue per session against its verified plan.
   - (b) Before building: audits fitness (including plan-vs-code currency) and hard-refuses an
@@ -668,7 +677,8 @@ replies in review threads and follow-up issues through the drafter.
   before the designer starts in it. The stage set is unchanged.
   Everything that waits on the operator — a decision, a stage start, a step only they can take —
   is a card or a one-click button, never only running output. Each stage relays its human-readable
-  summaries into the coordinator's chat verbatim (§2 "Session"). For an epic, every story carries
+  summaries into the coordinator's chat verbatim (§2 "Session"). A comment the operator makes there on a
+  planner's draft digest is forwarded word for word to that planner session, which answers it (#304). For an epic, every story carries
   its own stage; the coordinator follows the epic plan's declared concurrency gate by gate,
   drives several in-flight stories at once with their merges kept serial, and starts the evaluator
   on a ready standalone or story PR whose base moved, which brings the base in itself (#255). After a unit's worktree closes it offers, as a one-click button where

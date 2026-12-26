@@ -100,7 +100,7 @@ Universal across every route:
   Record it in `## Open questions`; if the whole plan is gated, re-route rather than post a hollow plan.
 - **Handoff on clean exit** (§4). One `## Handoff` block ends every clean run — the seam gate's
   epic-shaped abort included (comment posted, no plan, no label); it replaces any ad-hoc closing narration. Its one sanctioned companion is the
-  `## Plan summary` block ([`../_shared/plan-summary.md`](../_shared/plan-summary.md)) — rendered immediately before it whenever this session posted or refreshed a plan, and **read-only after it**: answer from what is in hand, write nothing.
+  `## Plan summary` block ([`../_shared/plan-summary.md`](../_shared/plan-summary.md)) — rendered immediately before it whenever this session posted or refreshed a plan, and **read-only after it**: answer from what is in hand, write nothing. The draft digest ([`references/draft-digest.md`](references/draft-digest.md)) is not that companion: it precedes the plan review, labelled unreviewed, and comments on it are settled before the post.
 
 ## 4. Handoff
 

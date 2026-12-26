@@ -104,6 +104,14 @@ one already cited.
 `**What changed:**` renders on the **revise — plan refreshed** shape only, carrying the reconciliation
 `playbooks/revise.md` already computed.
 
+`**Since the draft:**` renders on every shape that carries the block when this session showed a draft of a plan
+it posted ([`draft-digest.md`](draft-digest.md) §4). The composite session's one section covers both drafts, each
+bullet naming its plan (`epic #150: …`, `story #151: …`).
+
+**An exit that posts nothing after a draft was shown** (a Dimension 8 re-route, a revise **Cancel**, HARD
+*Start fresh*, any other re-route) renders no block, as listed. Its `Why:` says the draft was not posted and names
+each change the operator had asked for, so the next session does not lose it.
+
 ## Renderings
 
 **Single-issue plan posted.** Forward to the resolver.

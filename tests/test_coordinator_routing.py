@@ -260,6 +260,17 @@ class DesignRuleLanguageTests(unittest.TestCase):
                       "milestone update that carries finalisation's announcement line word for word, since no card "
                       "mirrors", flat)
         self.assertIn("posted verbatim in this chat as it arrives", self.spine)
+        # #304: the planner's draft digest reaches this chat as its review starts, and a comment on it goes back.
+        self.assertIn("the planner's draft digest (`## Draft plan summary — unreviewed, not posted`, heading included) "
+                      "in the same message that starts its plan review, then its `## Plan summary` once the plan is "
+                      "posted", flat)
+        self.assertIn("a comment on the draft plan that the coordinator forwards, marked as the operator's, is the "
+                      "operator's own", flat)
+        self.assertIn("send your answer back at once as a one-line milestone update", flat)
+        spine = " ".join(self.spine.split())
+        self.assertIn("a summary it sends (a planner's draft digest, a `## Plan summary`", spine)
+        self.assertIn("goes at once to that planner session, word for word and marked as the operator's; answer none "
+                      "of it yourself", spine)
         self.assertIn("${CLAUDE_PLUGIN_ROOT}/skills/_shared/asking-the-user.md", self.router)
 
 

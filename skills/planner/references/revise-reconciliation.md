@@ -148,7 +148,7 @@ replacement changes. Asking "classified SOFT — post it in place?" after one pr
 this section exists to stop: the change list is what the operator is approving, and rendering it only in
 the post-handoff `## Plan summary` shows it after the write it was needed for. Every route that reconciles
 a prior plan gates here before its post — `revise.md`, and `story-jit.md` when it reconciles shipped
-phases. Render these three blocks, in this order, in the message that carries the card — SOFT and HARD
+phases. Settle every operator comment on the draft first ([`draft-digest.md`](draft-digest.md) §2). Render these three blocks, in this order, in the message that carries the card — SOFT and HARD
 alike:
 
 1. **Classification** — SOFT or HARD, and the rule that decided it: the matching "Always SOFT" / "Always
@@ -160,7 +160,10 @@ alike:
    [`../../_shared/plan-summary.md`](../../_shared/plan-summary.md) defines it (shape, coverage and cap),
    comparing the posted plan (staged at `facts.plan.body_path`) with the final verified `plan.md`, so
    edits the review passes made are in it. This is the block the handoff's `## Plan summary` carries
-   later — compute it once, here. It names the design citation's change per
+   later — compute it once, here. The draft digest's copy was a preview of an unreviewed draft: never carry
+   it. One exception to "once": a change of substance the operator asks for after this confirm rendered
+   recomputes the three blocks and renders the confirm again after the pass it owes (`draft-digest.md` §3), and
+   the final summary carries the last-rendered block. It names the design citation's change per
    [`design-detour.md`](design-detour.md) §6: when `facts.design.citation` is `revised` (the prior plan cites
    a design record the designer has since revised), the design-target change — the new record and each UI
    decision it moved; when it is `none` and `facts.design.record.approved` is now true (a record approved

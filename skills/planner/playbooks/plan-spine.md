@@ -100,20 +100,20 @@ after **every** staging (this one, each review-pass restage, S8's before the pos
 proceed only on `ok`. `PHASES_MALFORMED` is yours to fix, never a gate — repair at `context.line_number`
 (`raw_line` quotes it), restage, re-validate; so are `dod_coverage` findings (plan-schema.md, "The `closes-dod` target") and `review_levels` findings (plan-schema.md, "The `## Review level` section"), as are `plan_paths`. An absent section is `ok` with `phases: []`, so this is unconditional. Reviewer
 dimensions are semantic and structurally cannot catch a grammar break; the resolver's prep runs this same
-parser two stages later, on a comment nobody may hand-edit. Then dispatch the isolated, context-blind
+parser two stages later, on a comment nobody may hand-edit. Then, on a plan's first pass, show the operator the draft and dispatch the pass in one message ([`../references/draft-digest.md`](../references/draft-digest.md) §1), and on every pass leave `plan.md` untouched while it runs (§2 there). A pass dispatches the isolated, context-blind
 plan-reviewer `Explore` sub-agent per [`../references/plan-reviewer-prompt.md`](../references/plan-reviewer-prompt.md)
 with that path, `mode`, `facts.target`, `facts.grounding.path` (sole code/doc source — never a ref),
 `facts.grounding_docs`, `external_sources`, `design_record` (`facts.design.record.body_path` when `facts.design.record.approved`, else `none`) with `design_target` (that record's expected target line, design-detour.md §5) and `design_fidelity` (`facts.design.fidelity.level` from the pass's full prep with a record, `none` when it is `null` or there is no record; #241), `shipped_phases` (the phase numbers `facts.revise.phase_tracker` ticks; empty otherwise), the routed playbook's `dimensions` **plus Dimension 10 whenever
 the plan has an `## Open questions` section**, (story-under-epic only) the epic plan + delivery-log staged paths, and on passes 2+ `changed_summary` (each edit since the last pass, by plan section, plus that pass's BLOCKERs); it
 returns findings by dimension. Loop up to 3 passes — `facts.rigor.steps.plan_review_passes`, whose `full` value is 3 (`full`'s values when `facts.rigor` is `null`) — **restaging `plan.md` before each** (fixes are applied to the plan directly — its own artifact to fix — so a pass re-reading the prior file re-reports ones already fixed).
 Drop findings without evidence; apply every BLOCKER, each SUGGESTION on its merit (would the plan as written confuse or mislead its reader?), never a NIT (discarded: the reviewer's scale says "Never gate on these"). With `facts.rigor.steps.plan_review_blockers_only` true (`full`: false) only a BLOCKER is acted on, every SUGGESTION discarded too, and a BLOCKER the last pass reports that you fix is not left at the cap.
-**Only a BLOCKER keeps the loop running**: a pass with none left exits clean, its merited SUGGESTIONs applied without another pass.
+**Only a BLOCKER keeps the loop running**: a pass with none left exits clean, its merited SUGGESTIONs applied without another pass. An operator's change of substance to the draft owes a pass of its own, outside the cap (draft-digest.md §3).
 On a BLOCKER repeated with no progress (circular) or BLOCKERs left at the cap, show the plan + a "Review notes" block and gate (`header: "Review notes"`) — **when any unresolved finding is a dimension-4 BLOCKER, "Post as-is" is not offered**
 (an open design decision); otherwise offer **Post as-is** / **Fix manually** / **Push back on reviewer**.
 
 ## S8 — Show + persist
 
-On a **clean verify exit**, auto-post — no confirmation gate and no full-body dump on the common path; the operator reads the `## Plan summary` the handoff step renders. **A revise is the exception:** a prior plan exists, so before any post it gates per `revise-reconciliation.md` "What the confirm shows" (`revise.md` Show + confirm; `story-jit.md` when it reconciles shipped phases).
+**Before the first write here, a `Review notes` card or a revise's confirm, settle every operator comment on the draft** (draft-digest.md §2). On a **clean verify exit**, auto-post — no confirmation gate and no full-body dump on the common path; the operator reads the `## Plan summary` the handoff step renders. **A revise is the exception:** a prior plan exists, so before any post it gates per `revise-reconciliation.md` "What the confirm shows" (`revise.md` Show + confirm; `story-jit.md` when it reconciles shipped phases).
 Show the **full body** only when the user said "don't post yet" — nothing is posted, so they need the exact text to approve.
 Restage the approved body (marker line first) to `<facts.scratch>/plan.md`, re-validate it per S7 — the gate's "Fix manually" can reintroduce a break — and post it as three comments, **parts first, main last**, per [`../../_shared/plan-parts.md`](../../_shared/plan-parts.md) "Writing" (`split`'s `comments[].size` is the size fact — plan-schema.md, "Size"):
 
@@ -122,7 +122,7 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/gh_persist.py comment <owner/repo> issue <issue> \
   "<facts.scratch>/plan-main.md"   # fresh only — revise.md / story-jit.md name the in-place update op
 ```
 
-Capture the returned comment URL, then ensure the issue-body plan pointer: stage the body this session last
+Capture the returned comment URL, copy the posted `plan.md` to `<facts.scratch>/plan-posted-<N>.md` (draft-digest.md §4), then ensure the issue-body plan pointer: stage the body this session last
 wrote (plan-schema.md, "The `closes-dod` target") with the idempotent line `> 📋 **Implementation plan:** see [the implementation-plan comment](<url>) — authored
 by \`github-issue-planner\`; re-run that skill to revise.` inserted or its URL refreshed, and apply via
 `gh_persist.py edit-body <owner/repo> <issue> "<facts.scratch>/issue-body-pointer.md"`. Finally apply the

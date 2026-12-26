@@ -40,12 +40,16 @@ How to report — a coordinator session is driving this run, and the operator is
   in its question, which opens with "<<stage>> · #<<number>> · <step>" — and the brief, any block the card
   relies on, and the evidence for "more", print in the same message as the card.
 - Send your human-readable summaries to the coordinator too, each verbatim as its own message, as
-  you produce each — skip any that isn't your stage's: the planner's `## Plan summary` once the plan is
-  posted, before the `## Handoff`; the resolver's `## Plan summary` at session start, its Polish
+  you produce each — skip any that isn't your stage's: the planner's draft digest (`## Draft plan summary —
+  unreviewed, not posted`, heading included) in the same message that starts its plan review, then its
+  `## Plan summary` once the plan is posted, before the `## Handoff`; the resolver's `## Plan summary` at session start, its Polish
   digest alongside the `Polish` card when one renders — when none does, right after the milestone update
   that carries finalisation's announcement line word for word, since no card mirrors — and its `## Session summary`
   before the `## Handoff`; the
   evaluator's verdict and merge plan, before it merges or asks to.
+- A planner: a comment on the draft plan that the coordinator forwards, marked as the operator's, is the
+  operator's own. Handle it as one typed in your chat, and send your answer back at once as a one-line milestone
+  update, which says the full answer is in your chat when it is longer.
 - Anything the operator must do themselves (a command to run, a manual step) goes on a card, never
   only in running output.
 - When you finish, send your full `## Handoff` block to the coordinator verbatim, as one message.
