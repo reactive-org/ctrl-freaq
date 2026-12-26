@@ -26,8 +26,9 @@ reads into a strict value and a notice: those facts are assembled once more befo
 
 **The narrow re-check** (#288). An approval whose only carry-forward failure is ``base-touches-pr-file`` still covers the
 PR when :func:`narrow_recheck` passes: its own change to every file is the one approved, and the target changed none of
-its tests. It compares and runs nothing: CI on the combined head, or the declared checks where there is no CI, is all that
-tests the two together. Every live gate a moved head owes is read there too.
+its tests: the files it changes that its plan's test plan names, in any form. A test the plan names and the PR did not
+change is not one of them. It compares and runs nothing: CI on the combined head, or the declared checks where there is
+no CI, is all that tests the two together. Every live gate a moved head owes is read there too.
 
 **The target is any branch** (#290). Into an epic branch a story also waits for the stories its epic plan puts before it
 (``facts.epic.waits_on``): until they merge it is passed over, its approval kept, unless the operator accepted that very
@@ -52,6 +53,7 @@ on an untrusted lock path or scratch dir.
 
 import argparse
 import contextlib
+import fnmatch
 import io
 import json
 import re
@@ -676,19 +678,76 @@ _SHIPPED_POINTER_RE = re.compile(r"\bshipped on #\d|\bshipped-phase record", re.
 _PATTERN_NAME_RE = re.compile(r"`[^`\s/]*[*?\[{}<>][^`\s/]*\.(\w+)(?=[`:])")
 _NODE_ID_RE = re.compile(r"`([^`\s:]+)::")
 
+# How :func:`_test_names` reads a test plan. A `?` is a separator too, so that a link's query ends its path.
+_ESCAPE_RE = re.compile(r"\\(?=[!-/:-@\[-`{-~]|\s|$)")
+_SEPARATOR_RE = re.compile("[\\s\"'`,;|=:#?()\\[\\]{}<>\u2018-\u201f\u00ab\u00bb\u2012-\u2015\u2190-\u21ff\u27f0-\u27ff\u2026]+")
+# A group of alternatives or a placeholder attached to a word (`test_{a,b}.py`), and a `?` inside one.
+_WILD_RE = re.compile(r"(?<=[\w./*{,-])%s|%s(?=[\w./*},-])|(?<=[\w./*-])\?(?=[\w.])"
+                      % ((r"(?:\{[^\s/{}]*\}|<[^\s/<>]*>|\[[^\s/\[\]]*\])",) * 2))
+
+
+def _test_names(text):
+    """Every word of a test plan that could name a file: prose, commands and links as well as backticks. Each clean-up adds
+    a reading and replaces none, so none can lose a name."""
+    text = _ESCAPE_RE.sub("", text)
+    wild, count = text, 1
+    while count:  # a group can hold another
+        wild, count = _WILD_RE.subn("*", wild)
+    names, words = set(), set(_SEPARATOR_RE.split(text) + _SEPARATOR_RE.split(wild))
+    while words:
+        word = words.pop()
+        if word in names or not any(char.isalnum() for char in word):
+            continue
+        names.add(word)
+        if word[-1] in ".!*_@":
+            words.add(word[:-1])
+        if word[0] in "*_@":
+            words.add(word[1:])
+        if word.startswith("./"):
+            words.add(word[2:])
+    return names
+
+
+def _bounded(path):
+    """``path`` with each segment between slashes of its own, so that one path's text is in another's only as a run of whole
+    segments. A ``**`` segment is a bare ``*``: any number of segments, none included."""
+    return "".join("*" if segment == "**" else "/%s/" % segment for segment in path.split("/") if segment not in ("", "."))
+
+
+def _names_file(name, path):
+    """Whether ``name``, one of :func:`_test_names`, names the file at ``path``: by a run of its path's segments, by its path
+    or a folder of it (two segments or more) with more in front, by its file name or top folder, or by its dotted module
+    path or a parent of that. A ``*`` matches any text, a ``/`` included."""
+    top, base = path.split("/", 1)[0], path.rsplit("/", 1)[-1]
+    if "/" in name:
+        word, whole, root = _bounded(name), _bounded(path), _bounded(top)
+        if whole in word or fnmatch.fnmatchcase(whole, "*%s*" % word):
+            return True
+        tails = (word[match.start():] for match in re.finditer(re.escape(root), word))
+        return any(tail != root and fnmatch.fnmatchcase(whole, tail + "*") for tail in tails)
+    if "*" in name:
+        return re.search(r"\.\w+$", name) is not None and fnmatch.fnmatchcase(base, name)
+    if name in (base, top):
+        return True
+    module = path[:-len(base)].replace("/", ".") + base.rsplit(".", 1)[0]
+    return "." in name[1:-1] and name[-1] != "." and (
+        name.startswith(module + ".") or (module + ".").startswith(name + "."))
+
 
 def _planned_tests(facts, files):
-    """The spans the plan of every one of :func:`_judged_issues` names under ``## Test plan``, or ``None`` when any of that
-    may be missing: none has a plan, or one that has cannot be read, or its test plan is absent or empty, or holds a pointer
-    instead of its entries: the stub of a part comment that is missing or duplicated, or an old plan's bullet for a
-    shipped-phase record, or names a test in backticks by anything but its path: a pattern, a bare file name or a
-    ``path::id``. ``files``, the PR's own, tell these from a symbol or a field. No pattern is expanded: the plan's paths match
-    literally here as everywhere. An empty list says the plans were read whole and name no file."""
+    """The PR's own tests: the sorted members of ``files``, the PR's own, that the plan of any of :func:`_judged_issues`
+    names under ``## Test plan``, by a path or folder there or by any word of it (:func:`_names_file`). A test the plan
+    names and the PR did not change is not in the answer. An empty list says the plans were read whole and name none of them.
+
+    ``None`` when any of that may be missing: none has a plan, or one that has cannot be read, or its test plan is absent or
+    empty, or holds a pointer instead of its entries: the stub of a part comment that is missing or duplicated, or an old
+    plan's bullet for a shipped-phase record, or names a test in backticks by anything but its path: a pattern, a bare file
+    name or a ``path::id``. ``files`` tell these from a symbol or a field."""
     plans = [facts["plans"].get(str(number)) or {} for number in _judged_issues(facts)]
     plans = [plan for plan in plans if plan.get("present")]
-    names = set(files) | {path.rsplit("/", 1)[-1] for path in files}
-    extensions = {name.rsplit(".", 1)[-1] for name in names if "." in name}
-    spans = []
+    own = set(files) | {path.rsplit("/", 1)[-1] for path in files}
+    extensions = {name.rsplit(".", 1)[-1] for name in own if "." in name}
+    named = set()
     for plan in plans:
         if plan.get("ambiguous") or not plan.get("body_path"):
             return None
@@ -706,10 +765,15 @@ def _planned_tests(facts, files):
             text = "## Test plan\n" + "\n".join(" " + line for line in lines)
             if (parse.plan_path_findings(text, files)["unreadable"]
                     or extensions.intersection(_PATTERN_NAME_RE.findall(text))
-                    or names.intersection(_NODE_ID_RE.findall(text))):
+                    or own.intersection(_NODE_ID_RE.findall(text))):
                 return None
-            spans += parse.planned_paths(text, ("Test plan",))
-    return spans if plans else None
+            words, spans = "\n".join(lines), parse.planned_paths(text, ("Test plan",))
+            names = _test_names(words)
+            named.update(path for path in files if any(sensitive_paths.pattern_matches(span, path) for span in spans)
+                         or any(_names_file(name, path) for name in names)
+                         # A path the split would break is looked up whole.
+                         or _SEPARATOR_RE.search(path) and path in words)
+    return sorted(named) if plans else None
 
 
 def narrow_recheck(facts, record):
@@ -717,17 +781,16 @@ def narrow_recheck(facts, record):
     target changed files of the PR's own (#288).
 
     It passes when the PR's own change is the one approved in every file (``moved`` empty, ``carry_forward.compare_change``)
-    and the target changed none of the PR's own tests (``tests``: the ``touched`` files the plan of one of :func:`_judged_issues` names under
-    ``## Test plan``), so a green run still means what it meant at the approval. ``plan`` false fails it: the plans do not say
-    which files are the tests (:func:`_planned_tests`). Two edits to one file that clash in behaviour pass it: only
-    combined CI, or the declared checks where there is none, can catch those."""
+    and the target changed none of the PR's own tests (``tests``: the ``touched`` files among :func:`_planned_tests`), so a
+    green run still means what it meant at the approval. A test the plan names and the PR did not change does not count.
+    ``plan`` false fails it: the plans do not say which files are the tests. Two edits to one file that clash in behaviour
+    pass it: only combined CI, or the declared checks where there is none, can catch those."""
     change = carry_forward.compare_change(facts["workspace"]["path"], facts["pr"]["baseRefName"], record["head"],
                                           facts["merge_guard"]["gated_head"])
-    spans = _planned_tests(facts, change["files"])
-    tests = [path for path in change["touched"]
-             if any(sensitive_paths.pattern_matches(span, path) for span in spans or [])]
-    return {"passed": spans is not None and not change["moved"] and not tests, "touched": change["touched"],
-            "moved": change["moved"], "tests": tests, "plan": spans is not None}
+    planned = _planned_tests(facts, change["files"])
+    tests = [path for path in change["touched"] if path in (planned or [])]
+    return {"passed": planned is not None and not change["moved"] and not tests, "touched": change["touched"],
+            "moved": change["moved"], "tests": tests, "plan": planned is not None}
 
 
 def _move_sites(text, line_re, group, move):

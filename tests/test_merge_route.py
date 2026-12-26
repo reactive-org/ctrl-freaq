@@ -989,13 +989,21 @@ class NarrowRecheckTests(MergerSandbox):
 
     def recheck(self, touched, *plans, story=False):
         """The re-check once the target changed ``touched``, with one closing issue per plan (``None``: it has none)."""
-        self.push_to_main({"src/a.py": self.text(), "tests/a_test.py": self.text()})
+        return self.judge(self.updated(touched), *plans, story=story)
+
+    def updated(self, *touched):
+        """``(worktree, approved head)`` of PR 1 once the target changed ``touched`` and the PR took that in."""
+        self.push_to_main({"src/a.py": self.text(), "tests/a_test.py": self.text(), "tests/other_test.py": self.text()})
         pr = self.open_pr(1, {"src/a.py": self.text(l1="mine"), "tests/a_test.py": self.text(l1="mine")})
         approved = self.remote(pr.branch)
-        self.push_to_main({touched: self.text(l20="theirs")})
+        self.push_to_main({path: self.text(l20="theirs") for path in touched})
         worktree = self.worktree(pr)
         git(["fetch", "-q", "origin"], worktree)
         git(["merge", "-q", "--no-ff", "--no-edit", "origin/main"], worktree)
+        return worktree, approved
+
+    def judge(self, updated, *plans, story=False):
+        worktree, approved = updated
         facts = {"workspace": {"path": str(worktree)}, "pr": {"baseRefName": "main", "closingIssuesReferences": []},
                  "merge_guard": {"gated_head": git(["rev-parse", "HEAD"], worktree)}, "plans": {},
                  "review_issue": 0}
@@ -1027,6 +1035,31 @@ class NarrowRecheckTests(MergerSandbox):
         other = "## Test plan\n- `tests/other_test.py`\n"
         self.assertFalse(self.recheck("tests/a_test.py", other, "## Test plan\n- `tests/a_test.py`\n")["passed"])
 
+    # #300's Definition of done, items 1 to 4: how a plan names the PR's test, or a folder of it.
+    FORMS = {"no backticks": "- Unit, tests/a_test.py: it works", "in a command": "- `pytest tests/a_test.py -q`",
+             "a #name suffix": "- `tests/a_test.py#test_x`", "a folder without its slash": "- `tests`"}
+
+    def test_a_target_change_to_a_test_named_in_any_form_fails(self):
+        updated = self.updated("tests/a_test.py")
+        for name, line in self.FORMS.items():
+            with self.subTest(name):
+                self.assertEqual(self.judge(updated, "## Test plan\n%s\n" % line), {
+                    "passed": False, "touched": ["tests/a_test.py"], "moved": [], "tests": ["tests/a_test.py"],
+                    "plan": True})
+
+    def test_those_forms_pass_when_the_target_changed_no_test(self):
+        updated = self.updated("src/a.py")
+        for name, line in self.FORMS.items():
+            with self.subTest(name):
+                self.assertEqual(self.judge(updated, "## Test plan\n%s\n" % line), {
+                    "passed": True, "touched": ["src/a.py"], "moved": [], "tests": [], "plan": True})
+
+    def test_a_named_test_the_pr_did_not_change_may_change(self):
+        # Decided on 2026-12-24: only the PR's own tests count.
+        plan = "## Test plan\n- `tests/a_test.py`\n- `tests/other_test.py`, unedited\n"
+        self.assertEqual(self.judge(self.updated("src/a.py", "tests/other_test.py"), plan), {
+            "passed": True, "touched": ["src/a.py"], "moved": [], "tests": [], "plan": True})
+
     def test_no_readable_plan_fails(self):
         self.assertEqual(self.recheck("src/a.py", None), {
             "passed": False, "touched": ["src/a.py"], "moved": [], "tests": [], "plan": False})
@@ -1037,7 +1070,7 @@ class PlannedTestsTests(unittest.TestCase):
 
     READ = "## Test plan\n- `tests/a_test.py`\n"
 
-    def spans(self, *plans):
+    def spans(self, *plans, files=("src/a.py", "tests/a_test.py")):
         """``_planned_tests`` over one closing issue per plan: its text, ``None`` for no plan, or a facts entry."""
         with tempfile.TemporaryDirectory() as tmp:
             facts = {"pr": {"closingIssuesReferences": []}, "plans": {}, "review_issue": None}
@@ -1048,7 +1081,7 @@ class PlannedTestsTests(unittest.TestCase):
                     path.write_text(plan or "", encoding="utf-8")
                     plan = {"present": plan is not None, "body_path": str(path)}
                 facts["plans"][str(number)] = plan
-            return merge_route._planned_tests(facts, ["src/a.py", "tests/a_test.py"])
+            return merge_route._planned_tests(facts, list(files))
 
     def test_every_plan_that_was_read_counts(self):
         self.assertEqual(self.spans(self.READ), ["tests/a_test.py"])
@@ -1087,8 +1120,72 @@ class PlannedTestsTests(unittest.TestCase):
 
     def test_a_test_plan_is_read_to_its_end_and_no_further(self):
         fenced = self.READ + "```\n## not a heading\n```\n- `tests/b_test.py`\n## Risks\n- `c.py`\n"
-        self.assertEqual(self.spans(fenced), ["tests/a_test.py", "tests/b_test.py"])
+        self.assertEqual(self.spans(fenced, files=("c.py", "src/a.py", "tests/a_test.py", "tests/b_test.py")),
+                         ["tests/a_test.py", "tests/b_test.py"])
         self.assertIsNone(self.spans("## Test plan\n%s\n\n_Authored by `x`._\n" % plan_parts.stub_line("build")))
+
+    TEST = "tests/unit/test_a.py"
+
+    def named(self, text, *more):
+        """What a plan whose test plan is ``text`` names of a PR that changes ``src/a.py``, ``TEST`` and ``more``."""
+        return self.spans("## Test plan\n%s\n" % text, files=("src/a.py", self.TEST) + more)
+
+    def test_a_test_counts_however_the_plan_names_it(self):
+        for text in (
+                # A path, a folder and a test id: in prose, in a command, in a fenced block.
+                "- Unit, tests/unit/test_a.py works", "- all of tests/unit/ stays green", "- tests/unit/test_a.py::test_x",
+                "- `pytest tests/unit/test_a.py -q`", "- `pytest tests/unit/ -q`", "- `pytest tests/unit/test_a.py::test_x`",
+                "```\npytest tests/unit/test_a.py\n```", "```\npytest tests/unit/\n```",
+                "```\npytest tests/unit/test_a.py::T::test_x\n```",
+                # A suffix, a missing slash, a leading `./`, more in front.
+                "- `tests/unit/test_a.py#test_x`", "- tests/unit/test_a.py#test_x", "- `tests/unit`", "- tests/unit",
+                "- `./tests/unit/test_a.py`", "- run ./tests/unit", "- `/home/me/repo/tests/unit/test_a.py`",
+                "- `/home/me/repo/tests/unit`", "- `../tests/unit/test_a.py`", "- tests/unit/test_a.py:12",
+                "- `cd tests && pytest unit/test_a.py`", "- tests/unit/test_a.py/CaseTests/test_x",
+                # Links: by the text, by the target, by reference, to GitHub.
+                "- [the test](tests/unit/test_a.py)", "- [tests/unit/test_a.py](https://x.test/1)",
+                "- [`tests/unit/test_a.py`](https://x.test/1)", "- [tests/unit/test_a.py][1]", "- [t][1]\n\n[1]: tests/unit/test_a.py",
+                "- [t](https://github.com/o/r/blob/main/tests/unit/test_a.py)",
+                "- [t](https://github.com/o/r/blob/main/tests/unit/test_a.py?plain=1#L3)",
+                # Patterns and bare names outside backticks, or inside a longer command.
+                "- tests/unit/test_*.py", "- tests/**/test_a.py", "- `pytest tests/**/test_a.py`", "- tests/unit/**/test_a.py",
+                "- tests/**", "- /repo/tests/unit/test_*.py", "- tests/unit/test_{a,b}.py", "- tests/unit/test_{a,{b,c}}.py",
+                "- tests/unit/test_<name>.py", "- tests/unit/test_[ab].py", "- tests/unit/test_?.py", "- test_*.py",
+                "- `pytest -k test_*.py`", "- test_a.py", "- `pytest test_a.py`", "- the tests stay green", "- `tests`",
+                # A dotted id, and a parent of one.
+                "- `python3 -m unittest tests.unit.test_a.CaseTests.test_x`", "- tests.unit.test_a", "- `tests.unit`",
+                # What Markdown, prose and a shell put around a name.
+                "- **tests/unit/test_a.py**", "- *tests/unit/test_a.py*.", "- _tests/unit/test_a.py_.", "- **tests/unit**.",
+                '- "tests/unit/test_a.py"', "- (tests/unit/test_a.py)", "- tests/unit/test_a.py, then", "- tests/unit/test_a.py.",
+                "- Unit:tests/unit/test_a.py", "- tests/unit/test\\_a.py", '- `["pytest", "tests/unit/test_a.py"]`',
+                "- `[ -f tests/unit/test_a.py ]`", "- {tests/unit/test_a.py}", "- [tests/unit/test_a.py", "- tests/unit/test_a.py]",
+                "- then → tests/unit/test_a.py…", "- pytest tests/unit/test_a.py\\\n  -q", "- `--path=tests/unit/test_a.py`"):
+            with self.subTest(text):
+                self.assertEqual(self.named(text), [self.TEST])
+
+    def test_what_only_looks_like_the_tests_name_is_not_it(self):
+        self.assertEqual(self.named("- tests/unit/test_a.py"), [self.TEST])
+        for text in ("- tests/unit/test_a.pyi", "- tests/unit/test_ab.py", "- tests/unit_slow/", "- tests/integration",
+                     "- tests/unit/test_b.py", "- latests/unit/test_a.py", "- latest_a.py", "- the unit cases", "- `unit`",
+                     "- facts.unit.test_a", "- `tests.integration`", "- n/a", "- https://example.test/unit/page", "- F<m>",
+                     "- an id `F<m>`", "- <owner>/<repo>", "- /repo/tests", "- **bold** and ____", "- By hand."):
+            with self.subTest(text):
+                self.assertEqual(self.named(text), [])
+
+    def test_only_the_files_a_plan_names_are_answered(self):
+        self.assertEqual(self.named("- tests/unit/test_a.py", "docs/b.md", "tests/unit/test_c.py"), [self.TEST])
+        self.assertEqual(self.named("- tests/unit", "docs/b.md", "tests/unit/test_c.py"), [self.TEST, "tests/unit/test_c.py"])
+
+    def test_a_folder_whose_name_is_underscored_keeps_it(self):
+        for text in ("- __tests__ stay green", "- `__tests__`", "- **__tests__**.", "- ___tests___"):
+            with self.subTest(text):
+                self.assertEqual(self.named(text, "__tests__/b.js"), ["__tests__/b.js"] + [self.TEST])
+
+    def test_a_path_a_word_cannot_hold_counts_when_written_whole(self):
+        for path in ("tests/my case.py", "app/[id]/page.test.ts", "tests/a,b.py"):
+            for text in ("- Unit, %s works", "- `pytest '%s' -q`"):
+                with self.subTest(path, text=text):
+                    self.assertEqual(self.spans("## Test plan\n%s\n" % text % path, files=("src/a.py", path)), [path])
 
 
 class MovedSiteTests(MergerSandbox):
