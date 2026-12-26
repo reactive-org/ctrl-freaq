@@ -108,9 +108,10 @@ one already cited.
 it posted ([`draft-digest.md`](draft-digest.md) §4). The composite session's one section covers both drafts, each
 bullet naming its plan (`epic #150: …`, `story #151: …`).
 
-**An exit that posts nothing after a draft was shown** (a Dimension 8 re-route, a revise **Cancel**, HARD
-*Start fresh*, any other re-route) renders no block, as listed. Its `Why:` says the draft was not posted and names
-each change the operator had asked for, so the next session does not lose it.
+**An exit that leaves a shown draft unposted** (a Dimension 8 re-route, a revise **Cancel**, HARD *Start fresh*,
+any other re-route) says so in its `Why:`: that draft was not posted, and each change the operator had asked for
+on it, so the next session does not lose it. It holds in a composite session too, whose epic plan posted and
+whose story draft did not. The block follows its predicate as ever: none when the session posted nothing.
 
 ## Renderings
 

@@ -271,6 +271,9 @@ class DesignRuleLanguageTests(unittest.TestCase):
         self.assertIn("a summary it sends (a planner's draft digest, a `## Plan summary`", spine)
         self.assertIn("goes at once to that planner session, word for word and marked as the operator's; answer none "
                       "of it yourself", spine)
+        # A planner that posts nothing sends no summary, so its handoff closes the window too.
+        self.assertIn("before that planner's `## Plan summary` or `## Handoff` arrives", spine)
+        self.assertIn("never a message to the finished session", spine)
         self.assertIn("${CLAUDE_PLUGIN_ROOT}/skills/_shared/asking-the-user.md", self.router)
 
 

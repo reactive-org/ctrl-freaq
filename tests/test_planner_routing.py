@@ -2164,6 +2164,7 @@ class DraftDigestTests(unittest.TestCase):
         self.assertIn("Print the digest and dispatch the first reviewer pass in the **same message**", step)
         self.assertLess(step.index("**Snapshot.**"), step.index("**One message.**"))
         self.assertIn("**In the background where the host can**", step)
+        self.assertIn("start neither the next pass nor S8 until the running pass's verdict is back", step)
         s7 = self.spine[self.spine.index("## S7"):self.spine.index("## S8")]
         self.assertIn("on a plan's first pass, show the operator the draft and dispatch the pass in one message "
                       "([`../references/draft-digest.md`](../references/draft-digest.md) §1)", s7)
@@ -2171,7 +2172,9 @@ class DraftDigestTests(unittest.TestCase):
     def test_the_snapshot_is_per_plan_and_never_rewritten(self):
         step = self._step(1)
         self.assertIn("`<facts.scratch>/plan-draft-<N>.md`, `<N>` the issue whose plan it is", step)
-        self.assertIn("**Never rewrite the snapshot.**", step)
+        self.assertIn("once this session has taken it, **never rewrite the snapshot.**", step)
+        # The scratch dir is keyed on the issue, so a revise finds the previous session's snapshot there.
+        self.assertIn("Overwrite one an earlier session left there", step)
 
     def test_shown_once_per_plan_and_for_each_composite_plan(self):
         step = self._step(1)
@@ -2232,9 +2235,11 @@ class DraftDigestTests(unittest.TestCase):
         self.assertIn("the final summary carries the confirm's, never the preview", self.summary)
 
     def test_an_exit_that_posts_nothing_carries_the_changes(self):
-        self.assertIn("**An exit that posts nothing after a draft was shown**", self.renderings)
-        self.assertIn("Its `Why:` says the draft was not posted and names each change the operator had asked for",
-                      self.renderings)
+        self.assertIn("**An exit that leaves a shown draft unposted**", self.renderings)
+        self.assertIn("says so in its `Why:`: that draft was not posted, and each change the operator had asked for on "
+                      "it", self.renderings)
+        # Keyed on the draft, not the session: a composite session can post the epic plan and not the story's.
+        self.assertIn("whose epic plan posted and whose story draft did not", self.renderings)
 
 
 class PolishReRouteTests(unittest.TestCase):

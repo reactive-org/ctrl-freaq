@@ -11,14 +11,16 @@ the procedure around it.
 
 1. **Snapshot.** Once S7's first staging of a plan parses `ok` and splits, copy `<facts.scratch>/plan.md` to
    `<facts.scratch>/plan-draft-<N>.md`, `<N>` the issue whose plan it is, so a composite session's two drafts do
-   not overwrite each other. **Never rewrite the snapshot.** Later passes restage `plan.md`, and both the
+   not overwrite each other. Overwrite one an earlier session left there, since the scratch dir outlives a session;
+   once this session has taken it, **never rewrite the snapshot.** Later passes restage `plan.md`, and both the
    digest's link and §4's comparison need the text the operator saw.
 2. **One message.** Print the digest and dispatch the first reviewer pass in the **same message**. A dispatch
    left to a later message makes the review wait on the digest. Under a coordinator, that message also sends it
    the digest verbatim, as its own message, heading included. While the coordinator's address is not known yet,
    hold the digest like any update, and drop it if the plan posts first: the final summary replaces it.
 3. **In the background where the host can** run a sub-agent that way, so the operator's replies are answered
-   while the pass runs. Otherwise dispatch it as any pass, and settle replies when it returns.
+   while the pass runs. Otherwise dispatch it as any pass, and settle replies when it returns. Either way, start
+   neither the next pass nor S8 until the running pass's verdict is back.
 
 **Once per plan drafted**, at every rigor level: no digest on pass 2 or later, and none after a change the
 operator asked for (the reply names the change). A composite epic-and-story session shows the epic's draft at
@@ -76,5 +78,4 @@ another plan is staged over it**: by the final summary, a composite session's `p
 The final summary's `**Since the draft:**` section compares `plan-draft-<N>.md` with that copy, for each plan
 this session showed a draft of and posted. Its shape, cap and fixed "nothing" line are `plan-summary.md`'s.
 
-A run that showed a draft and posts nothing renders no summary: its handoff `Why:` carries what the operator
-asked for ([`handoff-renderings.md`](handoff-renderings.md) "The `## Plan summary` block").
+A draft shown and never posted has no such copy: the handoff `Why:` carries what the operator asked for ([`handoff-renderings.md`](handoff-renderings.md) "The `## Plan summary` block").
