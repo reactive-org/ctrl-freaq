@@ -274,6 +274,13 @@ class DesignRuleLanguageTests(unittest.TestCase):
         # A planner that posts nothing sends no summary, so its handoff closes the window too.
         self.assertIn("before that planner's `## Plan summary` or `## Handoff` arrives", spine)
         self.assertIn("never a message to the finished session", spine)
+        # §4 offers prep's `next`, which reads past planning once a plan is posted: it can never offer the revise.
+        self.assertNotIn("a new planner start (§4)", spine)
+        self.assertIn("never §4's step, which reads past planning once a plan is posted", spine)
+        self.assertIn("once no stage runs for that issue, end the turn with the button for `/ctrl-freaq:planner #<N>`",
+                      spine)
+        self.assertIn("in the folder §3 gives a planner start, in place of that issue's `next`", spine)
+        self.assertIn("the brief carries the change word for word as an operator decision", spine)
         self.assertIn("${CLAUDE_PLUGIN_ROOT}/skills/_shared/asking-the-user.md", self.router)
 
 
