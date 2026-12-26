@@ -26,10 +26,10 @@ reads into a strict value and a notice: those facts are assembled once more befo
 
 **The narrow re-check** (#288). An approval whose only carry-forward failure is ``base-touches-pr-file`` still covers the
 PR when :func:`narrow_recheck` passes: its own change to every file is the one approved, and the target changed none of
-its tests: the files it changes that its plan's test plan names, however it writes the path, folder, file name or test
-id. A test the plan names and the PR did not change is not one of them. It compares and runs nothing: CI on the combined
-head, or the declared checks where there is no CI, is all that tests the two together. Every live gate a moved head owes
-is read there too.
+its tests: the files it changes that its plan's test plan names by a path, folder, file name or test id, in prose, a
+command or a link as well as in backticks (:func:`_names_file` says which forms count). A test the plan names and the PR
+did not change is not one of them. It compares and runs nothing: CI on the combined head, or the declared checks where
+there is no CI, is all that tests the two together. Every live gate a moved head owes is read there too.
 
 **The target is any branch** (#290). Into an epic branch a story also waits for the stories its epic plan puts before it
 (``facts.epic.waits_on``): until they merge it is passed over, its approval kept, unless the operator accepted that very
@@ -447,7 +447,7 @@ def _recheck_detail(recheck):
     if recheck["moved"]:
         said.append("this PR's own change is not the one approved in %s" % ", ".join(recheck["moved"]))
     if recheck["tests"]:
-        said.append("the target changed this PR's tests: %s" % ", ".join(recheck["tests"]))
+        said.append("the target changed files of this PR that its test plan names: %s" % ", ".join(recheck["tests"]))
     if not recheck["plan"]:
         said.append("no plan that could be read in full says which files are this PR's tests")
     return "; ".join(said)
@@ -689,7 +689,7 @@ _SEPARATOR_RE = re.compile("[\\s\"'`,;|=:#?()\\[\\]{}<>\u2018-\u201f\u00ab\u00bb
 _PLAIN_RE = re.compile(r"[^A-Za-z0-9_./*-]+|-{2,}|\.{3,}")
 # A group of alternatives or a placeholder attached to a word (`test_{a,b}.py`), and a `?` inside one.
 _WILD_RE = re.compile(r"(?<=[\w./*{(,|-])%s|%s(?=[\w./*}),|-])|(?<=[\w./*-])\?(?=[\w.])"
-                      % ((r"(?:\{[^\s/{}]*\}|<[^\s/<>]*>|\[[^\s/\[\]]*\]|\([^\s/()]*\))",) * 2))
+                      % ((r"(?:\{[^\n/{}]*\}|<[^\n/<>]*>|\[[^\n/\[\]]*\]|\([^\n/()]*\))",) * 2))
 # A shell variable stands for any text, as a placeholder does: `$TESTS/test_a.py`, `test_$X.py`.
 _VARIABLE_RE = re.compile(r"\$(?:env:)?\w+")
 # The end of a file name with more behind it: `test_a.py/test_b.py`, `test_a.py/CaseTests`.
@@ -697,10 +697,11 @@ _FILE_SLASH_RE = re.compile(r"(\w\.\w+)/")
 
 
 def _as_read(text):
-    """``text`` as Markdown and a shell read it: its escapes dropped, then again with its character references decoded, and
-    each of the two again with a link's percent-encoding decoded."""
-    text = _ESCAPE_RE.sub("", text)
-    readings = [text, html.unescape(text)]
+    """``text`` as Markdown and a shell read it: its escapes dropped, then again with its character references decoded, then
+    with each backslash a path separator, as Windows writes one; and each of the three again with a link's percent-encoding
+    decoded."""
+    plain = _ESCAPE_RE.sub("", text)
+    readings = [plain, html.unescape(plain), text.replace("\\", "/")]
     return "\n".join(readings + [urllib.parse.unquote(reading) for reading in readings])
 
 
@@ -741,33 +742,46 @@ def _bounded(path):
 
 def _names_file(name, path):
     """Whether ``name``, one of :func:`_test_names`, names the file at ``path``: by a run of its path's segments, by its path
-    or a folder of it (two segments or more) with more in front, by its file name or top folder, or by its dotted module
-    path or a parent of that. A ``*`` matches any text, a ``/`` included."""
+    or a folder of it (two segments or more) with more in front, by its file name, a pattern for that name with an
+    extension, or its top folder, or by a dotted id: a run of its module path's segments, or the end of that path with more
+    behind it (``test_a.CaseTests``). A path counts without the file's extension too. A ``*`` matches any text, a ``/``
+    included.
+
+    These name nothing: a file's name without its extension and with no folder (``test_a``), a pattern for a name with no
+    extension (``test_a*``), a deeper folder's name with no slash (``unit``), the top folder alone with more in front
+    (``/repo/tests``), and a test class or function by itself."""
     top, base = path.split("/", 1)[0], path.rsplit("/", 1)[-1]
+    stem = path[:-len(base)] + base.rsplit(".", 1)[0]
     if "/" in name:
         word, whole, root = _bounded(name), _bounded(path), _bounded(top)
+        bare = _bounded(stem)
+        if "/" in stem and stem[-1] != "/" and (bare in word or bare.endswith(word)):
+            return True
         if whole in word or fnmatch.fnmatchcase(whole, "*%s*" % word):
             return True
         tails = (word[match.start():] for match in re.finditer(re.escape(root), word))
         return any(tail != root and fnmatch.fnmatchcase(whole, tail + "*") for tail in tails)
     if "*" in name:
-        return re.search(r"\.\w+$", name) is not None and fnmatch.fnmatchcase(base, name)
+        return re.search(r"\.(?:\w+|\*)$", name) is not None and fnmatch.fnmatchcase(base, name)
     if name in (base, top):
         return True
-    module = path[:-len(base)].replace("/", ".") + base.rsplit(".", 1)[0]
-    return "." in name[1:-1] and name[-1] != "." and (
-        name.startswith(module + ".") or (module + ".").startswith(name + "."))
+    module = "." + stem.replace("/", ".") + "."
+    ends = (module[match.end():] for match in re.finditer(r"\.(?=[^.])", module))
+    return "." in name[1:-1] and name[-1] != "." and (".%s." % name in module or any(name.startswith(end) for end in ends))
 
 
 def _planned_tests(facts, files):
     """The PR's own tests: the sorted members of ``files``, the PR's own, that the plan of any of :func:`_judged_issues`
     names under ``## Test plan``, by a path or folder there or by any word of it (:func:`_names_file`). A test the plan
-    names and the PR did not change is not in the answer. An empty list says the plans were read whole and name none of them.
+    names and the PR did not change is not in the answer. A source file the test plan names is, and prose can name one: the
+    word ``scripts`` names each of the PR's files under a top folder of that name. An empty list says the plans were read
+    whole and name none of them.
 
     ``None`` when any of that may be missing: none has a plan, or one that has cannot be read, or its test plan is absent or
     empty, or holds a pointer instead of its entries: the stub of a part comment that is missing or duplicated, or an old
-    plan's bullet for a shipped-phase record, or names a test in backticks by anything but its path: a pattern, a bare file
-    name or a ``path::id``. ``files`` tell these from a symbol or a field."""
+    plan's bullet for a shipped-phase record, or has a backtick span that names a test by anything but its path: one that is,
+    whole but for a ``:line``, a pattern or the bare name of one of ``files``, or one that starts with a ``path::id``.
+    ``files`` tell these from a symbol or a field. Inside a longer command the same forms are read as names instead."""
     plans = [facts["plans"].get(str(number)) or {} for number in _judged_issues(facts)]
     plans = [plan for plan in plans if plan.get("present")]
     own = set(files) | {path.rsplit("/", 1)[-1] for path in files}

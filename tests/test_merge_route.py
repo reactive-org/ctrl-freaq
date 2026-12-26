@@ -202,7 +202,7 @@ class RouteTableTests(unittest.TestCase):
     def test_a_failed_re_check_says_which_comparison_failed_and_where(self):
         said = merge_route._recheck_detail({"moved": ["a.py", "b.py"], "tests": ["t.py"], "plan": False})
         self.assertIn("a.py, b.py", said)
-        self.assertIn("tests: t.py", said)
+        self.assertIn("its test plan names: t.py", said)
         self.assertIn("no plan that could be read", said)
         self.assertEqual(merge_route._recheck_detail(FAILED), "this PR's own change is not the one approved in a.py")
 
@@ -1179,7 +1179,15 @@ class PlannedTestsTests(unittest.TestCase):
                 "- $TESTS/test_{a,b}.py", "- $env:TESTS/test_a.py", "- `cd tests/slow && pytest ../unit/test_a.py`",
                 "- `cd tests/slow && pytest ../unit`", "- ../../unit/", "- tests/slow/../unit/test_a.py", "- tests/slow/../unit",
                 "- tests/unit/slow/..", "- [t](../unit/test_a.py)", "- **../unit/test_a.py**", "- $TESTS/../unit",
-                "- ${TESTS}/../unit/test_a.py"):
+                "- ${TESTS}/../unit/test_a.py",
+                # A backtick span that only starts with a name the check refuses alone.
+                "- `test_a.py -q`", "- `tests/unit/test_*.py -q`",
+                # A wildcard for the extension, and a group that holds a space.
+                "- `pytest test_a.*`", "- test_a.{py,pyi}", "- `tests/unit/test_<test name>.py`", "- `tests/unit/test_{a, b}.py`",
+                "- pytest tests/unit/test_{a, b}.py", "- `test_(a | b).py`",
+                # A dotted id from a folder below the root, a path with no extension, and Windows separators.
+                "- `python3 -m unittest test_a.CaseTests`", "- unit.test_a.CaseTests.test_x", "- unit.test_a", "- tests/unit/test_a",
+                "- `pytest unit/test_a`", "- /repo/tests/unit/test_a", "- tests\\unit\\test_a.py", "- `tests\\unit\\`"):
             with self.subTest(text):
                 self.assertEqual(self.named(text), [self.TEST])
 
@@ -1198,16 +1206,29 @@ class PlannedTestsTests(unittest.TestCase):
                      "- latest_a.py", "- the unit cases", "- `unit`",
                      "- facts.unit.test_a", "- `tests.integration`", "- n/a", "- https://example.test/unit/page", "- F<m>",
                      "- an id `F<m>`", "- <owner>/<repo>", "- /repo/tests", "- **bold** and ____", "- By hand.",
-                     "- tests/unit/test&#95;b.py", "- tests/unit/test_a&#46;pyi", "- &lt;owner&gt;/&lt;repo&gt;", "- F&lt;m&gt;",
+                     "- tests/unit/test&#95;b.py", "- &lt;owner&gt;/&lt;repo&gt;", "- F&lt;m&gt;",
                      "- la&#116;ests/unit/test_a.py", "- $TESTS/test_b.py", "- $TESTS/slow", "- $TESTS", "- $unit",
                      "- $TESTS/unit_slow", "- ../slow/test_a.py", "- ../unit/test_b.py", "- tests/unit/../slow/test_a.py",
-                     "- /repo/x/../tests", "- ..", "- tests/slow/...", "- ./tests/slow/..."):
+                     "- /repo/x/../tests", "- ..", "- tests/slow/...", "- ./tests/slow/...",
+                     "- test_a", "- `pytest test_a*`", "- test_ab.CaseTests", "- slow.test_a", "- unit.test_ab", "- tests/unit/test_ab",
+                     "- tests/slow/test_a", "- call(a, b) and list[0]"):
             with self.subTest(text):
                 self.assertEqual(self.named(text), [])
 
     def test_only_the_files_a_plan_names_are_answered(self):
         self.assertEqual(self.named("- tests/unit/test_a.py", "docs/b.md", "tests/unit/test_c.py"), [self.TEST])
         self.assertEqual(self.named("- tests/unit", "docs/b.md", "tests/unit/test_c.py"), [self.TEST, "tests/unit/test_c.py"])
+        self.assertEqual(self.named("- the src folder"), ["src/a.py"])  # the plan names it, though it is no test
+
+    def test_a_group_that_holds_whole_paths_names_each(self):
+        text = "## Test plan\n- `pytest {tests/unit/test_a,tests/slow/test_b}.py`\n"
+        self.assertEqual(self.spans(text, files=("src/a.rb", self.TEST)), [self.TEST])
+
+    def test_a_folder_in_windows_form_keeps_its_underscores(self):
+        self.assertEqual(self.named("- `tests\\__snap__\\`", "tests/__snap__/a.snap"), ["tests/__snap__/a.snap"])
+
+    def test_a_file_with_no_name_before_its_extension_is_not_its_folder(self):
+        self.assertEqual(self.named("- tests/slow/test_a.py", "tests/.env"), [])
 
     def test_a_folder_whose_name_is_underscored_keeps_it(self):
         for text in ("- __tests__ stay green", "- `__tests__`", "- **__tests__**.", "- ___tests___"):
