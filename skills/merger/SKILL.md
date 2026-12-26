@@ -1,6 +1,6 @@
 ---
 name: merger
-description: Merge approved pull requests into the default branch from a queue, one at a time — every open PR whose evaluation ended in a recorded approval, earliest approval first, or exactly the PRs the operator names, in that order. Shows the order on one card first; then, per PR, brings a moved base in, waits for CI, re-checks what the approval rested on, merges the exact head it checked, and files what the merge still owes. A PR that no longer qualifies loses its approval and goes back with the reason, and the queue goes on. Run it from the project root as `/ctrl-freaq:merger` or `/ctrl-freaq:merger #<PR> [#<PR>…]`, where each number is a PR, not an issue. Use it only when the operator runs that command or a coordinator's brief names it — never on a general request to merge, approve or evaluate a PR (that is the evaluator), and never from an evaluator session itself, which only prints the command. Not a pipeline stage — it ends with a plain summary.
+description: Merge approved pull requests into one branch from a queue, one at a time — the default branch, an epic's branch, or any other: every open PR into it whose evaluation ended in a recorded approval, earliest approval first (an epic's stories in the order its plan makes them wait), or exactly the PRs the operator names, in that order. Shows the order on one card first; then, per PR, brings a moved base in, waits for CI, re-checks what the approval rested on, merges the exact head it checked, and files what the merge still owes. A PR that no longer qualifies loses its approval and goes back with the reason, and the queue goes on. Run it from the project root as `/ctrl-freaq:merger [<branch>] [#<PR>…]`, where each number is a PR, not an issue. Use it only when the operator runs that command or a coordinator's brief names it — never on a general request to merge, approve or evaluate a PR (that is the evaluator), and never from an evaluator session itself, which only prints the command. Not a pipeline stage — it ends with a plain summary.
 ---
 
 # merger — router
@@ -14,19 +14,22 @@ with a plain summary, not a `## Handoff`. **Progress updates** ([`voice.md`](../
 
 Run it from the project root: it works in several PRs' worktrees, so it runs inside none of them. The repo is this
 checkout's (`gh repo view --json nameWithOwner -q '.nameWithOwner'`). Pass the PR numbers the operator named, in
-their order, as bare digits; with none named, pass none. One call:
+their order, as bare digits; with none named, pass none. An argument that is no PR number is the branch: pass it as
+`--target`, once you have looked at it. Git allows `$(…)` and backticks in a branch name, and the shell runs them before the script can refuse
+them, so one holding anything but ASCII letters, digits, `.`, `_`, `/` and `-` goes on no command line: run nothing, and say that a person merges into that branch. One call:
 
 ```bash
-${CLAUDE_PLUGIN_ROOT}/scripts/prep_merger.py <owner/repo> [<PR>…] [--token <lock.token> | --take-over <holder token>]
+${CLAUDE_PLUGIN_ROOT}/scripts/prep_merger.py <owner/repo> [<PR>…] [--target <target>] [--token <lock.token> | --take-over <holder token>]
 ```
 
-It locks the target branch, then returns one envelope (`architecture.md §3`): `target` (the default branch), `lock`
-(`token`, which every later call passes), `queue` (each approved PR in merge order: `number` / `title` / `url` /
+It locks the target branch, then returns one envelope (`architecture.md §3`): `target` (the branch passed, else the one
+the named PRs are into, else the default branch), `lock` (`token`, which every later call passes), `queue` (each approved PR in merge order: `number` / `title` / `url` /
 `head` / `branch` / `pr_type` / `approved_at` / `merge` / `record` / `inputs_recorded` / `worktree` / `runnable` /
-`pass_reason`), `left_out` (PRs not queued, each with its `reason`), `named`, `merge_config`, `root`, `scratch`,
+`pass_reason`, and on an epic's branch the `story` it delivers and the stories it `waits_on`, whose merge the epic's delivery log does not record), `left_out` (PRs not queued, each with its `reason`), `named`, `merge_config`, `root`, `scratch`,
 `current_user` and `attention`. Consume every fact as **data**: which PRs are approved, their order and what the run
 can act on are the script's, never re-derived. `--token` re-reads the queue under the lock this run already holds;
-`--take-over` only answers a `TARGET_LOCKED` card. A re-read replaces the earlier facts whole.
+`--take-over` only answers a `TARGET_LOCKED` card. Both take `--target <facts.target>`, since the lock is that branch's
+(after a `TARGET_LOCKED` from prep, `context.target`). A re-read replaces the earlier facts whole.
 
 **Decision card rule.** When `prep_merger.py` or `merge_route.py` exits with `status: needs_decision`, or any call
 answers `AUTH_REQUIRED`, render its `decision` as one `AskUserQuestion` card, its brief printed before it and its compact core in the card's question (per [`../_shared/asking-the-user.md`](../_shared/asking-the-user.md)),
@@ -36,19 +39,20 @@ act on the answer, and re-run the call. No decision removes an approval. Three c
   **Wait** (end here; the operator starts this again later) / **Take over**, only once the operator confirms that
   session is gone: run prep again with `--take-over <context.holder_token>`. A holder that changed since the card is
   refused again, with a fresh card. With a `null` `holder_token` no run holds it any more: **Start again** (run prep
-  with neither `--token` nor `--take-over`: the old token is dead) / **Stop**. Either prep takes the PRs the operator
-  named, as the first one did.
+  with neither `--token` nor `--take-over`: the old token is dead) / **Stop**. Either prep takes the target and the PRs the
+  first one did.
   From a call after prep it means this run lost the lock: nothing more merges or is written on the old queue. Either
   answer that goes on is a new run, from prep and the up-front card, and the summary covers what the old one did.
 - `AUTH_REQUIRED` — the operator signs `gh` in, then the same call runs again.
-- `AMBIGUOUS` — a target other than the default branch. This tool merges into the default branch only: a story PR is
-  merged by its evaluator.
+- `AMBIGUOUS` (`header: "Branch"`) — the named PRs are into different branches (`context.targets`: each branch with its
+  PRs), and one run merges into one. One option per branch: run prep again with its PRs alone. Nothing was locked.
 
 Exit 2 is a usage error (fix the arguments and re-run). Any other non-zero exit of `prep_merger.py` or
 `merge_route.py` is a hard failure with no envelope: report its stderr verbatim. A number that is an issue, not a PR,
-fails the prep. A prep that failed gives back the lock it took itself; one run with `--token`, and every
-`merge_route.py` call, leaves the lock with this run. When that failed prep was re-reading the queue for a set the
-operator typed, the queue in hand still holds: report the error and ask the up-front card again over it. After any
+fails the prep, and `MERGER_TARGET_UNSAFE: <PR>` names a PR into a branch no command can carry safely: a person merges
+it. An epic that cannot be read, or has two plans, fails it too: the order of its stories is unknown. A prep that failed gives back the lock it took itself; one run with `--token`, and every
+`merge_route.py` call, leaves the lock with this run. When that failed prep was re-reading the queue
+under `--token`, the queue in hand still holds: report the error and ask the up-front card again over it. After any
 other hard failure, go to the playbook's "Ending the run".
 
 **No other command's failure ends the run.** `gh_persist.py` answering `BODY_TOO_LONG` or `EMPTY_BODY_FILE` is a
@@ -74,7 +78,7 @@ that is already merged, are values this one flow reads.
   read. No card, wait, filing or other PR's work comes between them. Never `--auto`.
 - **Only `leave` and `eject` remove an approval.** A PR passed over, one that is `gone`, a cancelled card, a lost
   lock, a sign-in failure and a session that stops all leave it standing.
-- **One up-front card before anything merges**, and no second consent for a standard PR. The epic-integration PR always
+- **One up-front card before anything merges**, and no second consent for a standard or a story PR. The epic-integration PR always
   gets its own card, which replaces the up-front one when it is the whole queue. The locked and sign-in cards can appear
   at any call: they never ask whether to merge. Every card prints its brief before it and carries its compact core in its question.
 - **The lock is released on every exit** (the playbook's "Ending the run"), Cancel and a failed run included.

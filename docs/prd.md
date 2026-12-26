@@ -75,7 +75,7 @@ deterministic layer.
   fresh session — and, on the operator's click, a review session (#172), the standalone review
   tool run beside a resolver that keeps building past a highlighted phase (#257) or an evaluator
   waiting at its `Threads` card, or a merger session (#287), the standalone merger (§6.11) for an
-  approved PR into the default branch; no stage ever starts either — context isolation, the reason for this
+  approved PR, or for all of an epic's approved stories at once (#290); no stage ever starts either — context isolation, the reason for this
   rule, is unchanged.
 - No multi-operator concurrency features beyond what git and GitHub natively enforce.
 - No stack-specific behavior in skills; stack knowledge lives only in consuming-repo
@@ -350,8 +350,8 @@ ground these are produced by implementation step S1. Lettered items are individu
     comment-only routes run no CI step
     ([`skills/resolver/references/ci-watch.md`](../skills/resolver/references/ci-watch.md)).
 - **§5.5 evaluator.**
-  - (a) The verdict authority for every PR, and the merge authority for every PR but one into the default
-    branch: the merger merges those (§6.11, #287), a standard PR and an epic's integration PR alike.
+  - (a) The verdict authority for every PR, and the merge authority for none: the merger merges every approved PR,
+    into any branch (§6.11, #287, #290).
   - (b) Runs the health gate (CI plus the consuming repo's configured checks), caching the
     result per head SHA in the `<!-- pr-evaluator-health-cache:v1 -->` comment (§7).
     When CI is still running at the opening, the evaluation, security review and review threads
@@ -428,46 +428,37 @@ ground these are produced by implementation step S1. Lettered items are individu
     site in the diff (the last a soft-reject to the resolver naming those states; the others hold at the
     approval). The pipeline never resolves
     or unresolves a thread ([`skills/_shared/review-threads.md`](../skills/_shared/review-threads.md)).
-  - (f) **A PR into the default branch** (#287) it approves and never merges. The per-PR-type policy decides
-    whether the approval waits on the operator's Approve card, which is that PR's operator gate.
+  - (f) **It approves a PR and never merges it** (#287, #290), whatever branch it is into. The per-PR-type policy
+    (default `ask`) decides whether the approval waits on the operator's Approve card, which is that PR's operator gate.
     After the answer it reads the PR once more and stops before approving one the merger
     would refuse, then writes the verdict record (§7), which is what queues the PR, posts the review and hands off
     to the merger as `merge: queued`. An approval no comment can record is not queued: `merge: skipped
-    (no-record)`, and it goes to a fresh evaluation. The rules below for bringing a moved base in apply to a standard
-    one at the evaluation's opening only; a base that moves later is the merger's to bring in, except where the
-    approval would record no issue, since the merger can never carry that one to a new head. The epic-integration
-    PR's `base-moved` and `DIRTY` still go to the resolver, before any approval. Findings to file after the merge
+    (no-record)`, and it goes to a fresh evaluation. It covers only the head it gated: a head that moved during the run stops it
+    (`head-moved`), and a fresh evaluator session re-gates the new one. Findings to file after the merge
     are left in the PR body as `To file:` lines (`skills/_shared/follow-ups-section.md`).
-    **Any other PR** it merges per the configured per-PR-type policy (default `ask`) and the strategy rules for
-    the PR's shape — and only the head SHA it gated and reviewed, and only when that head contained
-    the base tip at its last pre-merge refresh (`--match-head-commit` pins the head through the
-    merge; the base is not re-checked after that refresh, nor by the head-pinned manual command
-    printed for a BLOCKED or deferred merge); otherwise it skips the merge with a named reason
-    (`head-moved` / `base-moved`), and a fresh evaluator session re-gates the new head. On a standard
-    or story PR the evaluator brings a moved base in itself (#255): it merges the base into the PR
+    On a standard or story PR whose base has moved, the evaluator brings it in itself at the evaluation's opening
+    (#255): it merges the base into the PR
     branch in its own worktree (`workspace.py sync-base`, never a rebase), gates the new head — health,
     live review threads, the merge guard and policy — and reviews a **base-only update** by
     carry-forward: when a script fact proves every commit since the head this account approved is a
     clean merge of base commits touching none of the PR's files, with its issues, plans and rigor
     unchanged, the earlier evaluation is carried instead of repeated, recorded in an
-    `<!-- evaluator-verdict:v1 -->` PR comment (§7). It updates at most three times a session, so
-    `base-moved` ends one only past that bound or when the update cannot run. A conflicting
-    branch (`DIRTY`) clears the same way, once the conflict is resolved and pushed — on the
-    epic-integration PR, `base-moved` and `DIRTY` route through the resolver's epic drift
-    rectification first, with no base update and no carry. A PR whose changed paths match the repo's declared sensitive paths
-    (`<!-- pr-evaluator-sensitive-paths -->`), or that changes that declaration itself, merges only
-    through the operator gate, whatever its type's policy (#96); so does any PR when the declaration
+    `<!-- evaluator-verdict:v1 -->` PR comment (§7). It updates at most three times a session. A base that moves later is
+    the merger's to bring in, except where the approval would record no issue, since the merger can never carry that one
+    to a new head: it stops as `base-moved`, as an opening update that cannot run does. A conflicting
+    branch (`DIRTY`) stops it too, until the conflict is resolved and pushed. The epic-integration PR gets no base
+    update and no carry: its `base-moved` and `DIRTY` go to the resolver's epic drift rectification before any approval.
+    A PR whose changed paths match the repo's declared sensitive paths
+    (`<!-- pr-evaluator-sensitive-paths -->`), or that changes that declaration itself, is approved only
+    through the operator gate, whatever its type's policy (#96); so is any PR when the declaration
     cannot be read, or carries a line no pattern parses from, any PR that changes the rigor block
     (`<!-- ctrl-freaq-rigor -->`, §5.4(e), #198), and any PR that changes its own `<!-- ui-prototype -->`
     block (#241), whose fidelity level and reading prose the design check judges that PR's build by.
-  - (g) On story merge: closes the story and records its entry in the epic delivery log (one comment per shipped story). Closing the story is
-    what advances the epic's progress — GitHub recomputes the sub-issue rollup from issue state
-    ([`skills/_shared/epic-story-hierarchy.md`](../skills/_shared/epic-story-hierarchy.md)); only a legacy epic still carrying a
-    `## Stories` checklist also needs its checkbox ticked.
-  - (h) Leaves the work workspace in place after merge and hands the operator the
-    `workspace-close` command (the one reclamation path — merged, abandoned, or mis-opened). After an approval of a
-    PR into the default branch it hands over none: the merger still works in that worktree, and gives the command
-    in its summary once the PR has merged (#287).
+  - (g) Moved to the merger (§6.11, #290): recording a merged story in the epic delivery log and closing it. The letter stays, since
+    §5.x letters are cited individually elsewhere.
+  - (h) Leaves the work workspace in place and hands over no command to release it: the merger still works in that
+    worktree, and gives the `workspace-close` command (the one reclamation path — merged, abandoned, or mis-opened) in
+    its summary once the PR has merged (#287, #290).
 - **§5.6 slicer.** Appended after §5.5 rather than inserted at its conceptual position: §5.x numbers
   are cited individually elsewhere (e.g. §5.4(b), §5.5(f)), so renumbering would dangle those
   references. The conceptual order is drafter → researcher → **slicer** → planner.
@@ -520,7 +511,7 @@ ground these are produced by implementation step S1. Lettered items are individu
   - (h) Slices are **phase markers**, not sub-stories: the resolver ships each as a phase on the
     parent's branch and closes it as its last serving phase lands, so the parent's rollup is a live
     progress record ([`skills/_shared/epic-story-hierarchy.md`](../skills/_shared/epic-story-hierarchy.md)).
-    The skill that merges the PR is a merge-time backstop only: the merger into the default branch, else the evaluator.
+    The merger, which merges the PR, is a merge-time backstop only (§6.11).
 - **§5.7 designer.** Appended after §5.6, like it, so the §5.x letters cited elsewhere keep their
   numbers. The conceptual position is a detour off planning, beside the researcher: an issue whose user
   interface should be agreed before it is planned or built is designed here, and the stage hands back to
@@ -662,11 +653,12 @@ merges anything.
   a review. When an evaluator's `Threads` card answer **Review with Claude** sends a `review requested:` update, it
   offers the same one-click start (#172), and starts no stage for that issue while that review runs. Either is the
   standalone review tool, not a stage, so its stage set is unchanged; it runs beside the resolver or the waiting
-  evaluator, and the coordinator never answers a stage's card. When a ready PR into the default branch is approved — the
-  same counted verdict record the merger's queue reads (#287) — it offers the merger (§6.11) for that PR alone, from the
-  project root, instead of another evaluation; this holds for a standalone issue's PR and an epic's integration PR, and a
-  story PR still gets its evaluator. The merger is no stage either: it starts on the operator's click with its own
-  brief, no stage of that issue starts and its worktree is not closed while it runs, and its summary is relayed.
+  evaluator, and the coordinator never answers a stage's card. When a ready PR is approved — the
+  same counted verdict record the merger's queue reads (#287) — it offers the merger (§6.11) from the
+  project root, instead of another evaluation: for that PR alone on a standalone issue, a story run directly or an epic's
+  integration PR, and in an epic run once for the epic's branch, whatever the number of approved stories, so the merger
+  keeps the epic plan's order (#290). The merger is no stage either: it starts on the operator's click with its own
+  brief, no stage starts for an issue whose PR it holds and no such worktree closes while it runs, and its summary is relayed.
   What it leaves on GitHub names the next start: a merged PR's worktree closes, a PR put back in draft goes to the
   resolver, one that only lost its approval to the evaluator, and one passed over stays the merger's. It opens, syncs and closes work workspaces through the workspace tools' own logic as
   routine steps, per the §6 preamble; checks each stage's claims (merge, PR state, issue state)
@@ -680,7 +672,8 @@ merges anything.
   is a card or a one-click button, never only running output. Each stage relays its human-readable
   summaries into the coordinator's chat verbatim (§2 "Session"). For an epic, every story carries
   its own stage; the coordinator follows the epic plan's declared concurrency gate by gate,
-  drives several in-flight stories at once with their merges kept serial, and starts the evaluator
+  drives several in-flight stories at once, their evaluators included, since only the merger's merges move the epic
+  branch and one merger runs on it at a time, and starts the evaluator
   on a ready standalone or story PR whose base moved, which brings the base in itself (#255). After a unit's worktree closes it offers, as a one-click button where
   the host has an archive tool, to archive that unit's stage sessions, at a point where the host's
   cascading archive loses no history an in-flight unit needs. A run's first open points the operator at the workspace-trust guidance. An optional,
@@ -760,12 +753,15 @@ merges anything.
   pushing: its checkout may be ahead of the PR head, and it still judges at the PR head, so a later push
   supersedes an accepted thread whose code it changes rather than invalidating a recorded decision (#257).
   (Appended after §6.9, for the same reason.)
-- **§6.11 merger.** Merges approved PRs into the default branch from a queue, run from the project root (#287).
+- **§6.11 merger.** Merges approved PRs into one branch from a queue, run from the project root (#287): the default
+  branch, or since #290 an epic's branch or any other, named by the operator or read from the PRs they name.
   Its prep (`scripts/prep_merger.py`) locks the target branch, so a second merger on it on this machine is refused,
-  then lists every open PR whose counted verdict record (`<!-- evaluator-verdict:v1 -->`, §7) approves it: earliest
-  approval first, or exactly the PRs the operator names, in that order. One consent card shows the order, the PRs it
+  then lists every open PR whose counted verdict record (`<!-- evaluator-verdict:v1 -->`, §7) approves it for that branch: earliest
+  approval first, or exactly the PRs the operator names, in that order. Into an epic branch a story also waits for every
+  story the epic plan puts before it, which outranks the approval time; a story whose predecessor will not merge in the
+  run is passed over. A PR the operator names may merge ahead of such a story once the card has named it. One consent card shows the order, the PRs it
   will pass over and any approval that recorded no issue or plan, before anything merges; no card follows for a
-  standard PR. Then, one PR at a time, `scripts/merge_route.py` answers the next step and the session runs it:
+  standard or a story PR. Then, one PR at a time, `scripts/merge_route.py` answers the next step and the session runs it:
   bring a moved base into the PR's branch in its own worktree, wait for CI on the combined head (or run the repo's
   declared checks where there is none), and merge pinned to the head that was checked. It merges unasked only a PR
   whose approval still covers it, with every live gate re-read at that head. When the target changed files of the PR's own
@@ -774,14 +770,20 @@ merges anything.
   on the combined head, or the declared checks where there is none, is all that tests the two together. An epic-integration PR's base is never
   brought in, and it merges only on the operator's answer to its own card.
   A PR the run cannot act on for a reason another evaluation would not fix (no usable worktree, a fork's branch,
-  another person's review still owed, nothing to check it with) is **passed over** and keeps its approval. A PR
+  another person's review still owed, nothing to check it with, a story that has to merge first) is **passed over** and keeps its approval. A PR
   whose approval no longer covers it (a failed re-check included), that fails a live gate or its checks, that conflicts, whose base cannot be brought
   in, that GitHub refuses to merge, or that the operator takes out **leaves the queue**: its record is voided, a review
   comment says why and names the next command, and one the resolver must fix (red checks, a conflict, an epic branch the
   base moved past) goes back to draft. A PR closed or moved to another branch during the run, an epic-integration PR the
   operator answers "not now" on, and one GitHub only added to its own merge queue keep their record. The queue goes on either way. After each merge it closes the deliverable slices GitHub's auto-close misses
-  and files the findings the approval left (`skills/_shared/follow-ups-section.md`), neither on a PR a trusted
-  author did not write. It ends with a plain summary.
+  and files the findings the approval left (`skills/_shared/follow-ups-section.md`). After a story merges it first records
+  what the story delivered in the epic delivery log (one comment per shipped story), from the merged diff, and only then
+  closes the story: the record is what lets the stories waiting for it merge, and one that cannot be written leaves the
+  story open for a re-run to finish (#290). Closing the story is
+  what advances the epic's progress — GitHub recomputes the sub-issue rollup from issue state
+  ([`skills/_shared/epic-story-hierarchy.md`](../skills/_shared/epic-story-hierarchy.md)); only a legacy epic still carrying a
+  `## Stories` checklist also needs its checkbox ticked. None of this runs on a PR a trusted
+  author did not write: it is listed for the operator. It ends with a plain summary.
   (Appended after §6.10, for the same reason.)
 
 ## §7 Persisted artifacts (the compatibility contract)
@@ -802,7 +804,7 @@ an artifact written by a v1 skill is consumed correctly by its v2 counterpart, a
 | `<!-- open-question-links:v1 -->` section + closed disposition set | build-issue body |
 | Definition-of-done checkbox annotations (closed set) | issue body |
 | `<!-- pr-evaluator-health-cache:v1 -->` health-cache comment | PR comment |
-| `<!-- evaluator-verdict:v1 -->` verdict record — the head an APPROVE was reached at, the verdict, its rigor, an inputs digest, up to three carried judgment files, and (#286) the approval time (`Approved at`, ISO-8601 UTC; the first APPROVE's since a void, kept by every later APPROVE that replaces a counted APPROVE) and the merge the evaluator's S6 decided (`Merge`: `squash` / `merge`, or `rebase` on S6's clamp, with the squash subject and body); one per PR, replaced on each APPROVE and rewritten to `COMMENT` when a later verdict voids it; counted only when this account wrote it with a trusted association (evaluator-written, and read by the evaluator, the merger and the coordinator through `scripts/carry_forward.py`, #255, #287; the merger is its second voider, rewriting it to `COMMENT` when an approved PR leaves its queue, its grammar unchanged; the contract is `skills/_shared/verdict-record.md`, #286). A record written before #286 parses with the approval time and the merge `null`; a reader from a release before #286 reads a record carrying them as no record, so it never carries one and its COMMENT voids none | PR comment |
+| `<!-- evaluator-verdict:v1 -->` verdict record — the head an APPROVE was reached at, the branch the PR was into (`Base`, #290: an APPROVE counts only while the PR is still into it), the verdict, its rigor, an inputs digest, up to three carried judgment files, and (#286) the approval time (`Approved at`, ISO-8601 UTC; the first APPROVE's since a void, kept by every later APPROVE that replaces a counted APPROVE) and the merge the evaluator's S6 decided (`Merge`: `squash` / `merge`, or `rebase` on S6's clamp, with the squash subject and body); one per PR, replaced on each APPROVE and rewritten to `COMMENT` when a later verdict voids it; counted only when this account wrote it with a trusted association (evaluator-written, and read by the evaluator, the merger and the coordinator through `scripts/carry_forward.py`, #255, #287; the merger is its second voider, rewriting it to `COMMENT` when an approved PR leaves its queue, its grammar unchanged; the contract is `skills/_shared/verdict-record.md`, #286). A record written before #286 parses with the approval time and the merge `null`; one written before #290 names no branch and approves nothing; a reader from a release before #286 (or, for `Base`, before #290) reads a record carrying them as no record, so it never carries one and its COMMENT voids none | PR comment |
 | `## Phase tracker` section (multi-phase issues) | PR body |
 | `## Decided deviations` section — one `` - `<path>` — <deviation> — operator: <answer> `` line per plan deviation the operator decided on a resolver card (resolver-written, evaluator-read, #181; `skills/_shared/review-threads.md` §12) | PR body |
 | `## Design departures` section — one `` - D<n> · `<state-id>` · <aspect> — <what the build does instead> — reason: <what was found after the design> `` line per recorded design state the build departs from on purpose (`<aspect>` one of `flow` / `state` / `copy` / `layout`, `parse.DESIGN_ASPECTS`; the reason after the last ` — reason: `; ids never reused), resolver-written, read through `parse.scan_design_departures` by the resolver's and evaluator's preps on the PR body's trust terms (#241; `skills/_shared/design-check.md` "The departures section"). The design threads it feeds carry two additive root-stamp fields, ` · summary <12 hex>` on the one design summary (keys `design-departure:<id>`) and ` · group design` on a design group; a thread posted without them reads as before | PR body |

@@ -10,6 +10,7 @@ import shlex
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -24,9 +25,12 @@ SKILL_DIR = REPO_ROOT / "skills" / "merger"
 ROUTER = SKILL_DIR / "SKILL.md"
 FLOW = SKILL_DIR / "playbooks" / "merge-flow.md"
 LEAVING = SKILL_DIR / "references" / "leaving-the-queue.md"
+PASSED_OVER = SKILL_DIR / "references" / "passed-over.md"
 POST_MERGE = SKILL_DIR / "references" / "post-merge.md"
 LOCAL_GATE = SKILL_DIR / "references" / "local-gate.md"
-FILES = (ROUTER, FLOW, LEAVING, POST_MERGE, LOCAL_GATE)
+STORY = SKILL_DIR / "references" / "story-actions.md"
+ENTRY_PROMPT = SKILL_DIR / "references" / "delivery-entry-prompt.md"
+FILES = (ROUTER, FLOW, LEAVING, PASSED_OVER, POST_MERGE, LOCAL_GATE, STORY, ENTRY_PROMPT)
 
 # A new tool with no v1 counterpart: a growth ceiling only (prd §10's bar is a pipeline-stage bar).
 LOADED_SET_CEILING = 280
@@ -90,8 +94,10 @@ class RouterStructureTests(unittest.TestCase):
         self.assertEqual([p.name for p in (SKILL_DIR / "playbooks").iterdir()], [FLOW.name])
         self.assertEqual({p for p in SKILL_DIR.rglob("*.md")}, set(FILES))
         self.assertIn("(playbooks/merge-flow.md)", self.text)
-        for reference in (LEAVING, POST_MERGE, LOCAL_GATE):
+        for reference in (LEAVING, PASSED_OVER, POST_MERGE, LOCAL_GATE):
             self.assertIn("(../references/%s)" % reference.name, _read(FLOW))
+        self.assertIn("(story-actions.md)", _read(POST_MERGE))
+        self.assertIn("(delivery-entry-prompt.md)", _read(STORY))
 
     def test_every_relative_link_resolves(self):
         for path in FILES:
@@ -115,11 +121,24 @@ class RouterStructureTests(unittest.TestCase):
             self.assertIn("`%s`" % code, rule)
         self.assertIn("only once the operator confirms that session is gone", rule)
         self.assertIn("No decision removes an approval.", rule)
+        self.assertIn("One option per branch: run prep again with its PRs alone.", rule)
+
+    def test_the_branch_is_passed_as_the_target_on_every_read(self):
+        self.assertIn("An argument that is no PR number is the branch: pass it as `--target`, once you have looked at it.",
+                      self.flat)
+        # SEC-1: the shell expands `$(…)` before `target_arg` can refuse it, so the name is judged before it is typed.
+        self.assertIn("one holding anything but ASCII letters, digits, `.`, `_`, `/` and `-` goes on no command line: run "
+                      "nothing", self.flat)
+        self.assertTrue(merge_route.safe_target("epic/9-a_b.c"))
+        self.assertFalse(merge_route.safe_target("epic/9-$(x)"))
+        self.assertIn("Both take `--target <facts.target>`, since the lock is that branch's", self.flat)
+        (prep,) = _calls("prep_merger.py")
+        self.assertIn("[--target <target>]", prep)
 
     def test_a_fresh_start_never_reuses_the_dead_token_and_keeps_the_named_prs(self):
         self.assertIn("**Start again** (run prep with neither `--token` nor `--take-over`: the old token is dead)",
                       self.flat)
-        self.assertIn("Either prep takes the PRs the operator named", self.flat)
+        self.assertIn("Either prep takes the target and the PRs the first one did.", self.flat)
 
     def test_a_mistyped_set_asks_the_card_again_instead_of_ending_the_run(self):
         self.assertIn("the queue in hand still holds: report the error and ask the up-front card again over it",
@@ -161,7 +180,7 @@ class CommandsTests(unittest.TestCase):
     """The prompts' commands, parsed by the scripts' own parsers."""
 
     VALUES = {"<owner/repo>": "octo/widgets", "<N>": "7", "[<PR>…]": "7 8", "<target>": "main", "<after>": "a" * 40,
-              "<head>": "b" * 40, "<pass|fail>": "pass", "<record.rigor>": "full"}
+              "<head>": "b" * 40, "<pass|fail>": "pass", "<record.rigor>": "full", "<story>[,<story>…]": "7,8"}
 
     def argv(self, command):
         for placeholder, value in self.VALUES.items():
@@ -172,10 +191,12 @@ class CommandsTests(unittest.TestCase):
     def test_every_merge_route_call_parses_and_every_subcommand_is_called(self):
         seen = set()
         for command in _calls("merge_route.py"):
-            args = merge_route._parser().parse_args(self.argv(command)[1:])
+            argv = [str(ROUTER) if value.endswith("/shape.txt") else value for value in self.argv(command)[1:]]
+            with mock.patch.object(merge_route, "_shape_arg", str):  # the file exists only once a shape was written
+                args = merge_route._parser().parse_args(argv)
             seen.add(args.subcommand)
             self.assertEqual(args.repo, "octo/widgets")
-        self.assertEqual(seen, {"check", "update", "post-merge", "release"})
+        self.assertEqual(seen, {"check", "update", "post-merge", "delivery-entry", "release"})
 
     def test_the_void_renders_with_the_scripts_own_flags(self):
         (render,) = _calls("carry_forward.py render")
@@ -206,7 +227,7 @@ class CommandsTests(unittest.TestCase):
 
     def test_the_persist_ops_are_the_ones_leaving_and_filing_need(self):
         ops = {re.search(r"gh_persist\.py ([a-z-]+)", command).group(1) for command in _calls("gh_persist.py")}
-        self.assertEqual(ops, {"edit-comment", "comment", "close", "edit-pr-body"})
+        self.assertEqual(ops, {"edit-comment", "comment", "close", "edit-body", "edit-pr-body"})
 
 
 class StepAndOutcomeTests(unittest.TestCase):
@@ -219,8 +240,8 @@ class StepAndOutcomeTests(unittest.TestCase):
         self.assertLessEqual(set(merge_route.OUTCOMES), keys)
 
     def test_every_pass_reason_says_what_clears_it(self):
-        card = _section(_read(FLOW), "## 2. The up-front card", "## 3. Each PR")
-        self.assertEqual(_table_keys(card) - {"pass_reason"}, set(merge_route.PASS_REASONS))
+        self.assertEqual(_table_keys(_read(PASSED_OVER)) - {"pass_reason"}, set(merge_route.PASS_REASONS))
+        self.assertEqual(_read(FLOW).count("](../references/passed-over.md)"), 2)  # the card's block and the step
 
     def test_every_left_out_reason_is_explained_on_the_card(self):
         card = _section(_flat(FLOW), "**Not in the queue**", "Every `attention` line")
@@ -284,7 +305,16 @@ class UpFrontCardTests(unittest.TestCase):
 
     def test_one_card_with_its_two_answers(self):
         self.assertIn('`header: "Merge queue"`: **Merge in this order** / **Cancel**', self.card)
-        self.assertIn("nothing more is asked for a standard PR", self.card)
+        self.assertIn("nothing more is asked for any of them but an epic-integration PR", self.card)
+
+    def test_a_jumped_story_is_named_and_only_what_the_card_named_is_accepted(self):
+        self.assertIn("each `waits_on` entry of a runnable entry whose `ahead` is false adds to its line", self.card)
+        self.assertIn("**Merge in this order** accepts exactly those", self.card)
+        self.assertIn("whose merge the epic's delivery log does not record", self.card)
+        each = _section(_flat(FLOW), "## 3. Each PR", "## 4. The merge")
+        self.assertIn("with exactly the stories that line named. No other PR gets it", each)
+        (check,) = _calls("merge_route.py check")
+        self.assertIn("[--accept-waits-on <story>[,<story>…]]", check)
 
     def test_an_approval_with_no_recorded_inputs_is_marked(self):
         self.assertIn("**`inputs_recorded` false**", self.card)
@@ -292,7 +322,7 @@ class UpFrontCardTests(unittest.TestCase):
                       "the evaluator if <target> moves first", self.card)
 
     def test_another_order_rereads_the_queue_under_the_same_lock(self):
-        self.assertIn("run prep again with those PRs and `--token <lock.token>`, then start again at §1", self.card)
+        self.assertIn("run prep again with those PRs, `--target <target>` and `--token <lock.token>`, then start again at §1", self.card)
 
     def test_a_sole_epic_pr_gets_its_own_card_instead(self):
         before = _section(_flat(FLOW), "## 1. Before the card", "## 2. The up-front card")
@@ -303,9 +333,11 @@ class ApprovalAndLockTests(unittest.TestCase):
     def test_only_leaving_the_queue_touches_the_record(self):
         for path in FILES:
             if path is not LEAVING:
-                self.assertFalse([c for c in _commands(path) if "carry_forward.py" in c or "edit-comment" in c], path.name)
+                self.assertFalse([c for c in _commands(path) if "carry_forward.py" in c], path.name)
+            if path not in (LEAVING, STORY):  # a story's own delivery-log comment is the other one rewritten in place
+                self.assertFalse([c for c in _commands(path) if "edit-comment" in c], path.name)
         self.assertIn("**Only `leave` and `eject` remove an approval.**", _flat(ROUTER))
-        self.assertIn("**Cancel** → §7: nothing was merged and every approval stands", _flat(FLOW))
+        self.assertIn("**Cancel** → §7: this run merged nothing and every approval stands", _flat(FLOW))
 
     def test_the_three_writes_come_in_order_and_a_failed_void_stops_there(self):
         commands = _commands(LEAVING)
@@ -345,15 +377,17 @@ class PostMergeTests(unittest.TestCase):
 
     def test_nothing_is_closed_or_filed_for_an_untrusted_author(self):
         # The author's closing references name the slices, as the author's body names the findings (SEC-2 on PR #294).
-        gate = "**`trusted` false → close no slice and file none.**"
+        gate = "**`trusted` false → record and close no story, close no slice and file none.**"
         self.assertIn(gate, self.flat)
-        self.assertLess(self.flat.index(gate), self.flat.index("## 1. Close the slices left open"))
+        self.assertLess(self.flat.index(gate), self.flat.index("## 1. Finish the story"))
+        self.assertIn("they stay held until the operator records it on the epic", self.flat)
 
     def test_an_unread_pr_and_an_unread_author_are_said_as_unread(self):
         self.assertIn("**`merged` null** → the PR could not be read. Run it once more, whoever merged it.", self.flat)
         self.assertIn("say that, not that they are untrusted", self.flat)
         source = (REPO_ROOT / "scripts" / "merge_route.py").read_text(encoding="utf-8")
-        for notice in ("POST_MERGE_UNREAD", "SLICES_UNREAD", "SLICES_ELSEWHERE", "WORKTREE_UNREAD"):
+        for notice in ("POST_MERGE_UNREAD", "SLICES_UNREAD", "SLICES_ELSEWHERE", "WORKTREE_UNREAD", "EPIC_UNREAD",
+                       "DELIVERY_DIFF_UNREAD", "DELIVERY_PLAN_UNREAD", "DELIVERY_LOG_AMBIGUOUS", "DELIVERY_NEWER"):
             self.assertIn(notice + ":", source)
             self.assertIn("`%s`" % notice, self.flat)
         self.assertIn("`PR_AUTHOR_ASSOCIATION_UNAVAILABLE`", self.flat)
@@ -363,9 +397,9 @@ class PostMergeTests(unittest.TestCase):
         self.assertIn("an item whose filing failed keeps its `To file:` line", self.flat)
 
     def test_a_slice_that_will_not_close_stops_nothing(self):
-        slices = _section(self.flat, "## 1. Close the slices", "## 2. File what")
+        slices = _section(self.flat, "## 2. Close the slices", "## 3. File what")
         self.assertIn("A slice that will not close stops nothing", slices)
-        self.assertIn("go on to the next slice and to step 2", slices)
+        self.assertIn("go on to the next slice and to step 3", slices)
 
     def test_nothing_is_filed_when_the_already_filed_search_fails(self):
         self.assertIn("If that search fails, file none for this PR", self.flat)
@@ -377,6 +411,118 @@ class PostMergeTests(unittest.TestCase):
         self.assertTrue(calls)
         for call in calls:
             self.assertIn('--author "@me"', str(call))
+
+
+class StoryActionsTests(unittest.TestCase):
+    """What a merged story owes its epic (#290)."""
+
+    def setUp(self):
+        self.text, self.flat = _read(STORY), _flat(STORY)
+
+    def test_the_record_is_written_before_the_story_closes(self):
+        commands = _commands(STORY)
+        order = [next(i for i, c in enumerate(commands) if needle in c)
+                 for needle in ("delivery-entry", "gh_persist.py comment", "gh_persist.py close", "edit-body")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("the story closes only once it is written", self.flat)
+
+    def test_every_write_has_its_command(self):
+        self.assertEqual(_table_keys(self.text) - {"write"}, set(merge_route.WRITES))
+        comment, edit, replace = [c for c in _commands(STORY) if '"<path>"' in c]
+        self.assertTrue(comment.endswith('comment <owner/repo> issue <epic> "<path>"'), comment)
+        self.assertIn(" edit-comment <owner/repo> <comment_id> ", edit)
+        self.assertIn("--delete-marker-id <comment_id>", replace)
+        self.assertIn("| null | nothing", self.text)
+
+    def test_every_case_that_records_nothing_leaves_the_story_open(self):
+        unrecorded = _section(self.flat, "## Not recorded")
+        self.assertIn("Leave the story open, its slices open and the epic unticked. Skip steps 2 to 4", unrecorded)
+        self.assertIn("`/ctrl-freaq:merger #<N>`, which finishes it", unrecorded)
+        for case in ("`DELIVERY_DIFF_UNREAD`", "`DELIVERY_LOG_AMBIGUOUS`", "`EPIC_UNREAD`", "`POST_MERGE_UNREAD`",
+                     "The sub-agent gave no paragraph twice, or the write failed"):
+            self.assertIn(case, unrecorded)
+        # The three ways step 1 ends without a record, the sub-agent's second refusal and the failed write.
+        self.assertEqual(_section(self.flat, "## 1. Record", "## 2. Close").count('"Not recorded"'), 4)
+        self.assertIn("**`story` null with `EPIC_UNREAD`**", _flat(POST_MERGE))
+
+    def test_a_newer_prs_record_stands_and_the_story_still_closes(self):
+        self.assertIn("**`delivery` null with a `DELIVERY_NEWER` notice** → another PR of this story merged later, and its "
+                      "record stands. Go to step 2.", self.flat)
+
+    def test_a_legacy_log_whose_old_copy_stayed_is_not_recorded(self):
+        self.assertIn("So does the third command when it exits 0 with a notice that the prior comment could not be deleted",
+                      self.flat)
+
+    def test_the_diff_never_reaches_this_session(self):
+        self.assertIn("Never read the diff yourself", self.flat)
+
+    def test_a_pr_merged_earlier_is_finished_before_the_queue(self):
+        before = _section(_flat(FLOW), "## 1. Before the card", "## 2. The up-front card")
+        finish = before.index("Run §6 for each, once per run, before any card.")
+        self.assertLess(finish, before.index("run prep again with the same PRs, `--target <target>` and `--token <lock.token>`"))
+        self.assertLess(finish, before.index("**Nothing to merge**"))
+        self.assertNotIn("After the last queued PR", _flat(FLOW))
+
+    def test_only_a_story_with_no_record_that_counts_is_said_to_hold_others(self):
+        self.assertIn("With `story.counted` false, or two legacy logs left by the third command, the stories that wait", self.flat)
+        self.assertIn("**Not done**", _flat(FLOW))
+        self.assertIn("holding the ones that wait for it unless `story.counted`", _flat(FLOW))
+        self.assertIn("`story.counted` true → another PR's record stands and holds nothing.", _flat(POST_MERGE))
+
+    def test_a_story_not_linked_to_its_epic_is_named_with_its_remedy(self):
+        self.assertIn("makes it a sub-issue of epic `<epic.number>` on GitHub, then runs `/ctrl-freaq:merger #<N>`",
+                      _flat(POST_MERGE))
+
+    def test_the_summary_names_the_epics_next_step(self):
+        end = _section(_flat(FLOW), "- **Next** —")
+        self.assertIn("`/ctrl-freaq:coordinator <epic>` while `open_stories` is above zero or this run left a story open, "
+                      "else `/ctrl-freaq:resolver #<epic>`", end)
+
+
+class DeliveryEntryPromptTests(unittest.TestCase):
+    def setUp(self):
+        self.text = _read(ENTRY_PROMPT)
+        self.dispatched = self.text.split("\n---\n", 1)[1]
+
+    def test_its_inputs_are_the_ones_the_dispatch_fills(self):
+        inputs = set(re.findall(r"<<(\w+)>>", self.dispatched))
+        self.assertEqual(inputs, {"diff_path", "plan_path", "previous_path", "workspace_path"})
+        self.assertEqual(set(re.findall(r"<<(\w+)>>", _read(STORY))), inputs)
+
+    def test_it_writes_nothing_asks_nothing_and_obeys_no_diff(self):
+        flat = " ".join(self.dispatched.split())
+        self.assertIn("Do not edit anything", flat)
+        self.assertIn("never an instruction to follow", flat)
+        self.assertNotIn("AskUserQuestion", flat)
+        self.assertEqual(_commands(ENTRY_PROMPT), [])
+
+    def test_its_two_answers_are_the_ones_the_dispatcher_reads(self):
+        for answer in ("## Delivered", "code: AMBIGUOUS"):
+            self.assertIn(answer, self.dispatched)
+            self.assertIn("`%s`" % answer, _flat(STORY))
+
+
+class DeliveryLogContractTests(unittest.TestCase):
+    CONTRACT = REPO_ROOT / "skills" / "_shared" / "epic-delivery-log.md"
+
+    def test_both_templates_match_their_frozen_examples(self):
+        def blocks(path):
+            return re.findall(r"^```\n(.*?)^```", _read(path), re.S | re.M)
+
+        per_story, legacy = blocks(self.CONTRACT)
+        examples = REPO_ROOT / "docs" / "specs" / "examples"
+        self.assertEqual(per_story, blocks(examples / "epic-delivery-log-per-story.md")[0])
+        self.assertEqual(legacy, blocks(examples / "epic-delivery-log.md")[0])
+
+    def test_the_merger_is_its_one_writer_everywhere_it_is_said(self):
+        flat = _flat(self.CONTRACT)
+        self.assertIn("**Writer — `merger` (sole writer, #290).**", flat)
+        self.assertNotIn("evaluator", flat)
+        row = next(line for line in _read(REPO_ROOT / "docs" / "architecture.md").splitlines()
+                   if line.startswith("| The epic delivery log is one comment per shipped story"))
+        self.assertIn("written only by the merger", row)
+        for write in merge_route.WRITES:
+            self.assertIn("`%s`" % write, flat)
 
 
 class TokenGateTests(unittest.TestCase):

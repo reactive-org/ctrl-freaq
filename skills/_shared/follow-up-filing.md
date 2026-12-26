@@ -1,7 +1,7 @@
 # Follow-up filing — drafter-proxy sub-agent protocol
 
 The single execution path for *creating* a follow-up issue from the **resolver** (its review-loop and
-end-of-build checkpoint), the **evaluator** (its post-merge residual-filing step), the **merger** (the same step for a PR
+end-of-build checkpoint), the **merger** (its residual-filing step for a PR
 it merged: the body's `To file:` lines and its unfiled `file` polish groups), the **planner**
 (a seam disposition's follow-up — "contract only" / "own issue", filed before the plan posts so its
 boundary bullets cite real issue numbers), or the **review** tool (a `Thread` card's **File as follow-up**
@@ -37,7 +37,7 @@ groups are shown on their `Convention` card, which approves them ("UX convention
 ## Protocol — sub-agent proxy-confirms via the drafter
 
 For the groups the caller's own gate has approved at one filing moment (the resolver's user at the
-end-of-loop checkpoint or a retry-ladder / review-loop deferral, the evaluator's residual step, the merger's, whose
+end-of-loop checkpoint or a retry-ladder / review-loop deferral, the merger's residual step, whose
 items the evaluator's approval left to file, the
 planner's seam-disposition answer, the review tool's **File as follow-up** answer on its `Thread` card, the designer's or the review tool's **File as
 follow-up** answer on its `Convention` card), spawn one `general-purpose` sub-agent per group with this prompt
@@ -56,7 +56,7 @@ as not filed, with the reason.
 
 ```
 You are filing one GitHub follow-up issue on behalf of the calling skill
-(the resolver, the evaluator, the merger, the planner, the review tool, or
+(the resolver, the merger, the planner, the review tool, or
 the designer). The issue covers the group
 of related items below — one item, or several that one PR would fix
 together. Invoke the `/ctrl-freaq:drafter` skill, proxy-confirm the

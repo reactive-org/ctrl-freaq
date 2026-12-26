@@ -141,7 +141,7 @@ Slice-closing edge cases (the S6 rung that closes a deliverable slice as its las
   every phase naming it is ticked in the just-updated `## Phase tracker` — closing on the first would
   report an increment complete while part of it is still unbuilt.
 - *Already-closed slice*: a no-op (`gh_persist.py close` is idempotent), so re-entry reconciliation and
-  the merge-time backstop (the merger's, or the evaluator's) can both run without contending.
+  the merge-time backstop (the merger's) can both run without contending.
 - *Slice body with no `## Acceptance criteria` section*: close it, skip the body edit. There is nothing
   to tick, and a slice's criteria are descriptive — the DoD contract above applies to the **parent**,
   never to a slice.

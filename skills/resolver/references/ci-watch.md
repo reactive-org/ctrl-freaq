@@ -246,7 +246,7 @@ In order:
    band goes on.
 6. **The security pass** over the cumulative diff at HEAD, with
    [`../../_shared/security-review.md`](../../_shared/security-review.md)'s "Resolver (finalisation)" values. Its
-   `Reviewed:` becomes HEAD, so the record covers every file the fix changed. A new finding is recorded `open` with
+   `Reviewed:` becomes HEAD, with the base the pass read (its step 6), so the record covers every file the fix changed. A new finding is recorded `open` with
    no round (only the operator dismisses, and the cycle runs no further round), named in the handoff's `Why:`, and
    written in step 7's refresh.
 7. **The PR-body refresh**. First the cycle's `file-at-checkpoint` items (the review-deferred items step 5 left: the

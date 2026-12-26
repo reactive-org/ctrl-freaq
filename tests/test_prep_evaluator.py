@@ -51,11 +51,12 @@ SCRIPT = SCRIPTS_DIR / "prep_evaluator.py"
 
 sys.path.insert(0, str(SCRIPTS_DIR))
 
+import delivery_log  # noqa: E402  (the per-story records of #290's epic facts)
 import carry_forward  # noqa: E402  (#255: the verdict record the carry-forward fixtures carry)
 import prep_evaluator  # noqa: E402  (import after sys.path setup, by necessity)
 import rigor  # noqa: E402  (the rigor label query the #198 fixtures answer)
 import review_threads  # noqa: E402  (#206: the design clearance the evaluator's fact feeds)
-from tests.support import envelope_asserts, gitsandbox, shimenv  # noqa: E402
+from tests.support import envelope_asserts, gitsandbox, mergersandbox, shimenv  # noqa: E402
 
 
 def _write(path, text):
@@ -599,8 +600,10 @@ class PlanFactsTests(PrepEvaluatorSandboxTestCase):
         self.assertEqual(envelope["review_issue"], 43)
         design = envelope["design"]
         self.assertEqual((design["issue"], design["citation"], design["check"]), (43, "none", "none"))
-        # The fallback reads the design fact alone: the closing-issue facts keep their source.
-        self.assertEqual((envelope["plans"], envelope["dod"], envelope["blocked_by"]), ({}, {}, {}))
+        # #290: that issue's plan and blockers count too. Whose Definition of done is judged stays the card's choice.
+        self.assertTrue(envelope["plans"]["43"]["present"])
+        self.assertEqual((envelope["dod"], envelope["blocked_by"], envelope["deps_available"]),
+                         ({}, {"43": []}, {"43": True}))
         # F1, accepted by this account's decision reply against target `aaaaaaaaaaaa`, carries `{target, summary}`:
         # since #270 its `accepted` state clears it, whatever #43's plan cites.
         (thread,) = envelope["review_threads"]["threads"]
@@ -638,6 +641,7 @@ class PlanFactsTests(PrepEvaluatorSandboxTestCase):
         envelope = self._envelope(fixture_case="prep_evaluator_default_base_no_closing")
         self.assertEqual((envelope["pr_type"], envelope["review_issue"]), ("standard", 42))
         self.assertIsNone(envelope["design"])
+        self.assertEqual((envelope["plans"], envelope["blocked_by"]), ({}, {}))
 
     def test_a_non_default_base_pr_that_is_not_a_story_reads_the_branch_issues_design(self):
         # The gap is the base, not the PR type: a PR the operator opened onto `release-2` records no closing reference
@@ -858,7 +862,7 @@ class SecurityRecordFactTests(PrepEvaluatorSandboxTestCase):
         security = self._envelope(fixture_case="prep_evaluator_happy_standard")["security"]
         self.assertEqual(
             security,
-            {"present": False, "reviewed_sha": None, "entries": [], "unparsed": [], "record": None,
+            {"present": False, "reviewed_sha": None, "reviewed_base": None, "entries": [], "unparsed": [], "record": None,
              "other_sections": [], "covers_head": False, "dismissals_trusted": False},
         )
 
@@ -1112,6 +1116,34 @@ class HealthCacheTests(PrepEvaluatorSandboxTestCase):
         self.assertTrue(envelope["health_cache"]["hit"])
         self.assertEqual(envelope["health_cache"]["sha"], envelope["workspace"]["sha"])
 
+    def test_a_targeted_run_counts_only_with_a_later_approval_for_the_prs_branch(self):
+        # #290: its tests were picked from the diff against one branch, and a new base moves no commit.
+        head = "a" * 40
+
+        def hit(tier="TIER: targeted\n", cache_id=10, base="main", record_head=head, record_id=20, record=True):
+            body = carry_forward.render_record(record_head, "APPROVE", "full", False, "none", base=base,
+                                               approved_at="2026-12-20T18:49:50Z",
+                                               merge={"strategy": "merge", "subject": None, "body": None})
+            comment = {"author": {"login": "me"}, "authorAssociation": "MEMBER", "body": body,
+                       "createdAt": "2026-12-20T18:49:50Z", "url": "https://x/pull/1#issuecomment-%d" % record_id}
+            pr = {"marker_comment_present": True, "marker_comment_mode": "inline", "marker_comment_id": cache_id,
+                  "marker_comment": "<!-- pr-evaluator-health-cache:v1 -->\nx\n\nSHA: %s\n%sSource: y\n" % (head, tier),
+                  "baseRefName": "main"}
+            with mock.patch.object(prep_evaluator, "_load_thread", return_value=[comment] if record else []):
+                fact = prep_evaluator._health_cache_fact(pr, head, "me")
+            self.assertEqual(fact["sha"], head)
+            return fact["hit"]
+
+        self.assertTrue(hit())
+        for name, change in {"no approval": {"record": False}, "for another branch": {"base": "epic/9-widgets"},
+                             "naming no branch": {"base": None}, "of another head": {"record_head": "b" * 40},
+                             "older than the run": {"cache_id": 30}, "an unknown tier": {"tier": "TIER: some\n", "record": False},
+                             "an empty tier": {"tier": "TIER:\n", "record": False}}.items():
+            with self.subTest(name):
+                self.assertFalse(hit(**change))
+        for tier in ("TIER: full\n", ""):
+            self.assertTrue(hit(tier=tier, record=False), tier)
+
     def test_mismatched_sha_is_a_miss_but_reports_the_stale_sha(self):
         envelope = self._envelope(fixture_case="prep_evaluator_cache_miss_sha_mismatch")
         self.assertFalse(envelope["health_cache"]["hit"])
@@ -1134,12 +1166,8 @@ class PrTypeDetectionTests(PrepEvaluatorSandboxTestCase):
         envelope = self._envelope(fixture_case="prep_evaluator_happy_standard")
         self.assertEqual(envelope["pr_type"], "standard")
         self.assertEqual(envelope["suggested_playbook"], "standard.md")
-        self.assertEqual(envelope["merged_by"], "merger")
-
-    def test_merged_by_is_reported_on_a_refresh_too(self):
-        # The CI join and S7-gate both read it from a refresh.
-        envelope = self._envelope(extra_args=["--refresh"], ambient=False)
-        self.assertEqual(envelope["merged_by"], "merger")
+        # #290: the merger merges every PR, so no fact says who does.
+        self.assertNotIn("merged_by", envelope)
 
     def test_story_when_base_matches_epic_branch_pattern(self):
         _git(["fetch", "origin"], self.root)
@@ -1148,14 +1176,12 @@ class PrTypeDetectionTests(PrepEvaluatorSandboxTestCase):
         envelope = self._envelope(fixture_case="prep_evaluator_story_type")
         self.assertEqual(envelope["pr_type"], "story")
         self.assertEqual(envelope["suggested_playbook"], "story.md")
-        self.assertEqual(envelope["merged_by"], "evaluator")
         self.assertEqual(envelope["workspace"]["base_ref"], "epic/42-journal")
 
     def test_epic_integration_when_head_matches_epic_pattern_and_base_is_main(self):
         envelope = self._envelope(fixture_case="prep_evaluator_epic_integration_type")
         self.assertEqual(envelope["pr_type"], "epic-integration")
         self.assertEqual(envelope["suggested_playbook"], "epic-integration.md")
-        self.assertEqual(envelope["merged_by"], "merger")
         # the WORKSPACE ensured is still on the PR's own head branch (epic/42-journal), never on
         # main — an epic-integration PR's diff is reviewed on its own branch like any other.
         self.assertEqual(envelope["workspace"]["branch"], "epic/42-journal")
@@ -1211,6 +1237,11 @@ class EpicIntegrationResidueTests(PrepEvaluatorSandboxTestCase):
         self.assertEqual(
             residue["undecided_polish"], [{"pr": 96, "id": "P1.1", "disposition": "open"}]
         )
+        # #290: a finding an approval left and nothing filed is a deferral no issue carries, so the PR is named and its
+        # line kept; an issue that line mentions is still no follow-up.
+        self.assertEqual(residue["to_file"], [97])
+        self.assertEqual(prs[97]["to_file"], [{"type": "bug", "item": "the importer drops a trailing row, as #61 asks"}])
+        self.assertEqual((prs[95]["to_file"], prs[96]["to_file"]), ([], []))
         self.assertNotIn("unmapped_prs", residue)
         self.assertTrue(any("#303" in n for n in envelope["notices"]))
         self.assertTrue(any("undecided polish" in a for a in envelope["attention"]))
@@ -1319,11 +1350,9 @@ class ParentEpicStorySetTests(PrepEvaluatorSandboxTestCase):
             body = Path(log["legacy"]["body_path"]).read_text(encoding="utf-8")
         self.assertTrue(body.startswith("<!-- epic-delivery-log:v1 -->"))
         self.assertIn("#90 \u2014 delivered:", body)
-        # This PR closes #42, which the log does NOT record (its only entry is #90), so this story
-        # has no existing record and Action 3 creates one. The distinction is the point: `present`
-        # answers "does the epic have a log", `story_recorded_in` answers "is THIS story already
-        # recorded, and in which tier" — conflating them is how a re-record writes a second entry.
-        self.assertEqual(log["story_number"], 42)
+        # This PR closes #42, the epic itself, and its branch names no story either, so no record is this
+        # story's (`StoryFactsTests` holds the PR that does name one).
+        self.assertIsNone(log["story_number"])
         self.assertIsNone(log["story_recorded_in"])
 
     def test_absent_delivery_log_reports_present_false_without_an_id(self):
@@ -1343,12 +1372,7 @@ class ParentEpicStorySetTests(PrepEvaluatorSandboxTestCase):
         self.assertEqual(log["log_source"], "entries")
         self.assertEqual(log["entry_count"], 2)
         self.assertNotIn("legacy", log)
-        # This PR closes #42, which HAS its own entry comment, so Action 3 takes the in-place
-        # `edit-comment` arm against that comment's numeric REST id.
-        self.assertEqual(log["story_number"], 42)
-        self.assertEqual(log["story_recorded_in"], "entries")
-        self.assertEqual(log["entry"]["comment_id"], 5350499100)
-        self.assertNotIn("IC_", str(log["entry"]["comment_id"]))
+        self.assertEqual({e["comment_id"] for e in log["entries"]}, {5350498958, 5350499100})
 
     def test_every_resolved_record_is_exposed_not_just_this_story_s(self):
         """The write has to stay idempotent even when the closing-issue set cannot name a single
@@ -1375,8 +1399,6 @@ class ParentEpicStorySetTests(PrepEvaluatorSandboxTestCase):
         self.assertEqual(log["log_source"], "mixed")
         self.assertEqual(log["entry_count"], 1)
         self.assertEqual(log["legacy"]["comment_id"], 5350498958)
-        # #42 is recorded in neither tier, so Action 3 creates its entry.
-        self.assertEqual(log["story_number"], 42)
         self.assertIsNone(log["story_recorded_in"])
 
     def test_two_entries_for_one_story_degrade_without_gating_the_story_set(self):
@@ -1417,6 +1439,8 @@ class ParentEpicStorySetTests(PrepEvaluatorSandboxTestCase):
             any("epic-delivery-log comments on #42" in n for n in envelope["notices"]),
             "expected a duplicate-log notice, got %r" % (envelope["notices"],),
         )
+        # The merger's `check` passes these notices on, and this prep records nothing: neither may claim a write.
+        self.assertFalse([n for n in envelope["notices"] if "was not recorded" in n or "Action 3" in n], envelope["notices"])
 
     def test_mixed_epic_unions_both_halves_without_double_counting(self):
         """A legacy epic that later gained a native child — epic-revise files new stories with
@@ -1573,13 +1597,16 @@ class MergeGuardTests(PrepEvaluatorSandboxTestCase):
         self.assertFalse(guard["head_moved"])
         self.assertEqual(guard["skip_reason"], "base-moved")
         self.assertEqual(guard["base"]["behind_by"], 2)
-        # #287: a standard PR into the default branch is the merger's to bring up to date.
+        # After the opening, a moved base is the merger's to bring in (#287), on every branch (#290).
         line = [a for a in envelope["attention"] if "2 commit" in a]
         self.assertEqual(len(line), 1, envelope["attention"])
         self.assertIn("main", line[0])
         self.assertIn("the evaluation brings it in at its opening, and after that the merger does", line[0])
-        story = prep_evaluator._build_attention(None, {}, None, guard)
-        self.assertIn("will skip as base-moved until the branch is updated and re-gated", story[0])
+        story = prep_evaluator._build_attention(None, {}, None, guard, pr_type="story")
+        self.assertIn("after that the merger does", story[0])
+        # Nobody brings `main` into an epic's integration PR but the resolver.
+        epic = prep_evaluator._build_attention(None, {}, None, guard, pr_type="epic-integration")
+        self.assertIn("nothing approves or merges this PR until the epic branch is updated and evaluated again", epic[0])
 
     def test_a_failed_compare_fails_closed_with_no_envelope(self):
         result = self._failed_run("prep_evaluator_compare_failed")
@@ -1936,7 +1963,7 @@ class RefreshModeTests(unittest.TestCase):
         # session whatever the base did).
         old_head = "cafe0000000000000000000000000000000000aa"
         result = self._run(
-            ["88", "octo/widgets", "--refresh", "--gated-head", old_head,
+            ["88", "octo/widgets", "--refresh", "--gated-head", old_head, "--gated-base-file", "none",
              "--scratch-dir", self.scratch],
             fixture_case="prep_evaluator_head_moved",
         )
@@ -1955,7 +1982,7 @@ class RefreshModeTests(unittest.TestCase):
         # makes the compare (the fixture has no compare entry — the shim would exit 2 on one) and
         # still reports the state the spine stops on. The guard is null, never a "clear" one.
         result = self._run(
-            ["88", "octo/widgets", "--refresh", "--gated-head", "a" * 40,
+            ["88", "octo/widgets", "--refresh", "--gated-head", "a" * 40, "--gated-base-file", "none",
              "--scratch-dir", self.scratch],
             fixture_case="prep_evaluator_merged_base_gone",
         )
@@ -2126,13 +2153,6 @@ class PureHelperUnitTests(unittest.TestCase):
     def test_detect_pr_type_standard(self):
         self.assertEqual(prep_evaluator._detect_pr_type("main", "88-fix-widget", "main"), "standard")
 
-    def test_merged_by_follows_the_base_never_the_pr_type(self):
-        # #287: the merger merges into the default branch only, whatever it is called.
-        self.assertEqual(prep_evaluator._merged_by("main", "main"), "merger")
-        self.assertEqual(prep_evaluator._merged_by("trunk", "trunk"), "merger")
-        self.assertEqual(prep_evaluator._merged_by("epic/42-journal", "main"), "evaluator")
-        self.assertEqual(prep_evaluator._merged_by("release/2", "main"), "evaluator")
-
     def test_detect_pr_type_epic_head_but_non_main_base_is_story_not_epic_integration(self):
         # headRefName matching epic/<N>-<slug> alone is not sufficient -- baseRefName must be
         # `main` too (docs/specs/evaluator.md: "epic-integration if headRefName matches ... AND
@@ -2192,6 +2212,58 @@ class UsageErrorTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
 
+
+
+class StoryFactsTests(unittest.TestCase):
+    """#290: which story a story PR delivers, what its epic plan makes it wait for, and where it is recorded."""
+
+    PLAN = mergersandbox.epic_plan([11, 12, 13], (12, 11, "merge order", "merge"),
+                                   (13, 11, "merge order", "merge", "it ships"))
+
+    def facts(self, head="12-fix", plans=(PLAN,), shipped=(), closing=(), stories=(11, 12, 13), envelope="read"):
+        bodies = ["<!-- implementation-plan:v1 -->\n" + plan for plan in plans]
+        bodies += ["%s\n- #%d — delivered: x @ `abc1234` (PR #1, merged 2026-12-01)" % (delivery_log.entry_marker(n), n)
+                   for n in shipped]
+        thread = [UntrustedMarkedCommentTests.comment(number, body) for number, body in enumerate(bodies, 1)]
+        if envelope == "read":
+            envelope = {"thread": json.dumps(thread), "thread_mode": "inline", "title": "Epic", "state": "OPEN",
+                        "issue_body": "", "sub_issues": [{"number": n, "title": "s", "state": "OPEN"} for n in stories]}
+        pr = {"number": 5, "baseRefName": "epic/4-x", "headRefName": head,
+              "closingIssuesReferences": [{"number": n} for n in closing]}
+        with tempfile.TemporaryDirectory() as scratch, \
+                mock.patch.object(prep_evaluator, "_gather_epic", return_value=envelope):
+            facts, self.notices = prep_evaluator._build_epic_facts(pr, "o/r", scratch)
+        return facts
+
+    def read(self, **fields):
+        facts = self.facts(**fields)
+        return facts["story"], facts["plan_listed"], facts["waits_on"]
+
+    def test_a_storys_edge_holds_until_the_log_records_the_story_it_waits_for(self):
+        wait = {"story": 11, "gate": "merge", "condition": None}
+        self.assertEqual(self.read(), (12, True, [wait]))
+        self.assertEqual(self.read(shipped=[11]), (12, True, []))
+        self.assertEqual(self.read(head="x", closing=[13]), (13, True, [dict(wait, condition="it ships")]))
+
+    def test_a_duplicated_record_holds_only_the_stories_that_wait_for_it(self):
+        self.assertEqual(self.read(shipped=[13, 13, 11])[2], [])
+        self.assertEqual([w["story"] for w in self.read(shipped=[11, 11, 13])[2]], [11])
+
+    def test_nothing_to_wait_for_is_an_empty_list_and_an_unread_plan_never_is(self):
+        self.assertEqual(self.read(plans=[]), (12, None, []))
+        self.assertEqual(self.read(head="fix"), (None, False, []))
+        self.assertEqual(self.read(head="14-fix", stories=[11, 14]), (14, False, []))
+        self.assertEqual(self.read(plans=[self.PLAN, self.PLAN]), (12, None, None))
+        self.assertTrue(any("epic #4 carries 2 plan comments" in note for note in self.notices))
+        self.assertEqual(self.read(envelope=None), (None, None, None))
+
+    def test_where_the_story_is_already_recorded(self):
+        log = self.facts(shipped=[11, 12])["delivery_log"]
+        self.assertEqual((log["story_number"], log["story_recorded_in"], log["entry"]["comment_id"]), (12, "entries", 3))
+        log = self.facts(shipped=[11])["delivery_log"]
+        self.assertEqual((log["story_number"], log["story_recorded_in"]), (12, None))
+        self.assertIsNone(self.facts(head="fix", shipped=[11])["delivery_log"]["story_number"])
+        self.assertTrue(any("name none of epic #4's stories" in note for note in self.notices))
 
 
 class UntrustedMarkedCommentTests(unittest.TestCase):
@@ -2260,7 +2332,7 @@ class UntrustedMarkedCommentTests(unittest.TestCase):
         entry = delivery_log.entry_marker(7) + "\n- #7 — delivered: Shape @ `abc1234` (PR #9, merged 2026-08-01)"
         with tempfile.TemporaryDirectory() as scratch:
             facts, notices = prep_evaluator._build_delivery_log_facts(
-                self.envelope(self.comment(1, entry, "NONE")), scratch, 4, [7]
+                self.envelope(self.comment(1, entry, "NONE")), scratch, 4, 7
             )
         self.assertEqual(facts, {"present": False, "ambiguous": False})
         self.assertEqual(len(self.untrusted(notices)), 1)
@@ -2620,9 +2692,10 @@ class CarryForwardFactTests(PrepEvaluatorSandboxTestCase):
         change(data)
         path.write_text(json.dumps(data), encoding="utf-8")
 
-    def _add_record(self, head, inputs, association="MEMBER", approved_at=None):
+    def _add_record(self, head, inputs, association="MEMBER", approved_at=None, base="main"):
         merge = {"strategy": "squash", "subject": "fix: the widget (#88)", "body": "Fixes #42\n"} if approved_at else None
-        body = carry_forward.render_record(head, "APPROVE", "full", False, inputs, approved_at=approved_at, merge=merge)
+        body = carry_forward.render_record(head, "APPROVE", "full", False, inputs, approved_at=approved_at, merge=merge,
+                                           base=base)
 
         def mutate(fixtures):
             self._edit_json(fixtures / "view_88.json", lambda view: view["comments"].append({
@@ -2672,6 +2745,45 @@ class CarryForwardFactTests(PrepEvaluatorSandboxTestCase):
         self.assertEqual(fact["record"]["comment_id"], 555)
         self.assertFalse(fact["security_skip"])  # no security record at the recorded head
 
+    def test_a_security_pass_over_another_branchs_diff_does_not_cover_the_head(self):
+        # #290: a new base widens the diff and moves no commit, so with or without an approval the pass runs again.
+        def reviewed_into(tail):
+            return lambda fixtures: self._edit_json(
+                fixtures / "view_88.json", lambda view: view.update(body=view["body"].replace(" · into main", tail)))
+
+        for tail, base, covers in ((" · into main", "main", True), (" · into epic/42-journal", "epic/42-journal", False),
+                                   ("", None, False)):
+            with self.subTest(tail):
+                security = self._run_mutated("prep_evaluator_security_covered", reviewed_into(tail))["security"]
+                self.assertEqual((security["reviewed_sha"] is not None, security["reviewed_base"]), (True, base))
+                self.assertIs(security["covers_head"], covers)
+
+    def test_a_refresh_says_when_the_pr_is_into_another_branch_than_the_one_its_own_run_judged(self):
+        def refresh(path):
+            args = ["--refresh", "--gated-head", "a" * 40, "--gated-base-file", path]
+            return self._run_mutated("prep_evaluator_happy_standard", extra_args=args)["merge_guard"]
+
+        first = self._run_mutated("prep_evaluator_happy_standard")
+        self.assertFalse(first["merge_guard"]["base_changed"])
+        judged = first["carry_forward"]["base_path"]
+        self.assertFalse(refresh(judged)["base_changed"])
+        # Another session on the PR, in the same scratch dir, judged it for another branch: this one's file still stands.
+        other = carry_forward._stage_base(self.scratch, "epic/42-journal")
+        self.assertNotEqual(other, judged)
+        self.assertEqual(Path(judged).read_text(encoding="utf-8"), "main\n")
+        self.assertFalse(refresh(judged)["base_changed"])
+        guard = refresh(other)
+        self.assertTrue(guard["base_changed"])
+        self.assertEqual(guard["skip_reason"], "head-moved")  # never a skip reason of its own
+        self.assertTrue(refresh(str(self.root / "missing.txt"))["base_changed"])
+
+    def test_the_gated_base_file_goes_with_a_pinned_refresh(self):
+        for args in (["--refresh", "--gated-head", "a" * 40], ["--gated-base-file", "x"]):
+            with self.subTest(args):
+                result = self._run(["88", "octo/widgets"] + args)
+                self.assertEqual((result.returncode, result.stdout), (2, ""))
+                self.assertIn("--gated-base-file", result.stderr)
+
     def test_an_untrusted_record_is_skipped_with_a_notice(self):
         envelope = self._run_mutated("prep_evaluator_happy_standard", self._add_record("a" * 40, "none", "NONE"))
         fact = envelope["carry_forward"]
@@ -2702,6 +2814,34 @@ class CarryForwardFactTests(PrepEvaluatorSandboxTestCase):
                 edited = self._run_mutated("prep_evaluator_story_no_closing", mutate)["carry_forward"]
                 self.assertEqual(edited["inputs_issues"], [43])
                 self.assertNotEqual(edited["inputs"], base["inputs"])
+
+    def test_an_open_blocker_of_a_story_prs_branch_issue_is_said(self):
+        self._story_branch()
+
+        def block(fixtures):
+            node = {"number": 7, "title": "First", "state": "OPEN", "url": "https://github.com/octo/widgets/issues/7"}
+            self._edit_json(fixtures / "issue_43_view.json",
+                            lambda view: view.update(blockedBy={"nodes": [node], "totalCount": 1}))
+
+        envelope = self._run_mutated("prep_evaluator_story_no_closing", block)
+        self.assertEqual([b["number"] for b in envelope["blocked_by"]["43"]], [7])
+        self.assertTrue(any(line.startswith("this branch's issue #43 has 1 open native blocker")
+                            for line in envelope["attention"]))
+
+    def test_a_story_pr_says_when_its_branch_issues_blockers_cannot_be_read(self):
+        envelope = {"status": "ok", "thread": "[]", "thread_mode": "inline", "notices": ["DEPS_UNSUPPORTED"]}
+        notices = []
+        with mock.patch.object(prep_evaluator.gh_gather, "run", return_value=(0, envelope)):
+            prep_evaluator._design_source([], {}, {}, 43, True, "octo/widgets", self.scratch, 88, notices)
+        self.assertEqual(notices, ["DEPS_UNSUPPORTED"])
+
+    def test_a_branch_number_that_is_no_issue_says_what_was_not_read(self):
+        decision = {"status": "needs_decision", "decision": {"code": "TARGET_IS_PR", "summary": "#43 is a pull request"}}
+        notices = []
+        with mock.patch.object(prep_evaluator.gh_gather, "run", return_value=(0, decision)):
+            source, _ = prep_evaluator._design_source([], {}, {}, 43, True, "octo/widgets", self.scratch, 88, notices)
+        self.assertEqual(source, ([], {}, {}))
+        self.assertIn("no plan or blockers were read for it", notices[0])
 
     def test_a_default_base_pr_with_no_closing_reference_reads_no_inputs(self):
         envelope = self._run_mutated("prep_evaluator_default_base_no_closing", self._add_record("a" * 40, "f" * 64))

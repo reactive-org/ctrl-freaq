@@ -245,7 +245,7 @@ entries are filed after the merge by the skill that merged the PR, never here �
 files nothing.
 
 Write the `## Security review` section at the same S5.2 write, per §1.5's outcome and
-`security-review.md` step 6 — `Reviewed:` the pass SHA when the pass completed. In continue mode a
+`security-review.md` step 6 — `Reviewed:` the pass SHA and the base it read (` · into <branch>`) when the pass completed. In continue mode a
 changed section, a `Reviewed:`-only change included, triggers S5.2's `edit-pr-body` by itself: without
 that write the evaluator's `covers_head` skip never fires. Stage `Security review: @ <short pass sha> —
 fixed <ids>; dismissed <ids>; open <ids>` into the loop comment, omitting empty parts (`incomplete` in

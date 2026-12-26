@@ -32,7 +32,7 @@ because the format is stack-neutral:
 ```
 ## Security review
 <!-- security-review:v1 -->
-- Reviewed: 3f9c2ab41d0e8c7b6a5f4e3d2c1b0a9f8e7d6c5b
+- Reviewed: 3f9c2ab41d0e8c7b6a5f4e3d2c1b0a9f8e7d6c5b · into main
 - SEC-1 · fixed (commit 8d1e0f2) — search term reaches the SQL string unescaped — app/search.py / build_query — resolver fix round
 - SEC-2 · dismissed — upload path joined from the request — app/models/upload.rb / Upload#path — operator: the route is admin-only behind SSO
 - SEC-3 · open — API token written to the debug log — Sources/Net/Client.swift / Client.send — sensitive-data exposure · high · exploit: any user who can read the device log reads the token
@@ -45,9 +45,11 @@ because the format is stack-neutral:
   marked section, an unmarked exact-heading section in the pipeline's grammar.
 - **`Reviewed:`** is the full 40-character HEAD SHA the latest pass was **dispatched at**, or a later head the
   evaluator carried that pass's coverage to on `facts.carry_forward.security_skip` — whose PR-own changes that fact
-  proves byte-identical (Evaluator, "The skip") — and nothing else. Each pass
+  proves byte-identical (Evaluator, "The skip"), then ` · into <branch>`, the branch the pass took its diff against (the caller's base, #290) — and nothing else. Each pass
   rewrites this line, and entries accumulate. Never write it after a fix commit. A later SHA would claim
-  unreviewed code was reviewed, and the evaluator would skip its pass.
+  unreviewed code was reviewed, and the evaluator would skip its pass. The branch is there for the same reason: changing a
+  PR's base moves no commit but widens its diff, so a pass over one branch's diff covers no other's. A line that names no
+  branch (written before #290) costs one rerun pass, and a release before #290 reads one that names it as no `Reviewed:` line, which costs the same.
 - **`SEC-<n>`** is the stable id. `<n>` continues from the highest existing id, and an id is never reused
   or renumbered. Both skills cite entries by id. The `SEC-` prefix keeps an id from reading as a spine step
   (`S5`) or a slice title.
@@ -68,7 +70,7 @@ section: a heading that is exactly `## Security review` (no parenthetical) whose
 `<!-- security-review:v1 -->`, whatever else it holds. Any marked section wins over any unmarked one,
 wherever it sits. Only when no section is marked does the **legacy fallback** run, for records written
 before the marker existed: the first section headed exactly `## Security review` that holds a line in the
-pipeline's own grammar, a `- Reviewed:` line carrying a full 40-hex SHA or a `- SEC-<n> · <disposition> — …`
+pipeline's own grammar, a `- Reviewed:` line carrying a full 40-hex SHA (and its branch, if any) or a `- SEC-<n> · <disposition> — …`
 row whose disposition is in the closed set (a row that then fails full parsing still counts, and lands in
 `unparsed`). A
 section under a parenthetical heading is never the record in either tier, whatever it holds.
@@ -231,7 +233,7 @@ sections at the end of this file give each one's values.
    gating thread is `accepted` ([`review-threads.md`](review-threads.md) §9). **Fix**, or an announced fix
    proposal → the caller's Fix. A new `open` entry's note takes the finding's category, severity and
    exploit path. Rewrite `Reviewed:` to the pass SHA when a pass completed, or to the new gated head when the evaluator's
-   carried skip ran (Evaluator, "The skip"), and write the section through
+   carried skip ran (Evaluator, "The skip"), each with ` · into <the caller's base>`, and write the section through
    the caller's write (every write goes through `gh_persist.py`). **Rewrite only the record**, the
    section `facts.security.record` names, keeping `<!-- security-review:v1 -->` as its first line, and
    inserting it there when `facts.security.record.basis` is `heading` (a legacy record is marked in place
@@ -288,7 +290,7 @@ sections at the end of this file give each one's values.
   a thread-cited one counts there when its thread confirms it.
 - **When:** at S4.5, before the verdict, on every run that reaches it, whatever the health result. A red
   branch still collects its findings, so one revision run fixes both.
-- **The skip:** `facts.security.covers_head` is true only when `Reviewed:` equals the gated head,
+- **The skip:** `facts.security.covers_head` is true only when `Reviewed:` equals the gated head and names the PR's current base,
   `facts.self_review` is true, which means this account opened the PR, as the resolver does, **and** the
   record is marked (`facts.security.record.basis` is `marker`). A lookalike is unmarked by definition, so
   it can never switch the pass off, even one the legacy fallback reads; a legacy record costs one rerun
@@ -301,8 +303,8 @@ sections at the end of this file give each one's values.
   boundary already, and that residual is accepted.
   **The carried skip** (#255): after a base update, `facts.carry_forward.security_skip` is true only when
   `facts.carry_forward.holds` — every commit since the head this account approved is a clean merge of base commits
-  that touch none of the PR's files, so the PR's own changes are byte-identical — **and** `covers_head`'s three
-  conditions held at that recorded head: `Reviewed:` equals it, `facts.self_review`, and a marked record. Then no pass
+  that touch none of the PR's files, so the PR's own changes are byte-identical — **and** `covers_head`'s four
+  conditions held at that recorded head: `Reviewed:` equals it, it names the PR's base, `facts.self_review`, and a marked record. Then no pass
   runs, exactly as under `covers_head`: only the record's `open` entries are re-checked (step 3) and proposed
   (`evaluator/references/base-update.md` §4). The fact is a script's, never the model's: the evaluator made the merge
   commit itself.
@@ -318,4 +320,4 @@ sections at the end of this file give each one's values.
   (an End session at S4.6's card writes nothing else). `Reviewed:` becomes the gated head when the pass
   completed, or when the carried skip ran, so the next base update in the chain finds `Reviewed:` at its recorded head. S4.6's thread dismissals and S5.5's dispositions are later writes, each restaged from the body
   last written, after their card answers and before the review posts; when they have none, S4.5's write
-  stands alone. A playbook's post-merge restage starts from the run's last pre-merge PR-body write.
+  stands alone.

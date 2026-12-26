@@ -23,7 +23,7 @@ what chose it in a few words — a label and its issue, a malformed block, an un
 
 While `facts.rigor_offer.first_run` holds — the floor permits a lower level, neither the target nor an ancestor
 carries a `rigor:*` label, and this turn's stage offers a planner, resolver or evaluator start whose level a label
-can change (prep clears it on any other) — render a card (`header: "Rigor"`) before the turn's first stage start,
+can change (prep clears it on any other, and while the target's PR or any story's is approved: a stricter label would cost that approval) — render a card (`header: "Rigor"`) before the turn's first stage start,
 unless its write already failed this run ("The write"). It writes a label, so it is a card, never only an
 announcement. Its brief says what the level sets, the block's default and floor, what each offered level does
 differently (`facts.rigor_offer.differs`, in plain words), and that the answer writes the label on #<target> — on an

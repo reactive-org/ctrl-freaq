@@ -15,7 +15,7 @@ new opening run, so a `pending` there overlaps again. Everything else keeps the 
 
 - a health-cache hit (S3.1) skips to S4 and never reaches the overlap;
 - an opening `green`, `red` or `none` runs S3.2–S3.5 first, then S4–S4.6, exactly as before;
-- a `pending` read on a later refresh (the S7-gate step 1, S7-queued or S7-merge refresh) is not an opening read and starts no
+- a `pending` read on a later refresh (the S7-gate step 1 or S7-queued refresh) is not an opening read and starts no
   overlap.
 
 ## §2 The watch
@@ -70,34 +70,14 @@ none when `flags` wrote no spec), with every card it raised answered, and the wa
 when the watch exits first: joining mid-S4.6 would put the local gate and its cards in the middle of it. Then, in
 order:
 
-1. **Refresh** — `prep_evaluator.py --refresh --gated-head <gated head>`, with `--expect-ci` where `base-update.md`
+1. **Refresh** — `prep_evaluator.py --refresh --gated-head <gated head> --gated-base-file "<facts.carry_forward.base_path>"`, with `--expect-ci` where `base-update.md`
    §3 says (a head a base update pushed, whose pre-update `facts.ci.class` was not `none`).
 2. **`head-moved`** — `merge_guard.head_moved` true: the PR head advanced during the wait, to a commit this
-   worktree does not hold. Stop at S7-skip as `head-moved`, with no verdict, and discard the evaluation (§6).
-3. **`base-moved`** — `merge_guard.skip_reason` `base-moved` on a standard or story PR this session merges
-   (`facts.merged_by` `evaluator`; on a standard PR the merger merges, go on to step 4, since the merger brings the base
-   in, `base-update.md` §1): first delete
-   `<facts.scratch>/out-of-plan-triage.md`, `design-comparison.md`, `design-explanations.json`,
-   `design-classification.md`, `design-sites.txt` and `highlight-sites.txt` — the files S4.6 passes to `flags` only
-   when this run wrote them, so a copy from the old head must not be read at the new one — and `<facts.scratch>/issue-body-corrected.md`,
-   which drops the held S4-untick with the old head. (`base-update.md` §3 deletes them all again, the staged un-tick included, on every update that lands, wherever the check fired.) Then update the base per `base-update.md` §1–§3. Its full prep
-   at the new head is the session's new opening run: a `pending` there overlaps again (§1), and every S4–S4.6 step
-   `base-update.md` §4 does not carry runs again at the new head, a conditional step writing its file only when it
-   runs. The new run applies only an un-tick it staged itself; under `facts.carry_forward.holds` it stages none, since
-   S4 is carried, never re-judged. When the update finds the base already in the head (`sync_base.already_current`)
-   and `base-update.md` §2's re-read clears the skip, the run goes on at the same head with those files gone: go back
-   to §3 and run the overlap again at that head, only as far as it remakes what this step deleted. S4 stages its
-   un-tick again from the judgments already made, when it staged one (none under `facts.carry_forward.holds`): no
-   dimension is judged again, and no card answered at this head — the catalogue `confirm` — is asked again. S4.5 does
-   not run again: its record, written at this head, stands. S4.6 §1 reuses the judgment, `assess.json` and
-   `narrow.json`, and re-runs only a step that wrote a deleted file, and only if it ran before: step 6's triage
-   (under `facts.carry_forward.holds`, the carried triage copied in place again, never dispatched) and step 7's
-   design check from `design-check.md` step 3, over the record staging and build captures already in the scratch dir,
-   with the opening run's block and fidelity level. Then §2–§4 as **Re-check** runs them, over the re-read's thread
-   read and `facts.highlights`, never the opening prep's: `highlight-sites.txt` is written again from it, and `flags`
-   matches each thread the overlap posted, so none posts twice — a triage or comparison that now reads differently
-   supersedes or retires one as any later run would. Then start the join again at step 1. An epic-integration PR runs
-   no base update and keeps today's route: the join goes on to step 4, and its `base-moved` skips at S7-gate step 1, routed to the
+   worktree does not hold. Stop at S7-skip as `head-moved`, with no verdict, and discard the evaluation (§6). Else
+   **`base_changed`** — `merge_guard.base_changed` true (#290): the PR was pointed at another branch. Stop on
+   `handoff-renderings.md`'s last-check row, with no verdict, and discard the evaluation the same way, `health: not run`.
+3. **`base-moved`** — nothing runs, on any PR: go on to step 4. The merger brings in a base that moved after the opening
+   ([`base-update.md`](base-update.md) §1), except an epic-integration PR's, which skips at S7-gate step 1, routed to the
    resolver's drift rectification (`../playbooks/epic-integration.md`).
 4. **Still `pending`** — whether the watch returned is this refresh's `facts.ci.class`, never the watch's exit code
    or log:
@@ -108,7 +88,7 @@ order:
      re-read and its bound of three consecutive reads, which still ends the session on the `merge: not run` re-gate
      handoff. That re-read is this step 1 run again, with `--expect-ci` and no watch to wait for (it exited at once
      with no checks): start the join again at step 1, so the re-read takes every route a join read takes — a moved
-     head or base at steps 2–3, checks registered and still running at this step's first bullet (start the watch
+     head at step 2, checks registered and still running at this step's first bullet (start the watch
      again, wait for it to exit, and start the join again at step 1), checks finished at step 5. Only
      `CI_NOT_REGISTERED` reads in a row count toward the three; a read that finds checks registered ends that run of
      reads. Step 5 is never reached with `pending`, and under `--expect-ci` never with `none`.
@@ -134,7 +114,7 @@ order:
 8. **S5** — the verdict.
 
 The join's refresh is the one stated exception to S4.6's rule of no prep refresh between `review-post` and the gate —
-whichever run of it: step 1 run again on each restart, and step 3's already-current re-read (`base-update.md` §2). It
+whichever run of it, step 1 run again on each restart included. It
 sits between the overlap's `review-post` and the gate, and it is a **Re-check** in all but name. The gate then reads
 the last run's refreshed facts (the step values, block and fidelity still the opening run's, step 7) plus the join's
 own `flags` and `review-post` payload. Between the join's own
@@ -165,26 +145,23 @@ join takes the same body (step 7).
 
 ## §6 Leaving before the verdict
 
-**A head that moved during the wait discards the evaluation**: no verdict, no S4-untick, no dismissal record, no
+**A head that moved, or a base that changed, during the wait discards the evaluation**: no verdict, no S4-untick, no dismissal record, no
 S5.5 write. The `Why:` line names each early write the overlap made against the old head — the S4.5 record (its
 `Reviewed:` short SHA), the captures comment's URL, the `F<n>` ids `review-post` posted — and says the S4-untick
 was held and not written. The next session's own checks deal with them: a `Reviewed:` that is not its gated head
-reruns the security pass (`covers_head` false), and each posted thread is matched or superseded by the hunk-unchanged
+or does not name its base reruns the security pass (`covers_head` false), and each posted thread is matched or superseded by the hunk-unchanged
 check (`../../_shared/review-threads.md`).
 
 **Every other exit at the join before S5** names the same early writes in its `Why:`, and says the held S4-untick was
-dropped when it leaves before step 6: a `base-moved` that ends in one of `base-update.md` §2's four cases, a base update that conflicts and ends on
-`DIRTY`, and the three-consecutive-`CI_NOT_REGISTERED` exit. An exit from step 6 on — the
-`Threads` card's **End session** — names the un-tick step 6 wrote instead. A base update that lands goes on at the new head instead
-(§4 step 3), where the next join's exit, or the verdict, says what that run wrote.
+dropped when it leaves before step 6: the three-consecutive-`CI_NOT_REGISTERED` exit. An exit from step 6 on — the
+`Threads` card's **End session** — names the un-tick step 6 wrote instead.
 
 **The `health:` marker** on an exit before S5, from the existing closed set only
 ([`handoff-renderings.md`](handoff-renderings.md)):
 
 - `not run` for every exit before the join's step 5, since no health result exists yet for the gated head: an
   interrupted session, or a card left unanswered, before the join; a `head-moved` the join found (the CI read then
-  describes a head this run never gated); a `base-moved` that ends in one of `base-update.md` §2's four cases; a
-  base update that conflicts and ends on `DIRTY`; the three-consecutive-`CI_NOT_REGISTERED` exit.
+  describes a head this run never gated); the three-consecutive-`CI_NOT_REGISTERED` exit.
 - From step 5 on — the `Threads` card's **End session**, for example — `✅ at <short-sha>` or `❌ at <short-sha>`
   once `HEALTH_OK` is `true` or `false`, per the re-classified result and any local gate that ran; `not run` while it
   is unset or `null`: an exit inside step 5 before it settles (a `Health check` or `CI vs local` card left unanswered,

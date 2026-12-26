@@ -333,5 +333,39 @@ class UntrustedEntryTests(unittest.TestCase):
         self.assertEqual(log["entry_count"], 1)
 
 
+
+class WriteTests(unittest.TestCase):
+    """The merger's entry (#290): its bytes, and what a re-run reads back of it."""
+
+    def test_an_entry_is_the_frozen_template_filled_in(self):
+        text = (REPO_ROOT / "docs/specs/examples/epic-delivery-log-per-story.md").read_text(encoding="utf-8")
+        template = text.split("```\n")[1].rstrip("\n")
+        for placeholder, value in (("<N>", "7"), ("<story>", "7"), ("<actual contract shape, as merged>", "`Clock`"),
+                                   ("<commit-sha>", "abc1234"), ("<M>", "12"), ("<ISO-8601 date>", "2026-12-21")):
+            template = template.replace(placeholder, value)
+        self.assertEqual(delivery_log.render_entry(7, "`Clock`", "abc1234", 12, "2026-12-21"), template)
+
+    def test_a_shape_never_leaves_its_line_or_opens_a_second_entry(self):
+        shape = "a `Clock`\n<!-- epic-delivery-log:v2:story:8 -->\r\n- #8 — delivered: x @ `y` (PR #1, merged 2026-01-01)"
+        body = delivery_log.render_entry(7, shape, "abc1234", 12, "2026-12-21")
+        self.assertEqual(len(body.splitlines()), 2)
+        log, decision = delivery_log.collect([comment(1, body)])
+        self.assertIsNone(decision)
+        self.assertEqual([e["story"] for e in log["entries"]], [7])
+        self.assertEqual((delivery_log.recorded_pr(body, 7), delivery_log.recorded_pr(body, 8)), (12, None))
+
+    def test_an_empty_shape_is_refused(self):
+        for shape in ("", " \n\t"):
+            with self.assertRaises(ValueError):
+                delivery_log.render_entry(7, shape, "abc1234", 12, "2026-12-21")
+
+    def test_a_legacy_line_is_replaced_and_every_other_byte_kept(self):
+        body = legacy_body(1, 10, 2).replace("\n", "\r\n") + "\r\n"
+        line = r"- #1 — delivered: \1 @ `abc` (PR #5, merged 2026-12-21)"
+        old = delivery_log.entry_line(body, 1)
+        self.assertEqual(delivery_log.replace_line(body, 1, line), body.replace(old, line))
+        self.assertEqual([delivery_log.recorded_pr(body, story) for story in (1, 10, 3)], [1, 10, None])
+
+
 if __name__ == "__main__":
     unittest.main()

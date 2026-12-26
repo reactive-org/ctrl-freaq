@@ -2078,7 +2078,7 @@ class ResolverCommandArgumentTests(unittest.TestCase):
                         % (where, number, sorted(targets)),
                     )
         # Guard the scan itself: the worked shapes exist in three skills' renderings.
-        self.assertGreaterEqual(checked, 11, "expected >= 11 worked resolver commands, found %d" % checked)
+        self.assertGreaterEqual(checked, 10, "expected >= 10 worked resolver commands, found %d" % checked)
 
     def test_the_shared_contract_fixes_the_argument(self):
         flat = re.sub(r"\s+", " ", self.HANDOFF_FORMAT.read_text(encoding="utf-8"))
@@ -3758,7 +3758,7 @@ class DesignCheckConventionTests(unittest.TestCase):
     def test_filing_protocol_names_the_callers_and_owns_the_section(self):
         self.assertIn("or the **designer** (its conventions step, after the approving write", self.filing)
         self.assertIn("and its `Convention` card", self.filing)
-        self.assertIn("(the resolver, the evaluator, the merger, the planner, the review tool, or the designer)", self.filing)
+        self.assertIn("(the resolver, the merger, the planner, the review tool, or the designer)", self.filing)
         self.assertIn("the designer's or the review tool's **File as follow-up** answer on its `Convention` card", self.filing)
         self.assertNotIn("design-check Review card's", self.filing)
         section = self.filing.split("## UX conventions — the ui-design doc follow-up", 1)[1]

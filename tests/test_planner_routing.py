@@ -1947,8 +1947,8 @@ class EpicPlanGrowthBoundTests(unittest.TestCase):
         flat = " ".join(self.schema.split())
         self.assertIn("or (none consumed) when it assigns none", flat)
         self.assertIn("Its plan's `## Epic contract` says `Delivers: (none consumed)` too", flat)
-        evaluator = " ".join((REPO_ROOT / "skills" / "evaluator" / "playbooks" / "story.md").read_text(encoding="utf-8").split())
-        self.assertIn("`Delivers: (none consumed)` means no later story relies on it", evaluator)
+        prompt = " ".join((REPO_ROOT / "skills" / "merger" / "references" / "delivery-entry-prompt.md").read_text(encoding="utf-8").split())
+        self.assertIn("With `Delivers: (none consumed)`, or no plan, the surface alone", prompt)
 
     def test_compaction_rationale_matches_retirement(self):
         flat = " ".join(self.schema.split())

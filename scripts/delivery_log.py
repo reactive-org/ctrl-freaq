@@ -1,13 +1,16 @@
-"""delivery_log.py — the epic delivery log's read model (``skills/_shared/epic-delivery-log.md``).
+"""delivery_log.py — the epic delivery log's read model and its entry's bytes (``skills/_shared/epic-delivery-log.md``).
+
+The merger writes the log (#290): ``merge_route.py delivery-entry`` composes :func:`render_entry` and
+:func:`replace_line`, so no prompt assembles an entry.
 
 One deterministic mechanism, one home: given an epic issue's already-fetched comment thread, hand
 back what each shipped story delivered — resolved across the two tiers, ordered by merge order, and
 labelled with which tier answered.
 
-**Why this module exists.** The log has two real consumers with different needs — ``prep_evaluator``
-(the writer's prep: *where is this story already recorded, and under which id?*) and
-``prep_planner`` (the reader's prep, at two call sites: *what has every predecessor delivered?*). A
-per-prep local helper would put the tier resolution and the ``log_source`` classification in three
+**Why this module exists.** The log's consumers ask different things of it — ``merge_route`` (the
+writer: *where is this story already recorded, and under which id?*), ``prep_planner`` (*what has
+every predecessor delivered?*), ``prep_evaluator`` and ``prep_coordinator`` (*which stories have
+shipped?*). A per-caller helper would put the tier resolution and the ``log_source`` classification in three
 places, and the one that disagreed would be the one nobody read until a plan grounded on a stale
 contract. That is the same two-places-disagree failure the hardcoded doc-path lists were retired
 for. This is the ``oq_tracker.py`` / ``doc_catalogue.py`` promotion pattern: one literal algorithm
@@ -15,16 +18,14 @@ serving one shared contract named by real consumers, not similarly-shaped copies
 
 **Why the read is a thread scan and never a marker gather.** ``gh_gather``'s ``marker_prefix`` is a
 single-match lookup — more than one hit is ``MARKER_AMBIGUOUS`` by construction — so it cannot
-express "collect every per-story entry". It also could not serve the writer: the evaluator's epic
-facts are built from the PR's base ref alone (no story number in hand, and a PR's closing-issue set
-may be empty or plural), and a per-story lookup would blind it to the legacy tier, letting a
+express "collect every per-story entry". It also could not serve the writer: a per-story lookup would blind it to the legacy tier, letting a
 re-record write a second, divergent record for one story. The thread is already in the gather's
 envelope, fully paginated, so scanning it costs **zero** extra ``gh`` calls for either consumer.
 
 Every function is a pure, non-emitting core (architecture.md §2's pure-core pattern, the S8 lock):
 never prints, never exits, never raises on malformed input. A prep composes these in-process and
 merges the returned notices/decision into its own envelope. There is no CLI surface (no shebang, no
-``main()``): the only callers are prep scripts, exactly like ``branching.py``.
+``main()``): the callers are the prep scripts and ``merge_route.py``, in-process.
 """
 
 import re
@@ -60,6 +61,9 @@ SOURCE_MIXED = "mixed"
 # becomes a parser migration (the contract states this deliberately).
 _ENTRY_LINE_RE = re.compile(r"^-\s+#(\d+)\s+—\s+delivered:", re.MULTILINE)
 
+# Who an entry line says merged the story. The last thing on the line, since the shape before it is free text.
+_ENTRY_PR_RE = re.compile(r"\(PR #(\d+), merged [^()]*\)\s*$")
+
 _MARKER_V2_RE = re.compile(
     re.escape(MARKER_V2_PREFIX) + r"(\d+)" + re.escape(MARKER_V2_SUFFIX)
 )
@@ -79,6 +83,44 @@ def story_number_for(comment):
     body = (comment.get("body") or "") if comment else ""
     first_line = body.split("\n", 1)[0]
     match = _MARKER_V2_RE.fullmatch(first_line.strip())
+    return int(match.group(1)) if match else None
+
+
+def render_entry(story, shape, sha, pr, merged_date):
+    """The per-story comment recording ``story``: its marker line, then its one entry line.
+
+    ``shape`` is what the story delivered, in prose. Its whitespace collapses to single spaces, so whatever text it was
+    drawn from it stays on the one line and can open no second entry. Empty is a ``ValueError``."""
+    shape = " ".join(shape.split())
+    if not shape:
+        raise ValueError("an entry needs the shape the story delivered")
+    return "%s\n- #%d — delivered: %s @ `%s` (PR #%d, merged %s)" % (
+        entry_marker(story), story, shape, sha, pr, merged_date)
+
+
+def _entry_index(lines, story):
+    """Where the first entry line naming ``story`` is, or ``None``."""
+    return next((index for index, line in enumerate(lines) if _line_names_superseded_story(line, {story})), None)
+
+
+def replace_line(legacy_body, story, line):
+    """``legacy_body`` with ``story``'s entry line replaced by ``line``, every other byte kept. The body must record it."""
+    lines = legacy_body.splitlines(keepends=True)
+    index = _entry_index(lines, story)
+    lines[index] = line + lines[index][len(lines[index].rstrip("\r\n")):]
+    return "".join(lines)
+
+
+def entry_line(text, story):
+    """``story``'s entry line in ``text``, either tier's comment, or ``None``."""
+    lines = text.splitlines()
+    index = _entry_index(lines, story)
+    return None if index is None else lines[index]
+
+
+def recorded_pr(text, story):
+    """The PR that ``story``'s entry in ``text`` names, or ``None`` with no such entry or PR."""
+    match = _ENTRY_PR_RE.search(entry_line(text, story) or "")
     return int(match.group(1)) if match else None
 
 
@@ -106,7 +148,7 @@ def collect(thread_list):
 
     Returns ``(log, decision)``. ``decision`` is a ``MARKER_AMBIGUOUS`` payload when one story
     carries more than one per-story comment, or the epic carries more than one legacy comment — both
-    are genuine duplicates, and both are the caller's to degrade or forward (the evaluator degrades:
+    are genuine duplicates, and both are the caller's to degrade or forward (the merger and the evaluator degrade:
     a merge already judged on its own gates must not stall on its log; the planner forwards, because
     an unknown shape for a predecessor's contract is exactly what it must not ground on).
 
@@ -134,7 +176,7 @@ def collect(thread_list):
 
     # Only a trusted author's log comment counts (pipelib.trust, #179): the log-marked comments of
     # both tiers are partitioned first, so a stranger's comment can neither record a story, supply its
-    # contract to the planner, make a story ambiguous, nor become the `comment_id` the evaluator's
+    # contract to the planner, make a story ambiguous, nor become the `comment_id` the merger's
     # re-record edits. Unmarked comments pass through untouched and are never counted.
     untrusted = 0
     kept = []

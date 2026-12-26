@@ -19,18 +19,23 @@ Prep derives every arrow; this is for telling the operator where the run is, nev
 - **No stories yet** (`needs-slicing`): the slicer cuts the stories, hands back to the planner, and its cut card is mirrored here.
 - **The epic plan** runs in the project root; it pins the cross-story contracts every story plan reads.
 - **Gate per step.** An entry's `start` gate holds its `needs-plan`; `build`, its own open
-  (`needs-workspace` naming the story) and `resolving` start; `merge`, its `pr-ready` evaluator start;
+  (`needs-workspace` naming the story) and `resolving` start; `merge`, its merger, never its evaluator;
   each later step needs the earlier gates too (a `needs-workspace` naming the epic is planning, held
   by `start` only). An edge holds until `merged` unless you settle its `condition` as not holding;
-  one you can't settle holds, and a `None` gate offers no start. A `serial-fallback`
+  one you can't settle holds, and a `None` gate offers no start but the merger's. A `serial-fallback`
   `epic.concurrency.source` is said once (`fallback_reason`, `malformed`'s reasons); the stories then
-  run in `## Story breakdown` order. Merges stay serial: no evaluator start while one this run started
-  runs for another story. A ready story PR whose base moved is `pr-ready` too (`next.base_moved`): its evaluator brings the epic tip in itself (#255).
+  run in `## Story breakdown` order. Several stories' evaluators run at once: an evaluation moves no
+  branch, so none waits for another or for a running merger. A ready story PR whose base moved is `pr-ready` too (`next.base_moved`): its evaluator brings the epic tip in itself (#255).
+- **One merger for the epic's branch** (#290). The `next` of every approved story into the epic's branch is the same `/ctrl-freaq:merger <epic branch>` (`#<PR>` when that branch's name is unsafe on a command line), so it is one
+  start, offered once at least one of those entries has no unmet edge (one the plan does not list has none): the merger takes the rest in the plan's order, each only after the stories
+  its edges name. An entry whose every unmet edge has a `condition` you settled as not holding is one it would still hold: offer
+  `/ctrl-freaq:merger #<its pr.number>` from `routes.merger` instead, whose card names each story that PR jumps. An approved story with no worktree opens first.
+  One merger runs on the branch at a time, and none while GitHub may still make a merge it took (spine §6), so offer one: a merged PR to finish first (spine §4), then the branch, then a settled PR.
 - **The sync.** A story merge leaves the epic worktree behind (`next.sync_first`). The sync is
   fast-forward only, runs only as part of the go-ahead that names it, never while a planner this run
   started grounds there, and refuses dirty, ahead or diverged state with a card.
-- **After a story merges:** the evaluator squash-merges into the epic branch, records the
-  delivery-log entry and closes the story. Verify the merge (spine §2); once its session has ended,
+- **After a story merges:** the merger records it in the epic's delivery log, which is what releases the stories behind it,
+  then closes it, and goes on to the next PR. Once it has ended, read each story it held (spine §6);
   the routine close releases the story's worktree (spine §4), then whatever the gates now allow.
 - **Integration** (`epic-integration`): every story closed, the resolver's epic route updates the
   integration PR and marks it ready, in the epic worktree (a draft until then, not a stage of its own). Once its evaluator approves it, `next` is the merger from the project root (#287, spine §6), which asks how to merge it on its own card. A base that moved first sends it back to draft, so the stage is `epic-integration` again.
