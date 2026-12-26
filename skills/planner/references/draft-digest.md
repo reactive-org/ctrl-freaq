@@ -20,7 +20,9 @@ the procedure around it.
    hold the digest like any update, and drop it if the plan posts first: the final summary replaces it.
 3. **In the background where the host can** run a sub-agent that way, so the operator's replies are answered
    while the pass runs. Otherwise dispatch it as any pass, and settle replies when it returns. Either way, start
-   neither the next pass nor S8 until the running pass's verdict is back.
+   neither the next pass nor S8 until the running pass's verdict is back. End any turn that leaves a pass
+   running, this one or a later one, with one line saying the plan review is still running and nothing is posted
+   yet: under a coordinator, the host's end-of-turn note carries it.
 
 **Once per plan drafted**, at every rigor level: no digest on pass 2 or later, and none after a change the
 operator asked for (the reply names the change). A composite epic-and-story session shows the epic's draft at

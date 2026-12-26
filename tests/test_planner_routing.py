@@ -2165,6 +2165,8 @@ class DraftDigestTests(unittest.TestCase):
         self.assertLess(step.index("**Snapshot.**"), step.index("**One message.**"))
         self.assertIn("**In the background where the host can**", step)
         self.assertIn("start neither the next pass nor S8 until the running pass's verdict is back", step)
+        self.assertIn("End any turn that leaves a pass running, this one or a later one, with one line saying the plan "
+                      "review is still running and nothing is posted yet", step)
         s7 = self.spine[self.spine.index("## S7"):self.spine.index("## S8")]
         self.assertIn("on a plan's first pass, show the operator the draft and dispatch the pass in one message "
                       "([`../references/draft-digest.md`](../references/draft-digest.md) §1)", s7)
@@ -2233,6 +2235,15 @@ class DraftDigestTests(unittest.TestCase):
         self.assertIn("was a preview of an unreviewed draft: never carry it", confirm)
         self.assertIn("recomputes the three blocks and renders the confirm again after the pass it owes", confirm)
         self.assertIn("the final summary carries the confirm's, never the preview", self.summary)
+
+    def test_a_revise_with_no_confirm_computes_its_own_change_list(self):
+        # A story revise that reconciles no shipped phases shows the preview, renders no confirm and still posts.
+        self.assertIn("A revise with no confirm (`story-jit.md` when it reconciles no shipped phases) computes the "
+                      "block once for the final summary, the prior plan (`facts.plan.body_path`) against the posted "
+                      "plan, never reusing the preview", self.summary)
+        self.assertIn("`**What changed:**` renders whenever this session revised a plan that was already posted when it "
+                      "started", self.renderings)
+        self.assertNotIn("**revise — plan refreshed** shape only", self.renderings)
 
     def test_an_exit_that_posts_nothing_carries_the_changes(self):
         self.assertIn("**An exit that leaves a shown draft unposted**", self.renderings)

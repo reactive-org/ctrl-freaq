@@ -281,6 +281,13 @@ class DesignRuleLanguageTests(unittest.TestCase):
                       spine)
         self.assertIn("in the folder §3 gives a planner start, in place of that issue's `next`", spine)
         self.assertIn("the brief carries the change word for word as an operator decision", spine)
+        # With its review in the background a healthy planner ends its turn, so that end is not the stage's end.
+        self.assertIn("**A planner mid-review has not stopped:** its draft digest arrived, or its note says its plan "
+                      "review is still running, and that session has sent no `## Plan summary` or `## Handoff`.", spine)
+        self.assertIn("Unless its note reports a card, an error or an early stop, it counts as running on every turn",
+                      spine)
+        self.assertIn("offer no start, close, sync or archive", spine)
+        self.assertIn("if its session is gone the operator can say so here; then offer to re-start it", spine)
         self.assertIn("${CLAUDE_PLUGIN_ROOT}/skills/_shared/asking-the-user.md", self.router)
 
 

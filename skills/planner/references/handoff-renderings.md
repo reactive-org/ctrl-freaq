@@ -101,8 +101,10 @@ line, and for the same reason. Render it at the **story plan's** altitude, with 
 just-in-time story plan needs, and a second epic-altitude block would restate the contracts the first
 one already cited.
 
-`**What changed:**` renders on the **revise — plan refreshed** shape only, carrying the reconciliation
-`playbooks/revise.md` already computed.
+`**What changed:**` renders whenever this session revised a plan that was already posted when it started, on the
+just-in-time story shape as well as **revise — plan refreshed**. It carries the block the confirm rendered; where
+the route has no confirm, compute it per the `plan-summary.md` row. In a composite session it covers only the
+plan that had a prior version.
 
 `**Since the draft:**` renders on every shape that carries the block when this session showed a draft of a plan
 it posted ([`draft-digest.md`](draft-digest.md) §4). The composite session's one section covers both drafts, each

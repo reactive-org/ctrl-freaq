@@ -17,7 +17,7 @@ brief, its full `## Handoff` by message. Before reporting anything, read the new
    story's entry: `closed`, `stage`). A claim the facts contradict is said plainly, with both sides.
 2. If the stage stopped unfinished (its note says it waits on the operator, or no handoff and no
    GitHub change arrived), say where and that its session is still open; offer to re-start it only
-   if the operator says the session is gone.
+   if the operator says the session is gone. **A planner mid-review has not stopped:** its draft digest arrived, or its note says its plan review is still running, and that session has sent no `## Plan summary` or `## Handoff`. Unless its note reports a card, an error or an early stop, it counts as running on every turn: relay what it sent, say its review is running, skip §3's handoff check, and for that issue offer no start, close, sync or archive (other stories carry on). Say once that if its session is gone the operator can say so here; then offer to re-start it.
 
 ## 3. Reconcile the relayed handoff
 
