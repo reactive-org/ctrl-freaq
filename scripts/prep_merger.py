@@ -28,6 +28,10 @@ by default only an approval that does not count: one recorded with no approval t
 release), or given for another branch than the PR is into now (``other-base``). Either would otherwise be missing with
 nothing to say why.
 
+``forecast`` (#291, ``merge_forecast.build_forecast``) is what the queue is predicted to do: each PR's conflicts with the
+target, then with the PRs merged ahead of it, and another order when more PRs are predicted to merge in it. The queue
+itself keeps its own order. It is advice for the up-front card, and a prediction that could not be made is a notice.
+
 Usage::
 
     prep_merger.py <owner/repo> [<PR>…] [--target <branch>] [--token <t> | --take-over <t>]
@@ -49,6 +53,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import carry_forward  # noqa: E402
 import gh_pr_gather  # noqa: E402
+import merge_forecast  # noqa: E402
 import merge_route  # noqa: E402
 import merger_lock  # noqa: E402
 import prep_evaluator  # noqa: E402
@@ -302,6 +307,8 @@ def build(repo, named, target=None, token=None, take_over=None, root=".", scratc
             decision = exc.decision
         if decision is not None:
             return None, [], decision
+        forecast, unread = merge_forecast.build_forecast(root, target, queue, named)
+        notices += unread
         complete = True
     finally:
         if taken and not complete:
@@ -310,7 +317,7 @@ def build(repo, named, target=None, token=None, take_over=None, root=".", scratc
         "repo": repo, "scratch": scratch, "root": root, "target": target,
         "lock": {"token": lock["token"], "started_at": lock["holder"]["started_at"]},
         "named": named, "queue": queue, "left_out": left_out, "merge_config": merge_config, "current_user": viewer,
-        "attention": attention,
+        "attention": attention, "forecast": forecast,
     }, notices, None
 
 
