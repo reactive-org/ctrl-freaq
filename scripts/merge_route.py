@@ -26,9 +26,9 @@ reads into a strict value and a notice: those facts are assembled once more befo
 
 **The narrow re-check** (#288). An approval whose only carry-forward failure is ``base-touches-pr-file`` still covers the
 PR when :func:`narrow_recheck` passes: its own change to every file is the one approved, and the target changed none of
-its tests: the files it changes that its plan's test plan names, in any form. A test the plan names and the PR did not
-change is not one of them. It compares and runs nothing: CI on the combined head, or the declared checks where there is
-no CI, is all that tests the two together. Every live gate a moved head owes is read there too.
+its tests: the files it changes that its plan's test plan names, however it writes the path, folder, file name or test
+id. A test the plan names and the PR did not change is not one of them. It compares and runs nothing: CI on the combined
+head, or the declared checks where there is no CI, is all that tests the two together. Every live gate a moved head owes is read there too.
 
 **The target is any branch** (#290). Into an epic branch a story also waits for the stories its epic plan puts before it
 (``facts.epic.waits_on``): until they merge it is passed over, its approval kept, unless the operator accepted that very
@@ -59,6 +59,7 @@ import json
 import re
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -681,27 +682,39 @@ _NODE_ID_RE = re.compile(r"`([^`\s:]+)::")
 # How :func:`_test_names` reads a test plan. A `?` is a separator too, so that a link's query ends its path.
 _ESCAPE_RE = re.compile(r"\\(?=[!-/:-@\[-`{-~]|\s|$)")
 _SEPARATOR_RE = re.compile("[\\s\"'`,;|=:#?()\\[\\]{}<>\u2018-\u201f\u00ab\u00bb\u2012-\u2015\u2190-\u21ff\u27f0-\u27ff\u2026]+")
+# The same split at everything a plain path does not hold, so that no other mark, script or ellipsis beside a name hides it.
+_PLAIN_RE = re.compile(r"[^A-Za-z0-9_./*-]+|-{2,}|\.{3,}")
 # A group of alternatives or a placeholder attached to a word (`test_{a,b}.py`), and a `?` inside one.
-_WILD_RE = re.compile(r"(?<=[\w./*{,-])%s|%s(?=[\w./*},-])|(?<=[\w./*-])\?(?=[\w.])"
-                      % ((r"(?:\{[^\s/{}]*\}|<[^\s/<>]*>|\[[^\s/\[\]]*\])",) * 2))
+_WILD_RE = re.compile(r"(?<=[\w./*{(,|-])%s|%s(?=[\w./*}),|-])|(?<=[\w./*-])\?(?=[\w.])"
+                      % ((r"(?:\{[^\s/{}]*\}|<[^\s/<>]*>|\[[^\s/\[\]]*\]|\([^\s/()]*\))",) * 2))
+# The end of a file name with more behind it: `test_a.py/test_b.py`, `test_a.py/CaseTests`.
+_FILE_SLASH_RE = re.compile(r"(\w\.\w+)/")
+
+
+def _as_read(text):
+    """``text`` as Markdown and a shell read it, then again with a link's percent-encoding decoded."""
+    text = _ESCAPE_RE.sub("", text)
+    return text + "\n" + urllib.parse.unquote(text)
 
 
 def _test_names(text):
     """Every word of a test plan that could name a file: prose, commands and links as well as backticks. Each clean-up adds
     a reading and replaces none, so none can lose a name."""
-    text = _ESCAPE_RE.sub("", text)
+    text = _as_read(text)
     wild, count = text, 1
     while count:  # a group can hold another
         wild, count = _WILD_RE.subn("*", wild)
-    names, words = set(), set(_SEPARATOR_RE.split(text) + _SEPARATOR_RE.split(wild))
+    readings = [reading for each in (text, wild) for reading in (each, _FILE_SLASH_RE.sub(r"\1 ", each))]
+    names = set()
+    words = {word for reading in readings for split in (_SEPARATOR_RE, _PLAIN_RE) for word in split.split(reading)}
     while words:
         word = words.pop()
         if word in names or not any(char.isalnum() for char in word):
             continue
         names.add(word)
-        if word[-1] in ".!*_@":
+        if word[-1] in ".!*_@-":
             words.add(word[:-1])
-        if word[0] in "*_@":
+        if word[0] in "*_@-":
             words.add(word[1:])
         if word.startswith("./"):
             words.add(word[2:])
@@ -767,12 +780,12 @@ def _planned_tests(facts, files):
                     or extensions.intersection(_PATTERN_NAME_RE.findall(text))
                     or own.intersection(_NODE_ID_RE.findall(text))):
                 return None
-            words, spans = "\n".join(lines), parse.planned_paths(text, ("Test plan",))
-            names = _test_names(words)
+            body, spans = "\n".join(lines), parse.planned_paths(text, ("Test plan",))
+            names, body = _test_names(body), _as_read(body)
             named.update(path for path in files if any(sensitive_paths.pattern_matches(span, path) for span in spans)
                          or any(_names_file(name, path) for name in names)
-                         # A path the split would break is looked up whole.
-                         or _SEPARATOR_RE.search(path) and path in words)
+                         # Whole too: a split breaks a path with a space, and leaves `test_a.py-based` in one piece.
+                         or re.search(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(path), body))
     return sorted(named) if plans else None
 
 

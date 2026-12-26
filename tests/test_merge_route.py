@@ -8,6 +8,7 @@ import re
 import sys
 import tempfile
 import unittest
+import urllib.parse
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -1065,6 +1066,11 @@ class NarrowRecheckTests(MergerSandbox):
             "passed": False, "touched": ["src/a.py"], "moved": [], "tests": [], "plan": False})
 
 
+def shell_escaped(path):
+    """``path`` with a backslash before each character a shell would split at or expand."""
+    return re.sub(r"([\s,\[\]])", r"\\\1", path)
+
+
 class PlannedTestsTests(unittest.TestCase):
     """Which plans say what a PR's tests are: a plan read without them must not read as naming none."""
 
@@ -1159,14 +1165,23 @@ class PlannedTestsTests(unittest.TestCase):
                 '- "tests/unit/test_a.py"', "- (tests/unit/test_a.py)", "- tests/unit/test_a.py, then", "- tests/unit/test_a.py.",
                 "- Unit:tests/unit/test_a.py", "- tests/unit/test\\_a.py", '- `["pytest", "tests/unit/test_a.py"]`',
                 "- `[ -f tests/unit/test_a.py ]`", "- {tests/unit/test_a.py}", "- [tests/unit/test_a.py", "- tests/unit/test_a.py]",
-                "- then → tests/unit/test_a.py…", "- pytest tests/unit/test_a.py\\\n  -q", "- `--path=tests/unit/test_a.py`"):
+                "- then → tests/unit/test_a.py…", "- pytest tests/unit/test_a.py\\\n  -q", "- `--path=tests/unit/test_a.py`",
+                # Any other mark, script or ellipsis that touches a path, a folder or a file name.
+                "- tests/unit/test_a.py--the new case", "- ~~tests/unit/test_a.py~~", "- ~~tests/unit~~", "- test_a.py--new",
+                "- tests/unit/test_a.py+tests/unit/test_b.py", "- tests/unit/test_a.py@main", "- !tests/unit",
+                "- tests/unit/test_a.py-based", "- tests/unit- slow", "- 运行tests/unit/test_a.py。", "- （tests/unit）",
+                "- tests/.../test_a.py", "- `go test ./tests/unit/...`",
+                # Alternatives in round brackets, and names joined by a slash.
+                "- tests/unit/test_(a|b).py", "- tests/(unit|slow)/test_a.py", "- test_b.py/test_a.py", "- test_a.py/test_b.py",
+                "- unit/test_a.py/test_b.py", "- test_a.py/CaseTests"):
             with self.subTest(text):
                 self.assertEqual(self.named(text), [self.TEST])
 
     def test_what_only_looks_like_the_tests_name_is_not_it(self):
         self.assertEqual(self.named("- tests/unit/test_a.py"), [self.TEST])
         for text in ("- tests/unit/test_a.pyi", "- tests/unit/test_ab.py", "- tests/unit_slow/", "- tests/integration",
-                     "- tests/unit/test_b.py", "- latests/unit/test_a.py", "- latest_a.py", "- the unit cases", "- `unit`",
+                     "- tests/unit/test_b.py", "- tests/slow/test_a.py", "- latests/unit/test_a.py",
+                     "- latest_a.py", "- the unit cases", "- `unit`",
                      "- facts.unit.test_a", "- `tests.integration`", "- n/a", "- https://example.test/unit/page", "- F<m>",
                      "- an id `F<m>`", "- <owner>/<repo>", "- /repo/tests", "- **bold** and ____", "- By hand."):
             with self.subTest(text):
@@ -1183,9 +1198,10 @@ class PlannedTestsTests(unittest.TestCase):
 
     def test_a_path_a_word_cannot_hold_counts_when_written_whole(self):
         for path in ("tests/my case.py", "app/[id]/page.test.ts", "tests/a,b.py"):
-            for text in ("- Unit, %s works", "- `pytest '%s' -q`"):
-                with self.subTest(path, text=text):
-                    self.assertEqual(self.spans("## Test plan\n%s\n" % text % path, files=("src/a.py", path)), [path])
+            for text in ("- Unit, %s works" % path, "- `pytest '%s' -q`" % path, "- `pytest %s`" % shell_escaped(path),
+                         "- [t](%s)" % urllib.parse.quote(path)):
+                with self.subTest(text):
+                    self.assertEqual(self.spans("## Test plan\n%s\n" % text, files=("src/a.py", path)), [path])
 
 
 class MovedSiteTests(MergerSandbox):
