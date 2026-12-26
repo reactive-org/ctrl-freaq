@@ -1173,7 +1173,13 @@ class PlannedTestsTests(unittest.TestCase):
                 "- tests/.../test_a.py", "- `go test ./tests/unit/...`",
                 # Alternatives in round brackets, and names joined by a slash.
                 "- tests/unit/test_(a|b).py", "- tests/(unit|slow)/test_a.py", "- test_b.py/test_a.py", "- test_a.py/test_b.py",
-                "- unit/test_a.py/test_b.py", "- test_a.py/CaseTests"):
+                "- unit/test_a.py/test_b.py", "- test_a.py/CaseTests",
+                # A shell variable, and a folder above.
+                "- `pytest $TESTS/test_a.py`", "- `pytest $TESTS/unit -q`", "- $ROOT/tests", "- tests/unit/test_$X.py",
+                "- $TESTS/test_{a,b}.py", "- $env:TESTS/test_a.py", "- `cd tests/slow && pytest ../unit/test_a.py`",
+                "- `cd tests/slow && pytest ../unit`", "- ../../unit/", "- tests/slow/../unit/test_a.py", "- tests/slow/../unit",
+                "- tests/unit/slow/..", "- [t](../unit/test_a.py)", "- **../unit/test_a.py**", "- $TESTS/../unit",
+                "- ${TESTS}/../unit/test_a.py"):
             with self.subTest(text):
                 self.assertEqual(self.named(text), [self.TEST])
 
@@ -1193,7 +1199,9 @@ class PlannedTestsTests(unittest.TestCase):
                      "- facts.unit.test_a", "- `tests.integration`", "- n/a", "- https://example.test/unit/page", "- F<m>",
                      "- an id `F<m>`", "- <owner>/<repo>", "- /repo/tests", "- **bold** and ____", "- By hand.",
                      "- tests/unit/test&#95;b.py", "- tests/unit/test_a&#46;pyi", "- &lt;owner&gt;/&lt;repo&gt;", "- F&lt;m&gt;",
-                     "- la&#116;ests/unit/test_a.py"):
+                     "- la&#116;ests/unit/test_a.py", "- $TESTS/test_b.py", "- $TESTS/slow", "- $TESTS", "- $unit",
+                     "- $TESTS/unit_slow", "- ../slow/test_a.py", "- ../unit/test_b.py", "- tests/unit/../slow/test_a.py",
+                     "- /repo/x/../tests", "- ..", "- tests/slow/...", "- ./tests/slow/..."):
             with self.subTest(text):
                 self.assertEqual(self.named(text), [])
 

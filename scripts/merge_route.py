@@ -58,6 +58,7 @@ import fnmatch
 import html
 import io
 import json
+import posixpath
 import re
 import sys
 import time
@@ -689,6 +690,8 @@ _PLAIN_RE = re.compile(r"[^A-Za-z0-9_./*-]+|-{2,}|\.{3,}")
 # A group of alternatives or a placeholder attached to a word (`test_{a,b}.py`), and a `?` inside one.
 _WILD_RE = re.compile(r"(?<=[\w./*{(,|-])%s|%s(?=[\w./*}),|-])|(?<=[\w./*-])\?(?=[\w.])"
                       % ((r"(?:\{[^\s/{}]*\}|<[^\s/<>]*>|\[[^\s/\[\]]*\]|\([^\s/()]*\))",) * 2))
+# A shell variable stands for any text, as a placeholder does: `$TESTS/test_a.py`, `test_$X.py`.
+_VARIABLE_RE = re.compile(r"\$(?:env:)?\w+")
 # The end of a file name with more behind it: `test_a.py/test_b.py`, `test_a.py/CaseTests`.
 _FILE_SLASH_RE = re.compile(r"(\w\.\w+)/")
 
@@ -703,12 +706,14 @@ def _as_read(text):
 
 def _test_names(text):
     """Every word of a test plan that could name a file: prose, commands and links as well as backticks. Each clean-up adds
-    a reading and replaces none, so none can lose a name."""
+    a reading and replaces none, so none can lose a name. A placeholder and a shell variable stand for any text, and a ``..``
+    takes back the folder before it."""
     text = _as_read(text)
     wild, count = text, 1
     while count:  # a group can hold another
         wild, count = _WILD_RE.subn("*", wild)
-    readings = [reading for each in (text, wild) for reading in (each, _FILE_SLASH_RE.sub(r"\1 ", each))]
+    readings = [reading for each in (text, wild, _VARIABLE_RE.sub("*", wild))
+                for reading in (each, _FILE_SLASH_RE.sub(r"\1 ", each))]
     names = set()
     words = {word for reading in readings for split in (_SEPARATOR_RE, _PLAIN_RE) for word in split.split(reading)}
     while words:
@@ -717,11 +722,14 @@ def _test_names(text):
             continue
         names.add(word)
         if word[-1] in ".!*_@-":
-            words.add(word[:-1])
+            # Full stops all at once: `tests/unit/...` must not pass through `tests/unit/..`, which is another folder.
+            words.add(word.rstrip(".") if word[-1] == "." else word[:-1])
         if word[0] in "*_@-":
             words.add(word[1:])
         if word.startswith("./"):
             words.add(word[2:])
+        if ".." in word.split("/"):  # one with no folder before it leaves a path from a folder the plan does not name
+            words.add("/" + re.sub(r"^(?:\.\./)+", "", posixpath.normpath(word)))
     return names
 
 
