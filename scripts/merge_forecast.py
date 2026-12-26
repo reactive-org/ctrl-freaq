@@ -26,7 +26,8 @@ from pipelib import process
 # What a PR's row predicts. `against_target` rows hold only `clean`, `conflict` and `unread`.
 FORECAST_STATES = ("clean", "conflict", "target-moved", "waiting", "unread")
 
-# Why no other order is suggested, the first that applies.
+# Why no other order is suggested. `build_forecast` tests `named`, then `unread`, then `too-many`, whose queue it tries no
+# other order for; `no-better-order` is what is left, and says only that none of the orders it tried merges more.
 NO_SUGGESTION = ("named", "unread", "no-better-order", "too-many")
 
 FILES_SHOWN = 5  # conflicting paths listed per row; `file_count` has them all

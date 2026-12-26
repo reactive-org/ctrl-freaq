@@ -774,7 +774,7 @@ merges anything.
   story the epic plan puts before it, which outranks the approval time; a story whose predecessor will not merge in the
   run is passed over. A PR the operator names may merge ahead of such a story once the card has named it. Before anything merges the prep also predicts
   text conflicts, each PR's with the target and then with the PRs merged ahead of it, without touching a checkout (#291).
-  When more PRs are predicted to merge in another order it suggests that one, never putting a story ahead of one it waits
+  It then tries one or two other orders, not every one, and suggests one that is predicted to merge more PRs, never putting a story ahead of one it waits
   for and never when the operator named the PRs. The card shows both orders with their predictions, and the suggested one
   applies only on the operator's answer; the queue's own order, earliest approval first, stays the default. The prediction
   is advice: every merge is still decided by the checks below. One consent card shows the order, the PRs it

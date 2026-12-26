@@ -21,8 +21,8 @@ A consent card, `header: "Merge queue"`. Its options follow `forecast.suggested.
 - **True** → **Use the suggested order** / **Keep the queue's order** / **Cancel**. Recommend the first, for this
   reason: `forecast.suggested.merges` PRs are predicted to merge in it and `forecast.merges` in the queue's. One line of the question gives both counts.
 
-It says how many PRs will merge into
-which branch, and that nothing more is asked for any of them but an epic-integration PR. In a session a coordinator started, its question opens
+It says how many PRs the run will try to merge into which branch, how many of them are predicted to merge
+(`forecast.merges`) when that is fewer, and that nothing more is asked for any of them but an epic-integration PR. In a session a coordinator started, its question opens
 with the identity line the brief gives.
 
 Print its supporting block after the brief, one line per PR, each PR a link with its title:
@@ -59,7 +59,8 @@ Print its supporting block after the brief, one line per PR, each PR a link with
 
 Close the block with one line: the forecast covers text conflicts only, and CI and the live checks still decide each
 merge. When `forecast.suggested.reason` is `unread` or `too-many`, one more says why no better order was looked for: a prediction could not
-be made, or too many PRs are queued to compare. `named` and `no-better-order` need no line.
+be made, or too many PRs are queued to compare. `named` and `no-better-order` (none of the
+one or two orders tried is predicted to merge more) need no line.
 
 **The answers.** **Use the suggested order** → §3, in `forecast.suggested.order`. **Merge in this order** or **Keep the
 queue's order** → §3, in the queue's order. **Cancel** → §7: this run merged nothing and every approval stands. A set or

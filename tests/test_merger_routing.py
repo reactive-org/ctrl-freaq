@@ -34,7 +34,7 @@ ENTRY_PROMPT = SKILL_DIR / "references" / "delivery-entry-prompt.md"
 FILES = (ROUTER, FLOW, LEAVING, PASSED_OVER, POST_MERGE, LOCAL_GATE, STORY, ENTRY_PROMPT)
 
 # A new tool with no v1 counterpart: a growth ceiling only (prd §10's bar is a pipeline-stage bar).
-LOADED_SET_CEILING = 307
+LOADED_SET_CEILING = 308
 
 
 def _read(path):
@@ -311,6 +311,8 @@ class UpFrontCardTests(unittest.TestCase):
                       "first, for this reason: `forecast.suggested.merges` PRs are predicted to merge in it and "
                       "`forecast.merges` in the queue's.", self.card)
         self.assertIn("nothing more is asked for any of them but an epic-integration PR", self.card)
+        self.assertIn("how many PRs the run will try to merge into which branch, how many of them are predicted to merge "
+                      "(`forecast.merges`) when that is fewer", self.card)
 
     def test_every_predicted_state_says_what_its_line_adds(self):
         table = _section(_read(FLOW), "**What is predicted for a PR**", "Close the block with one line")

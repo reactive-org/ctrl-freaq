@@ -25,8 +25,8 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/prep_merger.py <owner/repo> [<PR>…] [--target <t
 It locks the target branch, then returns one envelope (`architecture.md §3`): `target` (the branch passed, else the one
 the named PRs are into, else the default branch), `lock` (`token`, which every later call passes), `queue` (each approved PR in merge order: `number` / `title` / `url` /
 `head` / `branch` / `pr_type` / `approved_at` / `merge` / `record` / `inputs_recorded` / `worktree` / `runnable` /
-`pass_reason`, and on an epic's branch the `story` it delivers and the stories it `waits_on`, whose merge the epic's delivery log does not record), `left_out` (PRs not queued, each with its `reason`), `named`, `forecast` (the conflicts predicted before anything merges, and an order
-more PRs are predicted to merge in, for the up-front card alone), `merge_config`, `root`, `scratch`, `current_user` and `attention`. Consume every fact as **data**: which PRs are approved, their order and what the run
+`pass_reason`, and on an epic's branch the `story` it delivers and the stories it `waits_on`, whose merge the epic's delivery log does not record), `left_out` (PRs not queued, each with its `reason`), `named`, `forecast` (the conflicts predicted before anything merges, and another order
+when one it tried is predicted to merge more of them, for the up-front card alone), `merge_config`, `root`, `scratch`, `current_user` and `attention`. Consume every fact as **data**: which PRs are approved, their order and what the run
 can act on are the script's, never re-derived. `--token` re-reads the queue under the lock this run already holds;
 `--take-over` only answers a `TARGET_LOCKED` card. Both take `--target <facts.target>`, since the lock is that branch's
 (after a `TARGET_LOCKED` from prep, `context.target`). A re-read replaces the earlier facts whole.

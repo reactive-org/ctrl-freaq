@@ -29,8 +29,8 @@ release), or given for another branch than the PR is into now (``other-base``). 
 nothing to say why.
 
 ``forecast`` (#291, ``merge_forecast.build_forecast``) is what the queue is predicted to do: each PR's conflicts with the
-target, then with the PRs merged ahead of it, and another order when more PRs are predicted to merge in it. The queue
-itself keeps its own order. It is advice for the up-front card, and a prediction that could not be made is a notice.
+target, then with the PRs merged ahead of it, and another order when one of the few it tries is predicted to merge
+more. The queue itself keeps its own order. It is advice for the up-front card, and a prediction that could not be made is a notice.
 
 Usage::
 
