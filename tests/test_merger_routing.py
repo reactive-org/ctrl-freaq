@@ -311,8 +311,11 @@ class UpFrontCardTests(unittest.TestCase):
                       "first, for this reason: `forecast.suggested.merges` PRs are predicted to merge in it and "
                       "`forecast.merges` in the queue's.", self.card)
         self.assertIn("nothing more is asked for any of them but an epic-integration PR", self.card)
-        self.assertIn("how many PRs the run will try to merge into which branch, how many of them are predicted to merge "
-                      "(`forecast.merges`) when that is fewer", self.card)
+        for said in ("how many PRs the run will try to merge into which branch",
+                     "When `forecast.merges` is fewer, it also says how many are predicted to merge.",
+                     "beside any count, say how many PRs of that order could not be predicted",
+                     "when every row is `unread`, give no count and say that no prediction could be made"):
+            self.assertIn(said, self.card)
 
     def test_every_predicted_state_says_what_its_line_adds(self):
         table = _section(_read(FLOW), "**What is predicted for a PR**", "Close the block with one line")
@@ -320,6 +323,8 @@ class UpFrontCardTests(unittest.TestCase):
         (conflict,) = [line for line in table.splitlines() if line.startswith("| `conflict` |")]
         self.assertIn("With `with` empty: it conflicts with `<target>` itself when its `forecast.against_target` row is "
                       "`conflict` too, else with the PRs merged ahead of it.", conflict)
+        (waiting,) = [line for line in table.splitlines() if line.startswith("| `waiting` |")]
+        self.assertIn("unless they do, it is passed over with its approval kept", waiting)
         self.assertIn("the forecast covers text conflicts only, and CI and the live checks still decide each merge",
                       self.card)
 

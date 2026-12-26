@@ -21,8 +21,8 @@ A consent card, `header: "Merge queue"`. Its options follow `forecast.suggested.
 - **True** → **Use the suggested order** / **Keep the queue's order** / **Cancel**. Recommend the first, for this
   reason: `forecast.suggested.merges` PRs are predicted to merge in it and `forecast.merges` in the queue's. One line of the question gives both counts.
 
-It says how many PRs the run will try to merge into which branch, how many of them are predicted to merge
-(`forecast.merges`) when that is fewer, and that nothing more is asked for any of them but an epic-integration PR. In a session a coordinator started, its question opens
+It says how many PRs the run will try to merge into which branch, and that nothing more is asked for any of them but an epic-integration PR. When `forecast.merges` is fewer, it also says how many are predicted to merge.
+An `unread` row is never told as a PR that will not merge: beside any count, say how many PRs of that order could not be predicted, and when every row is `unread`, give no count and say that no prediction could be made. In a session a coordinator started, its question opens
 with the identity line the brief gives.
 
 Print its supporting block after the brief, one line per PR, each PR a link with its title:
@@ -54,7 +54,7 @@ Print its supporting block after the brief, one line per PR, each PR a link with
 | `clean` | nothing |
 | `conflict` | That it conflicts with the PRs in `with`, by number and title, in `files` (and how many more, by `file_count`), and goes back to the resolver when its turn comes. With `with` empty: it conflicts with `<target>` itself when its `forecast.against_target` row is `conflict` too, else with the PRs merged ahead of it. |
 | `target-moved` | That `<target>` will have moved past it by its turn, so it goes back: an `epic-integration` PR to the resolver, one whose approval recorded no issue or plan to the evaluator. |
-| `waiting` | That it waits for a story whose PRs, those in `with`, are not predicted to merge ahead of it, so it is passed over with its approval kept. |
+| `waiting` | That it waits for a story whose PRs, those in `with`, are not predicted to merge ahead of it, so unless they do, it is passed over with its approval kept. |
 | `unread` | That it could not be predicted. |
 
 Close the block with one line: the forecast covers text conflicts only, and CI and the live checks still decide each
