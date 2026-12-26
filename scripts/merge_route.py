@@ -28,7 +28,8 @@ reads into a strict value and a notice: those facts are assembled once more befo
 PR when :func:`narrow_recheck` passes: its own change to every file is the one approved, and the target changed none of
 its tests: the files it changes that its plan's test plan names, however it writes the path, folder, file name or test
 id. A test the plan names and the PR did not change is not one of them. It compares and runs nothing: CI on the combined
-head, or the declared checks where there is no CI, is all that tests the two together. Every live gate a moved head owes is read there too.
+head, or the declared checks where there is no CI, is all that tests the two together. Every live gate a moved head owes
+is read there too.
 
 **The target is any branch** (#290). Into an epic branch a story also waits for the stories its epic plan puts before it
 (``facts.epic.waits_on``): until they merge it is passed over, its approval kept, unless the operator accepted that very
@@ -54,6 +55,7 @@ on an untrusted lock path or scratch dir.
 import argparse
 import contextlib
 import fnmatch
+import html
 import io
 import json
 import re
@@ -692,9 +694,11 @@ _FILE_SLASH_RE = re.compile(r"(\w\.\w+)/")
 
 
 def _as_read(text):
-    """``text`` as Markdown and a shell read it, then again with a link's percent-encoding decoded."""
+    """``text`` as Markdown and a shell read it: its escapes dropped, then again with its character references decoded, and
+    each of the two again with a link's percent-encoding decoded."""
     text = _ESCAPE_RE.sub("", text)
-    return text + "\n" + urllib.parse.unquote(text)
+    readings = [text, html.unescape(text)]
+    return "\n".join(readings + [urllib.parse.unquote(reading) for reading in readings])
 
 
 def _test_names(text):

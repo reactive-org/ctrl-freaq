@@ -1177,13 +1177,23 @@ class PlannedTestsTests(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(self.named(text), [self.TEST])
 
+    def test_a_name_written_with_character_references_counts(self):
+        for text in ("- tests/unit/test&#95;a.py", "- `tests/unit/test&#95;a.py`", "- tests/unit/test&#x5F;a.py",
+                     "- tests/unit/test&lowbar;a.py", "- tests.unit.test&#95;a", "- tests/unit/test_&lt;name&gt;.py",
+                     "- tests/unit/test_&#42;.py", "- tests/unit/test_&#123;a,b&#125;.py",
+                     "| Unit | tests/unit/test_(a&#124;b).py |"):
+            with self.subTest(text):  # not beside `src/a.py`: the text as written still holds the word `a.py`
+                self.assertEqual(self.spans("## Test plan\n%s\n" % text, files=("src/b.py", self.TEST)), [self.TEST])
+
     def test_what_only_looks_like_the_tests_name_is_not_it(self):
         self.assertEqual(self.named("- tests/unit/test_a.py"), [self.TEST])
         for text in ("- tests/unit/test_a.pyi", "- tests/unit/test_ab.py", "- tests/unit_slow/", "- tests/integration",
                      "- tests/unit/test_b.py", "- tests/slow/test_a.py", "- latests/unit/test_a.py",
                      "- latest_a.py", "- the unit cases", "- `unit`",
                      "- facts.unit.test_a", "- `tests.integration`", "- n/a", "- https://example.test/unit/page", "- F<m>",
-                     "- an id `F<m>`", "- <owner>/<repo>", "- /repo/tests", "- **bold** and ____", "- By hand."):
+                     "- an id `F<m>`", "- <owner>/<repo>", "- /repo/tests", "- **bold** and ____", "- By hand.",
+                     "- tests/unit/test&#95;b.py", "- tests/unit/test_a&#46;pyi", "- &lt;owner&gt;/&lt;repo&gt;", "- F&lt;m&gt;",
+                     "- la&#116;ests/unit/test_a.py"):
             with self.subTest(text):
                 self.assertEqual(self.named(text), [])
 
@@ -1197,9 +1207,10 @@ class PlannedTestsTests(unittest.TestCase):
                 self.assertEqual(self.named(text, "__tests__/b.js"), ["__tests__/b.js"] + [self.TEST])
 
     def test_a_path_a_word_cannot_hold_counts_when_written_whole(self):
-        for path in ("tests/my case.py", "app/[id]/page.test.ts", "tests/a,b.py"):
+        for path in ("tests/my case.py", "app/[id]/page.test.ts", "tests/a,b.py", "tests/a&notes.py"):
             for text in ("- Unit, %s works" % path, "- `pytest '%s' -q`" % path, "- `pytest %s`" % shell_escaped(path),
-                         "- [t](%s)" % urllib.parse.quote(path)):
+                         "- [t](%s)" % urllib.parse.quote(path),
+                         "- Unit, %s works" % re.sub(r"[\s,&\[\]]", lambda char: "&#%d;" % ord(char[0]), path)):
                 with self.subTest(text):
                     self.assertEqual(self.spans("## Test plan\n%s\n" % text, files=("src/a.py", path)), [path])
 
