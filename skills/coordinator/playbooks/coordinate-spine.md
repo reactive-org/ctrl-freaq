@@ -17,7 +17,7 @@ brief, its full `## Handoff` by message. Before reporting anything, read the new
    story's entry: `closed`, `stage`). A claim the facts contradict is said plainly, with both sides.
 2. If the stage stopped unfinished (its note says it waits on the operator, or no handoff and no
    GitHub change arrived), say where and that its session is still open; offer to re-start it only
-   if the operator says the session is gone.
+   if the operator says the session is gone. **A planner mid-review has not stopped:** its draft digest arrived, or its note says its plan review is still running, and that session has sent no `## Plan summary` or `## Handoff`. Unless its note reports a card, an error or an early stop, it counts as running on every turn: relay what it sent, say its review is running, skip §3's handoff check, and for that issue offer no start or close. While any planner is mid-review, neither offer nor run, for any issue, an archive (the host's takes every idle linked session, this one too) or a sync of the worktree it grounds in; other stories' steps that need neither carry on. Say once that if its session is gone the operator can say so here; then offer to re-start it.
 
 ## 3. Reconcile the relayed handoff
 
@@ -42,8 +42,8 @@ in the command, since a resolver's `evaluator #<PR>` names a PR:
   facts' reading first — GitHub is the authority. Never pick silently either way.
 - **No handoff arrived:** proceed on the facts, and say in one line that no handoff came back.
 
-Milestone updates the stage sent while it ran, and any announced choice in them, are relayed in one line each as they arrive; a summary it sends (a `## Plan summary`, a Polish digest, a `## Session
-summary`, a verdict and merge plan) is posted verbatim in this chat as it arrives. Show a resolver's latest `context: <share>% of auto-compact` beside the stage's status; the coordinator never ends, steers or messages a session on a resolver's `context:` figure — the resolver applies its own context rule.
+Milestone updates the stage sent while it ran, and any announced choice in them, are relayed in one line each as they arrive; a summary it sends (a planner's draft digest, a `## Plan summary`, a Polish digest, a `## Session
+summary`, a verdict and merge plan) is posted verbatim in this chat as it arrives. **A comment on a draft plan:** what the operator says here about a planner's draft digest, before that planner's `## Plan summary` or `## Handoff` arrives, goes at once to that planner session, word for word and marked as the operator's; answer none of it yourself, since the planner's answer comes back as a milestone update. After either, a change to the plan is a new planner start, never a message to the finished session, and never §4's step, which reads past planning once a plan is posted: once no stage runs for that issue, end the turn with the button for `/ctrl-freaq:planner #<N>` (a posted plan makes it a revise) in the folder §3 gives a planner start, in place of that issue's `next`; on the click (§5), the brief carries the change word for word as an operator decision. Show a resolver's latest `context: <share>% of auto-compact` beside the stage's status; the coordinator never ends, steers or messages a session on a resolver's `context:` figure — the resolver applies its own context rule.
 
 ## 4. Offer the next step, by `next.kind`
 

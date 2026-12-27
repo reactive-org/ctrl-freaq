@@ -212,9 +212,10 @@ epic sync run on the operator's click of the stage go-ahead that names them, a c
 announced step, and the cores' own safety cards (`BRANCH_IN_USE`; dirty, unpushed or diverged state;
 `cwd_inside_target`) still render (#113). The cores act immediately, so state derivation never calls
 them. Everything that waits on the operator is a card or a one-click button, never only running
-output, and each stage relays its human-readable summaries (planner and resolver `## Plan summary`,
+output, and each stage relays its human-readable summaries (the planner's draft digest, planner and resolver `## Plan summary`,
 the resolver's Polish digest, with finalisation's announcement in a milestone update when no card renders, and `## Session summary`, the evaluator's verdict and merge plan) into
-the coordinator's chat verbatim (#113). For an epic, every `epic.stories[]` entry carries its own
+the coordinator's chat verbatim (#113); the operator's comment there on a draft plan is forwarded word for word
+to the planner session (#304). For an epic, every `epic.stories[]` entry carries its own
 `stage` and `next` (#111) plus its concurrency gates (`set` and `start` / `build` / `merge` edges, with the
 reader's own result as `epic.concurrency`, read through `scripts/concurrency.py` from the epic plan's
 declaration); the epic sits at the `stories` stage,
@@ -1049,7 +1050,10 @@ now the same rule everything else follows rather than an exception.
   varies between callers, and the planner-only invitation plus the **read-only after the handoff**
   rule that keeps a posted plan reviewer-verified. Rendered by the **planner** (before its
   `## Handoff`, whenever the session posted or refreshed a plan) and by the **resolver** (at session
-  start, focused on the phase this run ships). It is never part of the `## Handoff` block.
+  start, focused on the phase this run ships). It is never part of the `## Handoff` block. It also defines the
+  planner's **draft digest** (#304, `## Draft plan summary — unreviewed, not posted`), printed as a plan's first
+  review pass starts, and the final summary's planner-only `**Since the draft:**`; the procedure — the snapshot,
+  comments settled before the post, the review pass a change owes — is `skills/planner/references/draft-digest.md`.
 - `follow-ups-section.md` — the `## Follow-ups` PR-body section: one `- Filed: <ref> — <title>` line per
   filed issue (one per group), ` · covers <ledger ids>` when the group files `## Polish` entries, and
   `- Note:` lines for procedural notes, whose issue mentions are never deferrals. Written by the

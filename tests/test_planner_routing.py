@@ -2011,6 +2011,7 @@ class PlanSummaryBlockTests(unittest.TestCase):
     def test_the_section_set_is_fixed_and_complete(self):
         for label in (
             "**Approach:**",
+            "**Since the draft:**",
             "**What changed:**",
             "**Architecture decisions:**",
             "**Seams & integration points:**",
@@ -2110,6 +2111,146 @@ class PlanSummaryBlockTests(unittest.TestCase):
         # The scope qualifier: with nothing posted, the operator still needs the exact text.
         self.assertIn('Show the **full body** only when the user said "don\'t post yet"', flat)
 
+
+
+class DraftDigestTests(unittest.TestCase):
+    """#304: the planner shows a labelled digest of the draft as its first review pass starts, settles the operator's
+    comments before the post, and says in the final summary what moved since. The block's shape is
+    `_shared/plan-summary.md`'s; the procedure is `references/draft-digest.md`'s, so the spine only points at it."""
+
+    REFERENCE = REFERENCES_DIR / "draft-digest.md"
+    HEADING = "## Draft plan summary — unreviewed, not posted"
+    NOTHING = "`Nothing of substance changed since the draft you saw.`"
+
+    @staticmethod
+    def _flat(text):
+        return " ".join(text.split())
+
+    def setUp(self):
+        self.summary_raw = (SHARED_DIR / "plan-summary.md").read_text(encoding="utf-8")
+        self.summary = self._flat(self.summary_raw)
+        self.reference_raw = self.REFERENCE.read_text(encoding="utf-8")
+        self.spine = self._flat((PLAYBOOKS_DIR / SPINE).read_text(encoding="utf-8"))
+        self.renderings = self._flat((REFERENCES_DIR / "handoff-renderings.md").read_text(encoding="utf-8"))
+
+    def _step(self, n):
+        """One `## §n` section of the reference, flattened."""
+        start = self.reference_raw.index("\n## §%d " % n)
+        end = self.reference_raw.find("\n## ", start + 1)
+        return self._flat(self.reference_raw[start:end if end != -1 else None])
+
+    def _digest_section(self):
+        start = self.summary_raw.index("\n## The draft digest (planner only)\n")
+        return self.summary_raw[start:self.summary_raw.index("\n## ", self.summary_raw.index("\n<closing line>\n"))]
+
+    def test_the_shared_contract_owns_the_labelled_block(self):
+        section = self._digest_section()
+        lines = section.splitlines()
+        self.assertIn(self.HEADING, lines)
+        self.assertIn("**Draft plan for #<N> — <title>.** The plan review is running on this draft now and can still "
+                      "change it. This version is not on the issue.", lines)
+        self.assertIn("**Full draft:** [<absolute path>](<absolute path>) — or ask here for any part of it.", lines)
+        flat = self._flat(section)
+        self.assertIn("`Ask a question or ask for a change while the review runs. With no reply, the plan posts once "
+                      "the review passes.`", flat)
+        self.assertIn("`With no reply, the review finishes and you confirm before anything posts.`", flat)
+        # A digest that promised an automatic post after "don't post yet" would be false.
+        self.assertIn('any route once they said "don\'t post yet"', flat)
+        self.assertIn("The full plan is never printed", flat)
+        self.assertIn("The invitation does not render here", flat)
+
+    def test_the_first_pass_is_dispatched_in_the_digest_message(self):
+        step = self._step(1)
+        self.assertIn("Print the digest and dispatch the first reviewer pass in the **same message**", step)
+        self.assertLess(step.index("**Snapshot.**"), step.index("**One message.**"))
+        self.assertIn("**In the background where the host can**", step)
+        self.assertIn("start neither the next pass nor S8 until the running pass's verdict is back", step)
+        self.assertIn("End any turn that leaves a pass running, this one or a later one, with one line saying the plan "
+                      "review is still running and nothing is posted yet", step)
+        s7 = self.spine[self.spine.index("## S7"):self.spine.index("## S8")]
+        self.assertIn("on a plan's first pass, show the operator the draft and dispatch the pass in one message "
+                      "([`../references/draft-digest.md`](../references/draft-digest.md) §1)", s7)
+
+    def test_the_snapshot_is_per_plan_and_never_rewritten(self):
+        step = self._step(1)
+        self.assertIn("`<facts.scratch>/plan-draft-<N>.md`, `<N>` the issue whose plan it is", step)
+        self.assertIn("once this session has taken it, **never rewrite the snapshot.**", step)
+        # The scratch dir is keyed on the issue, so a revise finds the previous session's snapshot there.
+        self.assertIn("Overwrite one an earlier session left there", step)
+
+    def test_shown_once_per_plan_and_for_each_composite_plan(self):
+        step = self._step(1)
+        self.assertIn("**Once per plan drafted**, at every rigor level: no digest on pass 2 or later", step)
+        self.assertIn("shows the epic's draft at the epic plan's first pass and the story's at the story plan's", step)
+        story = self._flat((PLAYBOOKS_DIR / "story-jit.md").read_text(encoding="utf-8"))
+        self.assertIn("each plan's draft is shown as its own review starts", story)
+
+    def test_comments_settle_before_the_first_write_with_no_card(self):
+        step = self._step(2)
+        self.assertIn("**Settle every operator message that arrived since the digest before S8's first "
+                      "`gh_persist.py` write**, and before a `Review notes` card or a revise confirm renders.", step)
+        self.assertIn("Never ask for comments, never wait for one, and add no card", step)
+        self.assertIn("**The cutoff is S8's first write.**", step)
+        self.assertIn("one from any other session is not", step)
+        s8 = self.spine[self.spine.index("## S8"):]
+        self.assertLess(s8.index("settle every operator comment on the draft** (draft-digest.md §2)"),
+                        s8.index("gh_persist.py comment"))
+        self.assertIn("auto-post — no confirmation gate", s8)
+
+    def test_plan_md_is_not_edited_under_a_running_pass(self):
+        self.assertIn("never touch that file while a pass is out", self._step(2))
+        self.assertIn("leave `plan.md` untouched while it runs", self.spine)
+
+    def test_an_operator_change_owes_a_pass_outside_the_cap(self):
+        step = self._step(3)
+        self.assertIn("**An operator's change of substance owes one review pass, outside the pass cap.**", step)
+        self.assertIn("a cap of one pass included", step)
+        self.assertIn("When in doubt, it is.", step)
+        self.assertIn("A **Fix manually** edit at the `Review notes` card posts as it does today", step)
+        self.assertIn("An operator's change of substance to the draft owes a pass of its own, outside the cap "
+                      "(draft-digest.md §3)", self.spine)
+        self.assertIn("its merited SUGGESTIONs applied without another pass", self.spine)
+
+    def test_since_the_draft_always_renders_after_a_shown_draft(self):
+        labels = [line.split(":**")[0] for line in self.summary_raw.splitlines() if line.startswith("**")]
+        self.assertEqual(labels[labels.index("**Approach") + 1], "**Since the draft")
+        self.assertIn("**Since the draft:** (planner only, when this session showed a draft)", self.summary)
+        self.assertIn(self.NOTHING, self.summary)
+        self.assertIn("always renders after a shown draft", self.summary)
+        self.assertIn("never in the resolver's summary, the draft digest or the revise confirm", self.summary)
+        step = self._step(4)
+        self.assertIn("`<facts.scratch>/plan-posted-<N>.md`, **before another plan is staged over it**", step)
+        s8 = self.spine[self.spine.index("## S8"):]
+        self.assertLess(s8.index("gh_persist.py comment"), s8.index("plan-posted-<N>.md"))
+        self.assertIn("`**Since the draft:**` renders on every shape that carries the block when this session showed "
+                      "a draft of a plan it posted", self.renderings)
+
+    def test_the_revise_confirm_is_unchanged(self):
+        text = self._flat((REFERENCES_DIR / "revise-reconciliation.md").read_text(encoding="utf-8"))
+        confirm = text[text.index("### What the confirm shows"):text.index("### HARD-path: Start fresh")]
+        for unchanged in ("1. **Classification**", "2. **`**What changed:**`**", "3. **DoD body edits**",
+                          "SOFT → **Apply** / **Cancel**; HARD → **Start fresh** / **Apply in place anyway** / "
+                          "**Cancel**"):
+            self.assertIn(unchanged, confirm)
+        self.assertIn("was a preview of an unreviewed draft: never carry it", confirm)
+        self.assertIn("recomputes the three blocks and renders the confirm again after the pass it owes", confirm)
+        self.assertIn("the final summary carries the confirm's, never the preview", self.summary)
+
+    def test_a_revise_with_no_confirm_computes_its_own_change_list(self):
+        # A story revise that reconciles no shipped phases shows the preview, renders no confirm and still posts.
+        self.assertIn("A revise with no confirm (`story-jit.md` when it reconciles no shipped phases) computes the "
+                      "block once for the final summary, the prior plan (`facts.plan.body_path`) against the posted "
+                      "plan, never reusing the preview", self.summary)
+        self.assertIn("`**What changed:**` renders whenever this session revised a plan that was already posted when it "
+                      "started", self.renderings)
+        self.assertNotIn("**revise — plan refreshed** shape only", self.renderings)
+
+    def test_an_exit_that_posts_nothing_carries_the_changes(self):
+        self.assertIn("**An exit that leaves a shown draft unposted**", self.renderings)
+        self.assertIn("says so in its `Why:`: that draft was not posted, and each change the operator had asked for on "
+                      "it", self.renderings)
+        # Keyed on the draft, not the session: a composite session can post the epic plan and not the story's.
+        self.assertIn("whose epic plan posted and whose story draft did not", self.renderings)
 
 
 class PolishReRouteTests(unittest.TestCase):

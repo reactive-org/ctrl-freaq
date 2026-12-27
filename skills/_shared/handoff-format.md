@@ -26,7 +26,7 @@ This file is the single source of truth for the schema, the omission rules, and 
 
 The block is always present on a clean exit. Lines are omitted (not blanked, not stubbed) when they don't apply.
 
-**The `## Plan summary` block is not part of this one.** Where a skill's own contract calls for the human-readable plan digest defined in [`plan-summary.md`](plan-summary.md), it is emitted as a separate block — the planner renders it immediately before `## Handoff`, the resolver at session start — and the schema above is unchanged by it: no new field, no reordering, and nothing from the summary inside the block.
+**The `## Plan summary` block is not part of this one.** Where a skill's own contract calls for the human-readable plan digest defined in [`plan-summary.md`](plan-summary.md), it is emitted as a separate block — the planner renders it immediately before `## Handoff`, the resolver at session start — and the schema above is unchanged by it: no new field, no reordering, and nothing from the summary inside the block. The planner's draft digest (`## Draft plan summary — unreviewed, not posted`), printed as its plan review starts, is outside it too.
 
 ## Omission rules
 

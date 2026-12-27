@@ -298,6 +298,8 @@ class ProgressUpdatesTests(unittest.TestCase):
                      "never only in an update", "**The closing output stands alone.**",
                      "A dispatched sub-agent writes none"):
             self.assertIn(rule, section)
+        # #304: the digest announces the review launch, so the launch gets no second update.
+        self.assertIn("the planner's draft digest as its plan review starts", section)
 
     def test_the_handoff_replaces_only_closing_narration(self):
         for skill in ("planner", "resolver"):

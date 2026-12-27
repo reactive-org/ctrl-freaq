@@ -260,6 +260,38 @@ class DesignRuleLanguageTests(unittest.TestCase):
                       "milestone update that carries finalisation's announcement line word for word, since no card "
                       "mirrors", flat)
         self.assertIn("posted verbatim in this chat as it arrives", self.spine)
+        # #304: the planner's draft digest reaches this chat as its review starts, and a comment on it goes back.
+        self.assertIn("the planner's draft digest (`## Draft plan summary — unreviewed, not posted`, heading included) "
+                      "in the same message that starts its plan review, then its `## Plan summary` once the plan is "
+                      "posted", flat)
+        self.assertIn("a comment on the draft plan that the coordinator forwards, marked as the operator's, is the "
+                      "operator's own", flat)
+        self.assertIn("send your answer back at once as a one-line milestone update", flat)
+        spine = " ".join(self.spine.split())
+        self.assertIn("a summary it sends (a planner's draft digest, a `## Plan summary`", spine)
+        self.assertIn("goes at once to that planner session, word for word and marked as the operator's; answer none "
+                      "of it yourself", spine)
+        # A planner that posts nothing sends no summary, so its handoff closes the window too.
+        self.assertIn("before that planner's `## Plan summary` or `## Handoff` arrives", spine)
+        self.assertIn("never a message to the finished session", spine)
+        # §4 offers prep's `next`, which reads past planning once a plan is posted: it can never offer the revise.
+        self.assertNotIn("a new planner start (§4)", spine)
+        self.assertIn("never §4's step, which reads past planning once a plan is posted", spine)
+        self.assertIn("once no stage runs for that issue, end the turn with the button for `/ctrl-freaq:planner #<N>`",
+                      spine)
+        self.assertIn("in the folder §3 gives a planner start, in place of that issue's `next`", spine)
+        self.assertIn("the brief carries the change word for word as an operator decision", spine)
+        # With its review in the background a healthy planner ends its turn, so that end is not the stage's end.
+        self.assertIn("**A planner mid-review has not stopped:** its draft digest arrived, or its note says its plan "
+                      "review is still running, and that session has sent no `## Plan summary` or `## Handoff`.", spine)
+        self.assertIn("Unless its note reports a card, an error or an early stop, it counts as running on every turn",
+                      spine)
+        self.assertIn("for that issue offer no start or close", spine)
+        # The host archives every finished linked session, and stories share the epic worktree: both holds are run-wide.
+        self.assertIn("neither offer nor run, for any issue, an archive", spine)
+        self.assertIn("or a sync of the worktree it grounds in", spine)
+        self.assertIn("other stories' steps that need neither carry on", spine)
+        self.assertIn("if its session is gone the operator can say so here; then offer to re-start it", spine)
         self.assertIn("${CLAUDE_PLUGIN_ROOT}/skills/_shared/asking-the-user.md", self.router)
 
 
