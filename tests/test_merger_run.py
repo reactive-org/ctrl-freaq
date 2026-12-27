@@ -263,7 +263,7 @@ class QueueTests(MergerRunCase):
         first, second = self.open_pr(1), self.open_pr(2)
         self.approve(first, "2026-12-20T10:00:00Z")
         self.approve(second, "2026-12-20T11:00:00Z")
-        self.prep()
+        self.assertEqual([row["state"] for row in self.prep()["forecast"]["in_order"]], ["clean", "clean"])
         self.assertRoutes(self.route("check", first), "route", "merge")
         self.merge(first)
         self.assertRoutes(self.route("check", second), "update")
@@ -321,6 +321,47 @@ class QueueTests(MergerRunCase):
         self.assertEqual(refused["decision"]["context"]["pr"], 1)
         self.assertTrue(self.route("release", None)["released"])
         self.prep()
+
+
+class ForecastTests(MergerRunCase):
+    """A run ends as its forecast said (#291)."""
+
+    def take(self, pr):
+        """Bring the PR through its turn; whether it merged."""
+        answer = self.route("check", pr)
+        if answer["step"] == "update":
+            answer = self.route("update", pr)
+            if answer["result"] == "pushed":
+                answer = self.route("check", pr, "--after-push", answer["after"], "--expect-ci")
+        if answer["outcome"] == "merge":
+            self.merge(pr)
+            return "clean"
+        self.assertRoutes(answer, "route", "eject", ["conflict"])
+        return "conflict"
+
+    def queue(self):
+        """The PR approved first conflicts with both others, which do not conflict with each other."""
+        files = {1: {"shared.txt": "one\nmine\nthree\n", "wide.txt": "mine\n"}, 2: {"shared.txt": "one\nyours\nthree\n"},
+                 3: {"wide.txt": "yours\n"}}
+        self.push_to_main({"wide.txt": "wide\n"})
+        for number in (1, 2, 3):
+            self.approve(self.open_pr(number, files[number]), "2026-12-20T1%d:00:00Z" % number)
+        return self.prep()["forecast"]
+
+    def assertRunsAs(self, rows):
+        self.assertEqual([(row["number"], self.take(self.prs[row["number"]])) for row in rows],
+                         [(row["number"], row["state"]) for row in rows])
+
+    def test_the_suggested_order_merges_the_two_the_first_would_have_held(self):
+        suggested = self.queue()["suggested"]
+        self.assertEqual((suggested["order"], suggested["merges"]), ([2, 3, 1], 2))
+        self.assertEqual([row["number"] for row in suggested["in_order"]], suggested["order"])
+        self.assertRunsAs(suggested["in_order"])
+
+    def test_the_queues_own_order_merges_one(self):
+        forecast = self.queue()
+        self.assertEqual(([row["number"] for row in forecast["in_order"]], forecast["merges"]), ([1, 2, 3], 1))
+        self.assertRunsAs(forecast["in_order"])
 
 
 class EpicTests(MergerRunCase):
@@ -430,6 +471,28 @@ class EpicTests(MergerRunCase):
         self.assertRoutes(self.route("check", self.second), "pass-over", None, ["waits-on"])
         self.assertRoutes(self.route("check", self.second, "--accept-waits-on", "103"), "pass-over", None, ["waits-on"])
         self.assertRoutes(self.route("check", self.second, "--accept-waits-on", "101,103"), "route", "merge")
+
+    def test_a_story_behind_one_that_conflicts_is_predicted_to_wait_and_does(self):
+        git(["fetch", "-q", "origin"], self.root)
+        git(["checkout", "-q", "--detach", "origin/" + self.epic.branch], self.root)
+        self.commit(self.root, {"file1.txt": "theirs\n"})
+        git(["push", "-q", "origin", "HEAD:refs/heads/" + self.epic.branch], self.root)
+        git(["checkout", "-q", "main"], self.root)
+        rows = self.prep("--target", self.epic.branch)["forecast"]["in_order"]
+        self.assertEqual([(row["number"], row["state"], row["with"]) for row in rows], [(1, "conflict", []), (2, "waiting", [1])])
+        self.assertRoutes(self.route("check", self.first), "update")
+        self.assertRoutes(self.route("update", self.first), "route", "eject", ["conflict"])
+        answer = self.route("check", self.second)
+        self.assertRoutes(answer, "pass-over", None, ["waits-on"])
+        self.assertEqual(answer["record"]["comment_id"], 2000)
+        self.route("release", None)
+        # Named alone it jumps the story, and that wait never holds it.
+        self.assertEqual([row["state"] for row in self.prep("2")["forecast"]["in_order"]], ["clean"])
+        self.assertRoutes(self.route("check", self.second, "--accept-waits-on", "101"), "update")
+        answer = self.route("update", self.second)
+        self.assertRoutes(self.route("check", self.second, "--after-push", answer["after"], "--expect-ci",
+                                     "--accept-waits-on", "101"), "route", "merge")
+        self.merge(self.second)
 
     def test_an_open_blocker_of_the_story_leaves(self):
         self.prep("--target", self.epic.branch)

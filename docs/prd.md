@@ -772,7 +772,12 @@ merges anything.
   then lists every open PR whose counted verdict record (`<!-- evaluator-verdict:v1 -->`, §7) approves it for that branch: earliest
   approval first, or exactly the PRs the operator names, in that order. Into an epic branch a story also waits for every
   story the epic plan puts before it, which outranks the approval time; a story whose predecessor will not merge in the
-  run is passed over. A PR the operator names may merge ahead of such a story once the card has named it. One consent card shows the order, the PRs it
+  run is passed over. A PR the operator names may merge ahead of such a story once the card has named it. Before anything merges the prep also predicts
+  text conflicts, each PR's with the target and then with the PRs merged ahead of it, without touching a checkout (#291).
+  It then tries one or two other orders, not every one, and suggests one that is predicted to merge more PRs, never putting a story ahead of one it waits
+  for and never when the operator named the PRs. The card shows both orders with their predictions, and the suggested one
+  applies only on the operator's answer; the queue's own order, earliest approval first, stays the default. The prediction
+  is advice: every merge is still decided by the checks below. One consent card shows the order, the PRs it
   will pass over and any approval that recorded no issue or plan, before anything merges; no card follows for a
   standard or a story PR. Then, one PR at a time, `scripts/merge_route.py` answers the next step and the session runs it:
   bring a moved base into the PR's branch in its own worktree, wait for CI on the combined head (or run the repo's

@@ -16,6 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import carry_forward  # noqa: E402
+import merge_forecast  # noqa: E402
 import merge_route  # noqa: E402
 import prep_merger  # noqa: E402
 from pipelib import decisions  # noqa: E402
@@ -33,7 +34,7 @@ ENTRY_PROMPT = SKILL_DIR / "references" / "delivery-entry-prompt.md"
 FILES = (ROUTER, FLOW, LEAVING, PASSED_OVER, POST_MERGE, LOCAL_GATE, STORY, ENTRY_PROMPT)
 
 # A new tool with no v1 counterpart: a growth ceiling only (prd §10's bar is a pipeline-stage bar).
-LOADED_SET_CEILING = 280
+LOADED_SET_CEILING = 308
 
 
 def _read(path):
@@ -303,9 +304,50 @@ class UpFrontCardTests(unittest.TestCase):
     def setUp(self):
         self.card = _section(_flat(FLOW), "## 2. The up-front card", "## 3. Each PR")
 
-    def test_one_card_with_its_two_answers(self):
-        self.assertIn('`header: "Merge queue"`: **Merge in this order** / **Cancel**', self.card)
+    def test_one_card_with_the_answers_its_forecast_gives(self):
+        self.assertIn('`header: "Merge queue"`', self.card)
+        self.assertIn("- **False** → **Merge in this order** / **Cancel**.", self.card)
+        self.assertIn("- **True** → **Use the suggested order** / **Keep the queue's order** / **Cancel**. Recommend the "
+                      "first, for this reason: `forecast.suggested.merges` PRs are predicted to merge in it and "
+                      "`forecast.merges` in the queue's.", self.card)
         self.assertIn("nothing more is asked for any of them but an epic-integration PR", self.card)
+        for said in ("how many PRs the run will try to merge into which branch",
+                     "When `forecast.merges` is fewer, it also says how many are predicted to merge.",
+                     "beside any count, say how many PRs of that order could not be predicted",
+                     "when every row is `unread`, give no count and say that no prediction could be made"):
+            self.assertIn(said, self.card)
+
+    def test_every_predicted_state_says_what_its_line_adds(self):
+        table = _section(_read(FLOW), "**What is predicted for a PR**", "Close the block with one line")
+        self.assertEqual(_table_keys(table) - {"state"}, set(merge_forecast.FORECAST_STATES))
+        (conflict,) = [line for line in table.splitlines() if line.startswith("| `conflict` |")]
+        self.assertIn("With `with` empty: it conflicts with `<target>` itself when its `forecast.against_target` row is "
+                      "`conflict` too, else with the PRs merged ahead of it.", conflict)
+        (waiting,) = [line for line in table.splitlines() if line.startswith("| `waiting` |")]
+        self.assertIn("unless they do, it is passed over with its approval kept", waiting)
+        self.assertIn("the forecast covers text conflicts only, and CI and the live checks still decide each merge",
+                      self.card)
+
+    def test_every_reason_nothing_is_suggested_is_said_or_needs_no_saying(self):
+        said = re.search(r"When `forecast\.suggested\.reason` is (.*?), one more says", self.card).group(1)
+        silent = re.search(r"or too many PRs are queued to compare\. (.*?) need no line", self.card).group(1)
+        names = [set(re.findall(r"`([a-z-]+)`", text)) for text in (said, silent)]
+        self.assertEqual(names, [{"unread", "too-many"}, {"named", "no-better-order"}])
+        self.assertEqual(names[0] | names[1], set(merge_forecast.NO_SUGGESTION))
+
+    def test_the_suggested_order_runs_only_on_its_own_answer(self):
+        self.assertIn("**Use the suggested order** → §3, in `forecast.suggested.order`. **Merge in this order** or **Keep "
+                      "the queue's order** → §3, in the queue's order.", self.card)
+        each = _section(_flat(FLOW), "## 3. Each PR, in the chosen order", "## 4. The merge")
+        self.assertIn("in the order the card's answer chose (with no card, the queue's)", each)
+        self.assertIn("The forecast is not read again: `check` alone judges each PR", each)
+        self.assertIn("never reorder the queue, with one exception: `forecast.suggested.order`, when the operator picks it "
+                      "on the up-front card.", _flat(ROUTER))
+        self.assertEqual(sum(_read(path).count("forecast.suggested.order") for path in FILES), 2)
+
+    def test_a_prediction_that_could_not_be_made_reaches_the_summary(self):
+        self.assertIn("`CONFLICT_FORECAST_UNREAD`", _section(_flat(FLOW), "- **Not checked** —", "- **Next** —"))
+        self.assertNotIn("merge_forecast", _read(REPO_ROOT / "scripts" / "merge_route.py"))
 
     def test_a_jumped_story_is_named_and_only_what_the_card_named_is_accepted(self):
         self.assertIn("each `waits_on` entry of a runnable entry whose `ahead` is false adds to its line", self.card)
