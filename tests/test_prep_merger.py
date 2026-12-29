@@ -205,6 +205,57 @@ class EpicQueueTests(MergerSandbox):
         self.assertIn("epic #9", facts["notices"][0])
 
 
+class ForecastTests(MergerSandbox):
+    """The `forecast` fact in the prep (#291). What it predicts is tests/test_merge_forecast.py."""
+
+    def rows(self, facts, view):
+        return [(row["number"], row["state"]) for row in facts["forecast"][view]]
+
+    def break_origin(self):
+        git(["remote", "set-url", "origin", str(self.tmp / "gone")], self.root)
+
+    def test_an_empty_queue_fetches_nothing(self):
+        self.break_origin()  # any fetch would be a notice
+        facts = self.prep()
+        self.assertEqual((facts["forecast"]["target_tip"], facts["forecast"]["against_target"],
+                          facts["forecast"]["in_order"], facts["notices"]), (None, [], [], []))
+
+    def test_a_default_and_a_named_queue_are_both_predicted(self):
+        self.approve(self.open_pr(1, {"shared.txt": "one\nmine\nthree\n"}), T2)
+        self.approve(self.open_pr(2, {"shared.txt": "one\nyours\nthree\n"}), T1)
+        facts = self.prep()
+        self.assertEqual(facts["forecast"]["target_tip"], self.remote("main"))
+        self.assertEqual(self.rows(facts, "in_order"), [(2, "clean"), (1, "conflict")])
+        self.assertEqual(facts["forecast"]["suggested"]["reason"], "no-better-order")
+        self.write(self.worktree(self.prs[2]), {"dirty.txt": "x\n"})
+        # A re-read under the lock predicts again, for the queue as it now is.
+        facts = self.prep("--token", self.token)
+        self.assertEqual(self.rows(facts, "against_target"), [(2, "clean"), (1, "clean")])
+        self.assertEqual(self.rows(facts, "in_order"), [(1, "clean")])
+        facts = self.prep("1", "--token", self.token)
+        self.assertEqual((self.rows(facts, "in_order"), facts["forecast"]["suggested"]["reason"]), ([(1, "clean")], "named"))
+
+    def test_a_story_behind_a_passed_over_one_is_predicted_only_once_named(self):
+        self.open_epic()
+        self.epic.plans = [epic_plan([101, 102], (102, 101, "merge order", "merge"))]
+        for number in (1, 2):
+            self.approve(self.open_story(number), T1)
+        self.write(self.worktree(self.prs[1]), {"dirty.txt": "x\n"})
+        facts = self.prep("--target", self.epic.branch)
+        self.assertEqual((self.rows(facts, "against_target"), self.rows(facts, "in_order")),
+                         ([(1, "clean"), (2, "clean")], []))
+        self.assertEqual(self.rows(self.prep("2", "--token", self.token), "in_order"), [(2, "clean")])
+
+    def test_a_failed_prediction_keeps_the_queue_and_the_lock(self):
+        self.approve(self.open_pr(1), T1)
+        self.break_origin()
+        facts = self.prep()
+        self.assertEqual([entry["runnable"] for entry in facts["queue"]], [True])
+        self.assertEqual(self.rows(facts, "in_order"), [(1, "unread")])
+        self.assertEqual(facts["notices"], ["CONFLICT_FORECAST_UNREAD: the tip of main"])
+        self.assertTrue(merger_lock.lock_path(REPO, "main", self.locks).exists())
+
+
 class LockTests(MergerSandbox):
     def setUp(self):
         super().setUp()
