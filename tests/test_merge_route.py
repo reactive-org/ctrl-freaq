@@ -8,6 +8,7 @@ import re
 import sys
 import tempfile
 import unittest
+import urllib.parse
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -201,7 +202,7 @@ class RouteTableTests(unittest.TestCase):
     def test_a_failed_re_check_says_which_comparison_failed_and_where(self):
         said = merge_route._recheck_detail({"moved": ["a.py", "b.py"], "tests": ["t.py"], "plan": False})
         self.assertIn("a.py, b.py", said)
-        self.assertIn("tests: t.py", said)
+        self.assertIn("its test plan names: t.py", said)
         self.assertIn("no plan that could be read", said)
         self.assertEqual(merge_route._recheck_detail(FAILED), "this PR's own change is not the one approved in a.py")
 
@@ -989,13 +990,21 @@ class NarrowRecheckTests(MergerSandbox):
 
     def recheck(self, touched, *plans, story=False):
         """The re-check once the target changed ``touched``, with one closing issue per plan (``None``: it has none)."""
-        self.push_to_main({"src/a.py": self.text(), "tests/a_test.py": self.text()})
+        return self.judge(self.updated(touched), *plans, story=story)
+
+    def updated(self, *touched):
+        """``(worktree, approved head)`` of PR 1 once the target changed ``touched`` and the PR took that in."""
+        self.push_to_main({"src/a.py": self.text(), "tests/a_test.py": self.text(), "tests/other_test.py": self.text()})
         pr = self.open_pr(1, {"src/a.py": self.text(l1="mine"), "tests/a_test.py": self.text(l1="mine")})
         approved = self.remote(pr.branch)
-        self.push_to_main({touched: self.text(l20="theirs")})
+        self.push_to_main({path: self.text(l20="theirs") for path in touched})
         worktree = self.worktree(pr)
         git(["fetch", "-q", "origin"], worktree)
         git(["merge", "-q", "--no-ff", "--no-edit", "origin/main"], worktree)
+        return worktree, approved
+
+    def judge(self, updated, *plans, story=False):
+        worktree, approved = updated
         facts = {"workspace": {"path": str(worktree)}, "pr": {"baseRefName": "main", "closingIssuesReferences": []},
                  "merge_guard": {"gated_head": git(["rev-parse", "HEAD"], worktree)}, "plans": {},
                  "review_issue": 0}
@@ -1027,9 +1036,39 @@ class NarrowRecheckTests(MergerSandbox):
         other = "## Test plan\n- `tests/other_test.py`\n"
         self.assertFalse(self.recheck("tests/a_test.py", other, "## Test plan\n- `tests/a_test.py`\n")["passed"])
 
+    # #300's Definition of done, items 1 to 4: how a plan names the PR's test, or a folder of it.
+    FORMS = {"no backticks": "- Unit, tests/a_test.py: it works", "in a command": "- `pytest tests/a_test.py -q`",
+             "a #name suffix": "- `tests/a_test.py#test_x`", "a folder without its slash": "- `tests`"}
+
+    def test_a_target_change_to_a_test_named_in_any_form_fails(self):
+        updated = self.updated("tests/a_test.py")
+        for name, line in self.FORMS.items():
+            with self.subTest(name):
+                self.assertEqual(self.judge(updated, "## Test plan\n%s\n" % line), {
+                    "passed": False, "touched": ["tests/a_test.py"], "moved": [], "tests": ["tests/a_test.py"],
+                    "plan": True})
+
+    def test_those_forms_pass_when_the_target_changed_no_test(self):
+        updated = self.updated("src/a.py")
+        for name, line in self.FORMS.items():
+            with self.subTest(name):
+                self.assertEqual(self.judge(updated, "## Test plan\n%s\n" % line), {
+                    "passed": True, "touched": ["src/a.py"], "moved": [], "tests": [], "plan": True})
+
+    def test_a_named_test_the_pr_did_not_change_may_change(self):
+        # Decided on 2026-12-24: only the PR's own tests count.
+        plan = "## Test plan\n- `tests/a_test.py`\n- `tests/other_test.py`, unedited\n"
+        self.assertEqual(self.judge(self.updated("src/a.py", "tests/other_test.py"), plan), {
+            "passed": True, "touched": ["src/a.py"], "moved": [], "tests": [], "plan": True})
+
     def test_no_readable_plan_fails(self):
         self.assertEqual(self.recheck("src/a.py", None), {
             "passed": False, "touched": ["src/a.py"], "moved": [], "tests": [], "plan": False})
+
+
+def shell_escaped(path):
+    """``path`` with a backslash before each character a shell would split at or expand."""
+    return re.sub(r"([\s,\[\]])", r"\\\1", path)
 
 
 class PlannedTestsTests(unittest.TestCase):
@@ -1037,7 +1076,7 @@ class PlannedTestsTests(unittest.TestCase):
 
     READ = "## Test plan\n- `tests/a_test.py`\n"
 
-    def spans(self, *plans):
+    def spans(self, *plans, files=("src/a.py", "tests/a_test.py")):
         """``_planned_tests`` over one closing issue per plan: its text, ``None`` for no plan, or a facts entry."""
         with tempfile.TemporaryDirectory() as tmp:
             facts = {"pr": {"closingIssuesReferences": []}, "plans": {}, "review_issue": None}
@@ -1048,7 +1087,7 @@ class PlannedTestsTests(unittest.TestCase):
                     path.write_text(plan or "", encoding="utf-8")
                     plan = {"present": plan is not None, "body_path": str(path)}
                 facts["plans"][str(number)] = plan
-            return merge_route._planned_tests(facts, ["src/a.py", "tests/a_test.py"])
+            return merge_route._planned_tests(facts, list(files))
 
     def test_every_plan_that_was_read_counts(self):
         self.assertEqual(self.spans(self.READ), ["tests/a_test.py"])
@@ -1087,8 +1126,122 @@ class PlannedTestsTests(unittest.TestCase):
 
     def test_a_test_plan_is_read_to_its_end_and_no_further(self):
         fenced = self.READ + "```\n## not a heading\n```\n- `tests/b_test.py`\n## Risks\n- `c.py`\n"
-        self.assertEqual(self.spans(fenced), ["tests/a_test.py", "tests/b_test.py"])
+        self.assertEqual(self.spans(fenced, files=("c.py", "src/a.py", "tests/a_test.py", "tests/b_test.py")),
+                         ["tests/a_test.py", "tests/b_test.py"])
         self.assertIsNone(self.spans("## Test plan\n%s\n\n_Authored by `x`._\n" % plan_parts.stub_line("build")))
+
+    TEST = "tests/unit/test_a.py"
+
+    def named(self, text, *more):
+        """What a plan whose test plan is ``text`` names of a PR that changes ``src/a.py``, ``TEST`` and ``more``."""
+        return self.spans("## Test plan\n%s\n" % text, files=("src/a.py", self.TEST) + more)
+
+    def test_a_test_counts_however_the_plan_names_it(self):
+        for text in (
+                # A path, a folder and a test id: in prose, in a command, in a fenced block.
+                "- Unit, tests/unit/test_a.py works", "- all of tests/unit/ stays green", "- tests/unit/test_a.py::test_x",
+                "- `pytest tests/unit/test_a.py -q`", "- `pytest tests/unit/ -q`", "- `pytest tests/unit/test_a.py::test_x`",
+                "```\npytest tests/unit/test_a.py\n```", "```\npytest tests/unit/\n```",
+                "```\npytest tests/unit/test_a.py::T::test_x\n```",
+                # A suffix, a missing slash, a leading `./`, more in front.
+                "- `tests/unit/test_a.py#test_x`", "- tests/unit/test_a.py#test_x", "- `tests/unit`", "- tests/unit",
+                "- `./tests/unit/test_a.py`", "- run ./tests/unit", "- `/home/me/repo/tests/unit/test_a.py`",
+                "- `/home/me/repo/tests/unit`", "- `../tests/unit/test_a.py`", "- tests/unit/test_a.py:12",
+                "- `cd tests && pytest unit/test_a.py`", "- tests/unit/test_a.py/CaseTests/test_x",
+                # Links: by the text, by the target, by reference, to GitHub.
+                "- [the test](tests/unit/test_a.py)", "- [tests/unit/test_a.py](https://x.test/1)",
+                "- [`tests/unit/test_a.py`](https://x.test/1)", "- [tests/unit/test_a.py][1]", "- [t][1]\n\n[1]: tests/unit/test_a.py",
+                "- [t](https://github.com/o/r/blob/main/tests/unit/test_a.py)",
+                "- [t](https://github.com/o/r/blob/main/tests/unit/test_a.py?plain=1#L3)",
+                # Patterns and bare names outside backticks, or inside a longer command.
+                "- tests/unit/test_*.py", "- tests/**/test_a.py", "- `pytest tests/**/test_a.py`", "- tests/unit/**/test_a.py",
+                "- tests/**", "- /repo/tests/unit/test_*.py", "- tests/unit/test_{a,b}.py", "- tests/unit/test_{a,{b,c}}.py",
+                "- tests/unit/test_<name>.py", "- tests/unit/test_[ab].py", "- tests/unit/test_?.py", "- test_*.py",
+                "- `pytest -k test_*.py`", "- test_a.py", "- `pytest test_a.py`", "- the tests stay green", "- `tests`",
+                # A dotted id, and a parent of one.
+                "- `python3 -m unittest tests.unit.test_a.CaseTests.test_x`", "- tests.unit.test_a", "- `tests.unit`",
+                # What Markdown, prose and a shell put around a name.
+                "- **tests/unit/test_a.py**", "- *tests/unit/test_a.py*.", "- _tests/unit/test_a.py_.", "- **tests/unit**.",
+                '- "tests/unit/test_a.py"', "- (tests/unit/test_a.py)", "- tests/unit/test_a.py, then", "- tests/unit/test_a.py.",
+                "- Unit:tests/unit/test_a.py", "- tests/unit/test\\_a.py", '- `["pytest", "tests/unit/test_a.py"]`',
+                "- `[ -f tests/unit/test_a.py ]`", "- {tests/unit/test_a.py}", "- [tests/unit/test_a.py", "- tests/unit/test_a.py]",
+                "- then → tests/unit/test_a.py…", "- pytest tests/unit/test_a.py\\\n  -q", "- `--path=tests/unit/test_a.py`",
+                # Any other mark, script or ellipsis that touches a path, a folder or a file name.
+                "- tests/unit/test_a.py--the new case", "- ~~tests/unit/test_a.py~~", "- ~~tests/unit~~", "- test_a.py--new",
+                "- tests/unit/test_a.py+tests/unit/test_b.py", "- tests/unit/test_a.py@main", "- !tests/unit",
+                "- tests/unit/test_a.py-based", "- tests/unit- slow", "- 运行tests/unit/test_a.py。", "- （tests/unit）",
+                "- tests/.../test_a.py", "- `go test ./tests/unit/...`",
+                # Alternatives in round brackets, and names joined by a slash.
+                "- tests/unit/test_(a|b).py", "- tests/(unit|slow)/test_a.py", "- test_b.py/test_a.py", "- test_a.py/test_b.py",
+                "- unit/test_a.py/test_b.py", "- test_a.py/CaseTests",
+                # A shell variable, and a folder above.
+                "- `pytest $TESTS/test_a.py`", "- `pytest $TESTS/unit -q`", "- $ROOT/tests", "- tests/unit/test_$X.py",
+                "- $TESTS/test_{a,b}.py", "- $env:TESTS/test_a.py", "- `cd tests/slow && pytest ../unit/test_a.py`",
+                "- `cd tests/slow && pytest ../unit`", "- ../../unit/", "- tests/slow/../unit/test_a.py", "- tests/slow/../unit",
+                "- tests/unit/slow/..", "- [t](../unit/test_a.py)", "- **../unit/test_a.py**", "- $TESTS/../unit",
+                "- ${TESTS}/../unit/test_a.py",
+                # A backtick span that only starts with a name the check refuses alone.
+                "- `test_a.py -q`", "- `tests/unit/test_*.py -q`",
+                # A wildcard for the extension, and a group that holds a space.
+                "- `pytest test_a.*`", "- test_a.{py,pyi}", "- `tests/unit/test_<test name>.py`", "- `tests/unit/test_{a, b}.py`",
+                "- pytest tests/unit/test_{a, b}.py", "- `test_(a | b).py`",
+                # A dotted id from a folder below the root, a path with no extension, and Windows separators.
+                "- `python3 -m unittest test_a.CaseTests`", "- unit.test_a.CaseTests.test_x", "- unit.test_a", "- tests/unit/test_a",
+                "- `pytest unit/test_a`", "- /repo/tests/unit/test_a", "- tests\\unit\\test_a.py", "- `tests\\unit\\`"):
+            with self.subTest(text):
+                self.assertEqual(self.named(text), [self.TEST])
+
+    def test_a_name_written_with_character_references_counts(self):
+        for text in ("- tests/unit/test&#95;a.py", "- `tests/unit/test&#95;a.py`", "- tests/unit/test&#x5F;a.py",
+                     "- tests/unit/test&lowbar;a.py", "- tests.unit.test&#95;a", "- tests/unit/test_&lt;name&gt;.py",
+                     "- tests/unit/test_&#42;.py", "- tests/unit/test_&#123;a,b&#125;.py",
+                     "| Unit | tests/unit/test_(a&#124;b).py |"):
+            with self.subTest(text):  # not beside `src/a.py`: the text as written still holds the word `a.py`
+                self.assertEqual(self.spans("## Test plan\n%s\n" % text, files=("src/b.py", self.TEST)), [self.TEST])
+
+    def test_what_only_looks_like_the_tests_name_is_not_it(self):
+        self.assertEqual(self.named("- tests/unit/test_a.py"), [self.TEST])
+        for text in ("- tests/unit/test_a.pyi", "- tests/unit/test_ab.py", "- tests/unit_slow/", "- tests/integration",
+                     "- tests/unit/test_b.py", "- tests/slow/test_a.py", "- latests/unit/test_a.py",
+                     "- latest_a.py", "- the unit cases", "- `unit`",
+                     "- facts.unit.test_a", "- `tests.integration`", "- n/a", "- https://example.test/unit/page", "- F<m>",
+                     "- an id `F<m>`", "- <owner>/<repo>", "- /repo/tests", "- **bold** and ____", "- By hand.",
+                     "- tests/unit/test&#95;b.py", "- &lt;owner&gt;/&lt;repo&gt;", "- F&lt;m&gt;",
+                     "- la&#116;ests/unit/test_a.py", "- $TESTS/test_b.py", "- $TESTS/slow", "- $TESTS", "- $unit",
+                     "- $TESTS/unit_slow", "- ../slow/test_a.py", "- ../unit/test_b.py", "- tests/unit/../slow/test_a.py",
+                     "- /repo/x/../tests", "- ..", "- tests/slow/...", "- ./tests/slow/...",
+                     "- test_a", "- `pytest test_a*`", "- test_ab.CaseTests", "- slow.test_a", "- unit.test_ab", "- tests/unit/test_ab",
+                     "- tests/slow/test_a", "- call(a, b) and list[0]"):
+            with self.subTest(text):
+                self.assertEqual(self.named(text), [])
+
+    def test_only_the_files_a_plan_names_are_answered(self):
+        self.assertEqual(self.named("- tests/unit/test_a.py", "docs/b.md", "tests/unit/test_c.py"), [self.TEST])
+        self.assertEqual(self.named("- tests/unit", "docs/b.md", "tests/unit/test_c.py"), [self.TEST, "tests/unit/test_c.py"])
+        self.assertEqual(self.named("- the src folder"), ["src/a.py"])  # the plan names it, though it is no test
+
+    def test_a_group_that_holds_whole_paths_names_each(self):
+        text = "## Test plan\n- `pytest {tests/unit/test_a,tests/slow/test_b}.py`\n"
+        self.assertEqual(self.spans(text, files=("src/a.rb", self.TEST)), [self.TEST])
+
+    def test_a_folder_in_windows_form_keeps_its_underscores(self):
+        self.assertEqual(self.named("- `tests\\__snap__\\`", "tests/__snap__/a.snap"), ["tests/__snap__/a.snap"])
+
+    def test_a_file_with_no_name_before_its_extension_is_not_its_folder(self):
+        self.assertEqual(self.named("- tests/slow/test_a.py", "tests/.env"), [])
+
+    def test_a_folder_whose_name_is_underscored_keeps_it(self):
+        for text in ("- __tests__ stay green", "- `__tests__`", "- **__tests__**.", "- ___tests___"):
+            with self.subTest(text):
+                self.assertEqual(self.named(text, "__tests__/b.js"), ["__tests__/b.js"] + [self.TEST])
+
+    def test_a_path_a_word_cannot_hold_counts_when_written_whole(self):
+        for path in ("tests/my case.py", "app/[id]/page.test.ts", "tests/a,b.py", "tests/a&notes.py"):
+            for text in ("- Unit, %s works" % path, "- `pytest '%s' -q`" % path, "- `pytest %s`" % shell_escaped(path),
+                         "- [t](%s)" % urllib.parse.quote(path),
+                         "- Unit, %s works" % re.sub(r"[\s,&\[\]]", lambda char: "&#%d;" % ord(char[0]), path)):
+                with self.subTest(text):
+                    self.assertEqual(self.spans("## Test plan\n%s\n" % text, files=("src/a.py", path)), [path])
 
 
 class MovedSiteTests(MergerSandbox):
