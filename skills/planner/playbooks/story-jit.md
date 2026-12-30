@@ -28,7 +28,8 @@ this route supplies:
   `facts.story.epic_plan.present` is false, the open parent epic has no plan yet. The story's S1 `Design` card ([`design-detour.md`](../references/design-detour.md) §3) comes first: accepting ends the session with no epic plan authored; declining goes on to the bootstrap. Author the epic plan
   first (the `epic.md` mechanics, run inline against `facts.story` — grounding stays at `main`, the
   bootstrap ref, since no epic branch exists yet), then continue in this same session to the story plan
-  against it. This is a **composite epic+story session**; the emitted handoff is the story's (see below).
+  against it. This is a **composite epic+story session**: each plan's draft is shown as its own review starts
+  ([`draft-digest.md`](../references/draft-digest.md) §1); the emitted handoff is the story's (see below).
 - **Carry the operator's answers down.** Every `[user decision <date>]` the epic plan's
   `## Architecture decisions` labels `(#<this story>)` goes into this plan's `## Architecture decisions`
   verbatim, with its date — the operator already answered it (`plan-schema.md`, "Altitude").

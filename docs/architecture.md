@@ -876,6 +876,16 @@ cap) only when a change touches its inputs (#88). The plan reviewer's pass cap i
 `steps.plan_review_passes` (#198): 3 at `full`, 2 at `medium`, and at `light` one pass that reports
 blockers only.
 
+**The operator reads the draft while the plan review runs (#304).** The review took minutes with nothing on
+screen, and the operator first saw the plan once it was posted, when a change already meant a revise run. The
+planner now prints a labelled digest of the draft in the message that dispatches the first pass, so reading it
+costs no time and gates nothing. It snapshots the draft first (`plan-draft-<N>.md`), because later passes
+restage `plan.md`, and both the digest's link and the final summary's `**Since the draft:**` need the text the
+operator saw. A change of substance the operator asks for owes a review pass outside the cap: counted against
+it, a change asked for at `light` or after the last pass would post unreviewed. The reviewer stays
+context-blind, reading the plan by path and never the operator's comments; the procedure is
+`skills/planner/references/draft-digest.md`.
+
 **A security review blocks approval on open findings (#95).** No stage looked for security flaws, and
 nothing blocked approval on one. The **security review** sub-agent reads a PR's cumulative diff, staged
 against its real base (on a story PR, the epic branch, which the host's built-in security command cannot

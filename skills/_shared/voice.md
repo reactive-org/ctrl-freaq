@@ -59,7 +59,8 @@ tool call and this file is not in context by then. This section says how to appl
   operator, and the update need not say so. A decision or an operator task still goes on its card, never only
   in an update.
 - **An output the flow already prints at that moment is the update** — an announced choice, the resolver's
-  phase-end line, the `## Plan summary` at its session start, a card's brief. Never say the same thing twice.
+  phase-end line, the `## Plan summary` at its session start, the planner's draft digest as its plan review
+  starts, a card's brief. Never say the same thing twice.
 - **The closing output stands alone.** The summary or `## Handoff` repeats what matters from the updates, since
   the operator may read only that.
 - **Under a coordinator, both chats are served.** These updates stay in the stage's own chat; what the stage
