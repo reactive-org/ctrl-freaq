@@ -2852,7 +2852,7 @@ class ScanResolutionTests(unittest.TestCase):
             parse.scan_resolution("notes\n## Resolution\nverdict: Resolved\n- `a b.py` — kept both — in order\n"
                                   "- `./c.md` — the base's entry first\n## Other\nverdict: failed\n"),
             {"verdict": "resolved", "files": {"a b.py": "kept both — in order", "c.md": "the base's entry first"},
-             "unparsed": []})
+             "unparsed": ["notes", "## Other", "verdict: failed"]})
         self.assertEqual(parse.scan_resolution("## Resolution\nverdict: failed\n- `a` — cannot tell\n")["verdict"], "failed")
 
     def test_a_resolution_with_no_one_verdict_reads_none(self):
@@ -2860,7 +2860,7 @@ class ScanResolutionTests(unittest.TestCase):
                      "verdict: resolved\nverdict: mostly\n"):
             with self.subTest(said):
                 self.assertIsNone(parse.scan_resolution("## Resolution\n%s- `a` — x\n" % said)["verdict"])
-        self.assertEqual(parse.scan_resolution("verdict: resolved\n"), {"verdict": None, "files": {}, "unparsed": []})
+        self.assertEqual(parse.scan_resolution("verdict: resolved\n"), {"verdict": None, "files": {}, "unparsed": ["verdict: resolved"]})
 
     def test_a_resolution_line_of_another_shape_covers_no_file(self):
         out = parse.scan_resolution("## Resolution\nverdict: resolved\n- a.py — no backticks\n- `b.py`\n")
@@ -2888,7 +2888,9 @@ class ScanResolutionTests(unittest.TestCase):
     def test_an_ambiguous_or_absent_class(self):
         self.assertTrue(parse.scan_resolution_class("## Class\ncode: AMBIGUOUS — no diff\n")["ambiguous"])
         self.assertEqual(parse.scan_resolution_class("- mechanical · a — imports: x"),
-                         {"present": False, "ambiguous": False, "verdicts": {}, "unparsed": []})
+                         {"present": False, "ambiguous": False, "verdicts": {}, "unparsed": ["- mechanical · a — imports: x"]})
+        for bare in ("code: AMBIGUOUS — no diff\n", "## Exception\ncode: AMBIGUOUS\n"):
+            self.assertTrue(parse.scan_resolution_class(bare)["ambiguous"])
 
     def test_security_findings_are_the_numbered_lines_before_covered(self):
         one = "1. a.py:3 — injection — high — a claim — a path"
@@ -2919,6 +2921,31 @@ class ScanResolutionTests(unittest.TestCase):
         self.assertIsNone(parse.scan_resolution(first + "## Resolution\nverdict: failed\n- `a` — y\n")["verdict"])
         out = parse.scan_resolution_class("## Class\n- mechanical · a — imports: x\n## Class\n- judgment · a — no\n")
         self.assertEqual(out["verdicts"]["a"]["class"], "judgment")
+
+    def test_every_line_a_field_does_not_hold_is_unparsed(self):
+        # The clean reply of each scanner, then what a model can add to it. The addition is never silent.
+        cases = (
+            (parse.scan_resolution, "## Resolution\nverdict: resolved\n- `a.py` — both kept\n", (
+                "%s## Notes\nb.py was left alone\n", "Before I start: b.py\n%s", "%sBut b.py I could not resolve.\n",
+                "%s1. b.py is unsure\n", "%scode: AMBIGUOUS — b.py\n", "%s- `a.py` — cannot tell, see b.py\n",
+                "%s## Resolution (revised)\nverdict: failed b.py\n", "%s## b.py failed\n")),
+            (parse.scan_resolution_class, "## Class\n- mechanical · a.py — imports: both kept\n", (
+                "%s## Notes\na.py is really b.py's call\n", "%sa.py is a judgment call, see b.py\n",
+                "%sjudgment - a.py - b.py\n", "%s- mechanical · a.py — imports: b.py's too\n", "%s### Doubts\na.py b.py\n")),
+            (parse.scan_security_findings, "## Findings\nCovered:\n- a.py\n", (
+                "## Findings\n\n## High severity\n1. b.py:3 — injection\n\nCovered:\n- a.py\n", "1. b.py:3 — injection\n%s",
+                "%s- b.py:3 — injection — high\n", "%s## Findings\n- b.py:3 injection\n", "%s## b.py:3 — injection\n",
+                "### Findings\n1. b.py:3 — injection\n%s", "%s```\n1. b.py:3 — injection\n```\n")),
+        )
+        for scan, clean, shapes in cases:
+            for wrapped in (clean, "```\n%s```\n" % clean, "```markdown\n%s\n```" % clean):
+                self.assertEqual(scan(wrapped)["unparsed"], [], (scan.__name__, wrapped))
+            for shape in shapes:
+                with self.subTest(scan=scan.__name__, shape=shape):
+                    out = scan(shape % clean if "%s" in shape else shape)
+                    self.assertTrue(out["unparsed"], out)
+                    if scan is parse.scan_resolution_class:
+                        self.assertEqual(out["verdicts"]["a.py"]["class"], "judgment")
 
     def test_none_of_them_raises(self):
         for scan in (parse.scan_resolution, parse.scan_resolution_class, parse.scan_security_findings):

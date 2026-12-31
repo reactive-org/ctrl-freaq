@@ -584,8 +584,8 @@ def remerge_diff(git_dir, merge):
 
     ``paths`` leaves out a file whose edit/delete conflict was settled by keeping the file as git left it: the remerge has
     that content too. A caller that wants every resolved file adds the conflict's own list. Raises :class:`_GitFailure` on
-    a failed read, on a diff that is not UTF-8 (a real binary file's) and on a commit that is not a two-parent merge, whose ordinary diff git
-    would otherwise print here."""
+    a failed read, on a diff that is not UTF-8 (a real binary file's) and on a commit that is not a two-parent merge, whose
+    ordinary diff git would otherwise print here."""
     try:
         if len(_parents(git_dir, merge)) != 2:
             raise _GitFailure("%s is not a two-parent merge" % merge)
