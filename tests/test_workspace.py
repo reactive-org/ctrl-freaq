@@ -40,7 +40,8 @@ WORKSPACE_PY = SCRIPTS_DIR / "workspace.py"
 
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-import config_block  # noqa: E402  (import after sys.path setup, by necessity)
+import carry_forward  # noqa: E402  (import after sys.path setup, by necessity)
+import config_block  # noqa: E402
 import workspace  # noqa: E402
 from pipelib.envelope import EXIT_OK, EXIT_USAGE_ERROR  # noqa: E402
 from tests.support import envelope_asserts, gitsandbox, shimenv  # noqa: E402
@@ -1430,11 +1431,8 @@ class SyncWorkTests(WorkspaceGitSandboxTestCase):
         self.assertEqual(_parse_one_envelope(out)["sync"]["after"], tip)
 
 
-class SyncBaseTests(WorkspaceGitSandboxTestCase):
-    """`sync-base --work`: merge a moved base into a PR branch's work worktree and push it (#255) —
-    the evaluator's base update. Always a `--no-ff` merge commit, never a rebase; dirty, ahead,
-    behind and diverged refuse before anything merges; a conflict aborts with the worktree as it
-    was; a rejected push resets the worktree to the PR head; no setup hook runs."""
+class PrWorktreeCase(WorkspaceGitSandboxTestCase):
+    """A pushed PR branch in its own work worktree, and a base other clones can move."""
 
     BRANCH = "7-feature"
 
@@ -1461,6 +1459,13 @@ class SyncBaseTests(WorkspaceGitSandboxTestCase):
 
     def _remote_tip(self):
         return _git(["rev-parse", "refs/heads/%s" % self.BRANCH], self.origin.path)
+
+
+class SyncBaseTests(PrWorktreeCase):
+    """`sync-base --work`: merge a moved base into a PR branch's work worktree and push it (#255) —
+    the evaluator's base update. Always a `--no-ff` merge commit, never a rebase; dirty, ahead,
+    behind and diverged refuse before anything merges; a conflict aborts with the worktree as it
+    was; a rejected push resets the worktree to the PR head; no setup hook runs."""
 
     def _assert_refused(self, envelope, wt, head, remote, relation=None):
         self.assertEqual(envelope["status"], "needs_decision")
@@ -1721,6 +1726,287 @@ class SyncBaseTests(WorkspaceGitSandboxTestCase):
         rc, out, _err = self._run(["sync-base", "--work", self.BRANCH])
         self.assertEqual(rc, 2)
         self.assertEqual(out.strip(), "")
+
+
+class ConflictMergeTests(PrWorktreeCase):
+    """The merger's conflict resolution (#289): `begin_conflict_merge` leaves a conflict to be resolved, `commit_conflict_merge`
+    commits it locally only when nothing but the conflicted files changed, `push_or_undo` publishes it or puts the worktree
+    back, and `undo_conflict_merge` always can."""
+
+    AWKWARD = "sp ace é.txt"
+
+    def _conflict(self, names=("feature.txt",)):
+        """A PR worktree whose `names` conflict with the base, which also adds `clean.txt`. `(path, before, tip)`."""
+        wt = self._mk_pr_worktree()
+        for name in names:
+            _write(wt / name, "the PR's line\n")
+        _git(["add", "-A"], wt)
+        _git(["commit", "--allow-empty", "-m", "the PR's side"], wt)
+        _git(["push", "origin", self.BRANCH], wt)
+        self._commit_elsewhere("main", "clean.txt", "a clean base file\n")
+        for name in names:
+            tip = self._commit_elsewhere("main", name, "the base's line\n")
+        return wt, _git(["rev-parse", "HEAD"], wt), tip
+
+    def _begin(self):
+        payload, decision = workspace.begin_conflict_merge(str(self.root), self.BRANCH, "main")
+        self.assertIsNone(decision)
+        return payload
+
+    def _started(self, names=("feature.txt",), resolve=True):
+        wt, before, tip = self._conflict(names)
+        self.assertEqual(self._begin()["state"], "conflict")
+        for name in names if resolve else ():
+            _write(wt / name, "both lines\n")
+        return wt, before, tip
+
+    def _commit(self, wt, before, tip, files=("feature.txt",)):
+        return workspace.commit_conflict_merge(str(wt), before, tip, list(files), "Merge main\n\nResolved: feature.txt")
+
+    def _assert_back(self, wt, before, untracked=""):
+        self.assertEqual(_git(["rev-parse", "HEAD"], wt), before)
+        self.assertEqual(_git(["status", "--porcelain"], wt), untracked)
+        self.assertNotEqual(self._merge_head_exit(wt), 0, "no merge left in progress")
+        self.assertEqual(self._remote_tip(), before, "nothing pushed")
+
+    def _merge_head_exit(self, wt):
+        return subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=str(wt),
+                              capture_output=True).returncode
+
+    def _hook(self, name, script):
+        hooks = Path(_git(["rev-parse", "--git-common-dir"], self.root))
+        hook = (hooks if hooks.is_absolute() else Path(self.root) / hooks) / "hooks" / name
+        _write(hook, "#!/bin/sh\n%s\n" % script)
+        os.chmod(str(hook), 0o755)
+
+    # -- begin ----------------------------------------------------------------------------------
+    def test_a_conflict_is_left_in_progress_with_its_exact_paths(self):
+        wt, before, tip = self._conflict(("feature.txt", self.AWKWARD))
+        self.assertEqual(self._begin(), {"path": str(wt), "before": before, "tip": tip, "state": "conflict",
+                                         "files": sorted(["feature.txt", self.AWKWARD])})
+        self.assertEqual(_git(["rev-parse", "MERGE_HEAD"], wt), tip)
+        self.assertEqual(_git(["rev-parse", "HEAD"], wt), before)
+        self.assertIn("|||||||", (wt / "feature.txt").read_text(encoding="utf-8"), "diff3 whatever the repo's config")
+
+    def test_an_edit_delete_conflict_is_a_conflicted_path(self):
+        wt = self._mk_pr_worktree()
+        _write(wt / "README.md", "the PR's edit\n")
+        _git(["commit", "-am", "edit"], wt)
+        _git(["push", "origin", self.BRANCH], wt)
+        other = gitsandbox.mk_clone(self.origin)
+        self.addCleanup(other.cleanup)
+        _git(["rm", "-q", "README.md"], other.path)
+        _git(["commit", "-m", "delete"], other.path)
+        _git(["push", "origin", "main"], other.path)
+        self.assertEqual(self._begin()["files"], ["README.md"])
+
+    def test_a_recorded_resolution_is_never_replayed(self):
+        wt, before, tip = self._conflict()
+        _git(["config", "rerere.enabled", "true"], wt)
+        _git(["config", "rerere.autoupdate", "true"], wt)
+        subprocess.run(["git", "merge", "--no-ff", "origin/main"], cwd=str(wt), capture_output=True)
+        subprocess.run(["git", "fetch", "origin"], cwd=str(wt), capture_output=True)
+        subprocess.run(["git", "merge", "--no-ff", tip], cwd=str(wt), capture_output=True)
+        _write(wt / "feature.txt", "an earlier answer\n")
+        _git(["add", "feature.txt"], wt)
+        _git(["commit", "--no-edit"], wt)
+        _git(["reset", "--hard", before], wt)
+        self.assertEqual(self._begin()["files"], ["feature.txt"])
+        self.assertIn("<<<<<<< ", (wt / "feature.txt").read_text(encoding="utf-8"))
+
+    def test_a_clean_merge_is_aborted_and_a_contained_tip_is_current(self):
+        wt = self._mk_pr_worktree()
+        before = _git(["rev-parse", "HEAD"], wt)
+        payload = self._begin()
+        self.assertEqual((payload["state"], payload["files"], payload["before"]), ("current", [], before))
+        tip = self._commit_elsewhere("main", "clean.txt", "a clean base file\n")
+        payload = self._begin()
+        self.assertEqual((payload["state"], payload["files"], payload["tip"]), ("clean", [], tip))
+        self._assert_back(wt, before)
+        self.assertFalse((wt / "clean.txt").exists())
+
+    def test_it_refuses_what_sync_base_refuses(self):
+        def both(base="main"):
+            _payload, decision = workspace.begin_conflict_merge(str(self.root), self.BRANCH, base)
+            _sync, _notices, synced = workspace._build_sync_base(str(self.root), self.BRANCH, base)
+            self.assertEqual(decision, synced)
+            return decision
+
+        self.assertIn("no work worktree", both()["summary"])
+        wt, before, _tip = self._conflict()
+        self.assertIn("not a valid branch name", both("-x")["summary"])
+        _write(wt / "stray.txt", "x\n")
+        self.assertTrue(both()["context"]["dirty"])
+        _git(["add", "stray.txt"], wt)
+        _git(["commit", "-m", "unpushed"], wt)
+        self.assertEqual(both()["context"]["relation"], "ahead")
+        self.assertNotEqual(self._merge_head_exit(wt), 0)
+        self.assertEqual(self._remote_tip(), before)
+
+    # -- commit ---------------------------------------------------------------------------------
+    def test_a_resolution_is_committed_locally_as_the_merge(self):
+        names = ("feature.txt", self.AWKWARD)
+        wt, before, tip = self._started(names)
+        result = self._commit(wt, before, tip, names)
+        self.assertEqual(result, {"merge": _git(["rev-parse", "HEAD"], wt), "error": None})
+        self.assertEqual(_git(["rev-list", "--parents", "-n", "1", "HEAD"], wt).split()[1:], [before, tip])
+        self.assertEqual(_git(["log", "-1", "--format=%B"], wt), "Merge main\n\nResolved: feature.txt")
+        self.assertEqual(_git(["status", "--porcelain"], wt), "")
+        self.assertEqual((wt / "clean.txt").read_text(encoding="utf-8"), "a clean base file\n")
+        self.assertEqual(self._remote_tip(), before, "nothing is pushed yet")
+
+    def test_deleting_the_file_is_a_resolution(self):
+        wt, before, tip = self._started()
+        (wt / "feature.txt").unlink()
+        self.assertIsNone(self._commit(wt, before, tip)["error"])
+        self.assertEqual(_git(["ls-files", "feature.txt"], wt), "")
+
+    def _assert_refused_and_undone(self, says, act, untracked=""):
+        wt, before, tip = self._started()
+        act(wt)
+        result = self._commit(wt, before, tip)
+        self.assertIsNone(result["merge"])
+        self.assertIn(says, result["error"])
+        self._assert_back(wt, before, untracked)
+        return wt
+
+    def test_an_unstaged_stray_edit_is_refused(self):
+        self._assert_refused_and_undone("clean.txt", lambda wt: _write(wt / "clean.txt", "edited\n"))
+
+    def test_a_stray_edit_staged_before_the_commit_is_refused(self):
+        def act(wt):
+            _write(wt / "clean.txt", "edited\n")
+            _git(["add", "clean.txt"], wt)
+
+        self._assert_refused_and_undone("the commit changes more than the conflicted files: clean.txt", act)
+
+    def test_a_stray_new_file_is_refused_and_left(self):
+        wt = self._assert_refused_and_undone("notes.txt", lambda wt: _write(wt / "notes.txt", "mine\n"), "?? notes.txt")
+        self.assertEqual((wt / "notes.txt").read_text(encoding="utf-8"), "mine\n")
+
+    def test_a_left_conflict_marker_is_refused(self):
+        wt, before, tip = self._conflict()
+        for marker in ("<<<<<<< HEAD", ">>>>>>> main", "<<<<<<<<< Temporary merge branch 1"):
+            with self.subTest(marker):
+                self._begin()
+                _write(wt / "feature.txt", "both\n%s\nlines\n" % marker)
+                self.assertEqual(self._commit(wt, before, tip),
+                                 {"merge": None, "error": "conflict markers left in feature.txt"})
+                self._assert_back(wt, before)
+
+    def test_a_marker_line_a_parent_already_has_is_content(self):
+        wt = self._mk_pr_worktree()
+        _write(wt / "feature.txt", "<<<<<<< an example\r\nthe PR's line\n")
+        _git(["commit", "-am", "documents a conflict"], wt)
+        _git(["push", "origin", self.BRANCH], wt)
+        before = _git(["rev-parse", "HEAD"], wt)
+        tip = self._commit_elsewhere("main", "feature.txt", "the base's line\n")
+        self._begin()
+        _write(wt / "feature.txt", "<<<<<<< an example\r\nboth lines\n")
+        self.assertIsNone(self._commit(wt, before, tip)["error"])
+
+    def test_a_rejecting_hook_is_an_error(self):
+        self._assert_refused_and_undone(
+            "refused by the test hook",
+            lambda _wt: self._hook("pre-commit", "echo 'refused by the test hook' >&2; exit 1"))
+
+    def test_a_hook_that_stages_another_file_is_refused(self):
+        self._assert_refused_and_undone(
+            "the commit changes more than the conflicted files: clean.txt",
+            lambda _wt: self._hook("pre-commit", "echo hooked > clean.txt; git add clean.txt"))
+
+    def test_a_hook_that_leaves_the_worktree_dirty_is_refused(self):
+        self._assert_refused_and_undone(
+            "not clean after the commit", lambda _wt: self._hook("post-commit", "echo hooked > feature.txt"))
+
+    def test_a_commit_that_is_not_that_merge_is_refused(self):
+        self._assert_refused_and_undone(
+            "is not the merge of",
+            lambda _wt: self._hook("post-commit", "git -c core.hooksPath=/dev/null commit -q --allow-empty -m extra"))
+
+    def test_a_merge_no_longer_in_progress_is_refused(self):
+        self._assert_refused_and_undone("no longer in progress", lambda wt: _git(["merge", "--abort"], wt))
+
+    def test_a_failed_read_of_the_commit_is_an_error_and_undone(self):
+        def failing(*_args):
+            raise carry_forward._GitFailure("git show failed")
+
+        real = carry_forward.remerge_diff
+        carry_forward.remerge_diff = failing
+        self.addCleanup(setattr, carry_forward, "remerge_diff", real)
+        self._assert_refused_and_undone("git show failed", lambda wt: None)
+
+    def test_a_commit_someone_else_made_is_never_touched(self):
+        wt, before, tip = self._started()
+        _git(["add", "-A"], wt)
+        _git(["commit", "-m", "a person finished it"], wt)
+        theirs = _git(["rev-parse", "HEAD"], wt)
+        _write(wt / "feature.txt", "and went on\n")
+        result = self._commit(wt, before, tip)
+        self.assertIsNone(result["merge"])
+        self.assertIn(theirs[:7], result["error"])
+        self.assertEqual(_git(["rev-parse", "HEAD"], wt), theirs)
+        self.assertEqual((wt / "feature.txt").read_text(encoding="utf-8"), "and went on\n")
+
+    # -- undo and push --------------------------------------------------------------------------
+    def test_undo_works_where_merge_abort_refuses(self):
+        wt = self._mk_pr_worktree()
+        _write(wt / "both.txt", "\n".join("line %d" % n for n in range(20)) + "\n")
+        _git(["add", "-A"], wt)
+        _git(["commit", "-m", "both"], wt)
+        _git(["push", "origin", self.BRANCH, "HEAD:main"], wt)
+        _write(wt / "feature.txt", "the PR's line\n")
+        _git(["commit", "-am", "the PR's side"], wt)
+        _git(["push", "origin", self.BRANCH], wt)
+        before = _git(["rev-parse", "HEAD"], wt)
+        self._commit_elsewhere("main", "both.txt", "the base rewrote it\n")
+        self._commit_elsewhere("main", "feature.txt", "the base's line\n")
+        self._begin()
+        _write(wt / "both.txt", "edited again\n")
+        _write(wt / "notes.txt", "untracked\n")
+        self.assertNotEqual(subprocess.run(["git", "merge", "--abort"], cwd=str(wt), capture_output=True).returncode, 0,
+                            "the case the hard reset is for")
+        self.assertEqual(workspace.undo_conflict_merge(str(wt), before), ["notes.txt"])
+        self._assert_back(wt, before, "?? notes.txt")
+
+    def test_undo_drops_the_committed_merge(self):
+        wt, before, tip = self._started()
+        self.assertIsNone(self._commit(wt, before, tip)["error"])
+        self.assertEqual(workspace.undo_conflict_merge(str(wt), before), [])
+        self._assert_back(wt, before)
+
+    def test_a_resolution_is_pushed_or_the_worktree_goes_back(self):
+        wt, before, tip = self._started()
+        merge = self._commit(wt, before, tip)["merge"]
+        hook = Path(self.origin.path) / "hooks" / "pre-receive"
+        _write(hook, "#!/bin/sh\necho 'rejected by the test hook' >&2\nexit 1\n")
+        os.chmod(str(hook), 0o755)
+        result = workspace.push_or_undo(str(wt), self.BRANCH, before, merge)
+        self.assertFalse(result["pushed"])
+        self.assertIn("rejected by the test hook", result["push_error"])
+        self._assert_back(wt, before)
+        hook.unlink()
+        self._begin()
+        _write(wt / "feature.txt", "both lines\n")
+        merge = self._commit(wt, before, tip)["merge"]
+        self.assertEqual(workspace.push_or_undo(str(wt), self.BRANCH, before, merge), {"pushed": True, "push_error": None})
+        self.assertEqual(self._remote_tip(), merge)
+
+    def test_a_push_that_lands_under_a_failing_client_is_pushed(self):
+        from pipelib.process import CommandResult
+        wt, before, tip = self._started()
+        merge = self._commit(wt, before, tip)["merge"]
+        real_git = workspace._git
+
+        def lands_then_fails(argv, cwd):
+            result = real_git(argv, cwd)
+            return CommandResult(1, result.stdout, "connection reset") if argv[0] == "push" else result
+
+        workspace._git = lands_then_fails
+        self.addCleanup(setattr, workspace, "_git", real_git)
+        self.assertEqual(workspace.push_or_undo(str(wt), self.BRANCH, before, merge), {"pushed": True, "push_error": None})
+        self.assertEqual(_git(["rev-parse", "HEAD"], wt), merge)
+        self.assertEqual(self._remote_tip(), merge)
 
 
 class RemoveWorkGuardTests(WorkspaceGitSandboxTestCase):

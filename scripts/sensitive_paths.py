@@ -31,7 +31,9 @@ Three reads:
   are lost, and the gate must not quietly ask less. An absent or empty block yields no *pattern*
   matches.
 
-:func:`assess` composes the three into one fact, folding every failed read into ``error``.
+:func:`assess` composes the three into one fact, folding every failed read into ``error``. Its declaration-and-match half
+is :func:`assess_paths`, for a caller that already holds the paths: the merger judges a conflict's resolution by the files
+it wrote, not by the PR's (#289).
 
 Pattern grammar: ``fnmatch.fnmatchcase`` over the whole repo-relative POSIX path — case-sensitive,
 ``*`` and ``?`` cross ``/`` (so ``*.tf`` matches at any depth); a trailing ``/`` means everything under
@@ -402,6 +404,37 @@ def rigor_block_changed(root, base_ref):
     return ("base" if head_state != tip_state else False), None
 
 
+def assess_paths(root, paths, base_rev):
+    """The declaration at ``root``'s working tree judged against ``paths``: ``{"present", "source", "patterns", "matches",
+    "error"}``.
+
+    ``base_rev`` is the commit the self-edit comparison reads the three blocks at (:func:`match`), so a block it holds and
+    the working tree dropped or changed is a match. That pair can name a file that is not in ``paths``, when the block
+    moved. A failed read is ``error`` and never raised, a non-empty ``unparsed`` included; ``matches`` then holds what
+    could still be read, so a caller tests ``error`` first and takes it as the stricter outcome."""
+    declaration = {"present": False, "source": None, "entries": [], "unparsed": []}
+    matches, error = [], None
+    try:
+        declaration = read_declaration(root)
+        if declaration["unparsed"]:
+            # A declared path the matcher cannot read is a failed read, not an absent pattern.
+            error = "unreadable declaration: %s" % (
+                "; ".join('"%s"' % line for line in declaration["unparsed"]),
+            )
+        matches = [{"pattern": pattern, "path": path} for pattern, path in match(root, paths, base_rev=base_rev)]
+    except BaseReadError as exc:
+        error = str(exc)
+    except (UnicodeDecodeError, OSError) as exc:
+        error = "could not read a candidate config file: %s" % exc
+    return {
+        "present": declaration["present"],
+        "source": declaration["source"],
+        "patterns": declaration["entries"],
+        "matches": matches,
+        "error": error,
+    }
+
+
 def assess(root, base_ref=None, since=None):
     """The declaration judged against one range: ``{"present", "source", "patterns", "base", "paths",
     "matches", "error"}``. Exactly one of ``base_ref`` (the branch's merge base with
@@ -422,31 +455,16 @@ def assess(root, base_ref=None, since=None):
         paths, merge_base, error = changed_paths_since(root, since)
     else:
         paths, merge_base, error = changed_paths(root, base_ref)
-    declaration = {"present": False, "source": None, "entries": [], "unparsed": []}
-    matches = []
-    paths_read = error is None
-    try:
-        declaration = read_declaration(root)
-        if paths_read and declaration["unparsed"]:
-            # A declared path the matcher cannot read is a failed read, not an absent pattern.
-            error = "unreadable declaration: %s" % (
-                "; ".join('"%s"' % line for line in declaration["unparsed"]),
-            )
-        if paths_read:
-            pairs = match(root, paths, base_rev=merge_base)
-            matches = [{"pattern": pattern, "path": path} for pattern, path in pairs]
-    except BaseReadError as exc:
-        error = str(exc)
-    except (UnicodeDecodeError, OSError) as exc:
-        error = "could not read a candidate config file: %s" % exc
+    # With the paths unread there is nothing to match: both are empty, and the declaration is still reported.
+    judged = assess_paths(root, paths, merge_base)
     return {
-        "present": declaration["present"],
-        "source": declaration["source"],
-        "patterns": declaration["entries"],
+        "present": judged["present"],
+        "source": judged["source"],
+        "patterns": judged["patterns"],
         "base": merge_base,
         "paths": paths,
-        "matches": matches,
-        "error": error,
+        "matches": judged["matches"],
+        "error": error if error is not None else judged["error"],
     }
 
 

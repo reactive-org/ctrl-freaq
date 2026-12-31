@@ -2842,6 +2842,80 @@ class ScanOutOfPlanTriageTests(unittest.TestCase):
             parse.scan_out_of_plan_triage(junk)
 
 
+class ScanResolutionTests(unittest.TestCase):
+    """The three replies the merger reads around a conflict's resolution (#289), each failing closed."""
+
+    JUNK = (None, "", 42, "prose", "## Resolution", "## Class\n- · — \n", "## Findings\nCovered:")
+
+    def test_a_resolution(self):
+        self.assertEqual(
+            parse.scan_resolution("notes\n## Resolution\nverdict: Resolved\n- `a b.py` — kept both — in order\n"
+                                  "- `./c.md` — the base's entry first\n## Other\nverdict: failed\n"),
+            {"verdict": "resolved", "files": {"a b.py": "kept both — in order", "c.md": "the base's entry first"},
+             "unparsed": []})
+        self.assertEqual(parse.scan_resolution("## Resolution\nverdict: failed\n- `a` — cannot tell\n")["verdict"], "failed")
+
+    def test_a_resolution_with_no_one_verdict_reads_none(self):
+        for said in ("", "verdict: resolved\nverdict: failed\n", "verdict: mostly\n", "verdict:\n",
+                     "verdict: resolved\nverdict: mostly\n"):
+            with self.subTest(said):
+                self.assertIsNone(parse.scan_resolution("## Resolution\n%s- `a` — x\n" % said)["verdict"])
+        self.assertEqual(parse.scan_resolution("verdict: resolved\n"), {"verdict": None, "files": {}, "unparsed": []})
+
+    def test_a_resolution_line_of_another_shape_covers_no_file(self):
+        out = parse.scan_resolution("## Resolution\nverdict: resolved\n- a.py — no backticks\n- `b.py`\n")
+        self.assertEqual((out["files"], out["unparsed"]), ({}, ["- a.py — no backticks", "- `b.py`"]))
+
+    def test_the_classes_and_their_kinds(self):
+        out = parse.scan_resolution_class(
+            "## Class\n- mechanical · yarn.lock — lockfile: regenerated entries\n- mechanical · `./a.py` — Imports: both kept\n"
+            "- mechanical · CHANGELOG.md — changelog: both entries\n- judgment · b.py — two rewrites of one branch\n")
+        self.assertEqual({p: (v["class"], v["kind"]) for p, v in out["verdicts"].items()},
+                         {"yarn.lock": ("mechanical", "lockfile"), "a.py": ("mechanical", "imports"),
+                          "CHANGELOG.md": ("mechanical", "changelog"), "b.py": ("judgment", None)})
+        self.assertEqual((out["present"], out["ambiguous"], out["unparsed"]), (True, False, []))
+
+    def test_every_doubt_about_a_class_reads_judgment(self):
+        good = "- mechanical · a.py — imports: x\n"
+        for lines in ("- mechanical · a.py — formatting: x\n", "- mechanical · a.py — looks fine\n",
+                      "- mechanical · a.py — imports:\n", good + "- judgment · a.py — no\n",
+                      "- judgment · a.py — no\n" + good, good + "- mechanical · a.py — changelog: y\n",
+                      good + "- judgement · a.py — a misspelt class\n", good + "- judgment · a.py\n"):
+            with self.subTest(lines):
+                self.assertEqual(parse.scan_resolution_class("## Class\n" + lines)["verdicts"]["a.py"]["class"], "judgment")
+        self.assertEqual(parse.scan_resolution_class("## Class\n" + good)["verdicts"]["a.py"]["class"], "mechanical")
+
+    def test_an_ambiguous_or_absent_class(self):
+        self.assertTrue(parse.scan_resolution_class("## Class\ncode: AMBIGUOUS — no diff\n")["ambiguous"])
+        self.assertEqual(parse.scan_resolution_class("- mechanical · a — imports: x"),
+                         {"present": False, "ambiguous": False, "verdicts": {}, "unparsed": []})
+
+    def test_security_findings_are_the_numbered_lines_before_covered(self):
+        one = "1. a.py:3 — injection — high — a claim — a path"
+        out = parse.scan_security_findings("## Findings\n%s\n2) b.py:1 — x\n\nCovered:\n- a.py\n- b.py\n" % one)
+        self.assertEqual(out, {"present": True, "ambiguous": False, "findings": [one, "2) b.py:1 — x"], "unparsed": []})
+
+    def test_a_clean_pass_and_one_that_did_not_run(self):
+        for none in ("", "None.\n", "- none\n", "No findings\n"):
+            with self.subTest(none):
+                self.assertEqual(parse.scan_security_findings("## Findings\n%sCovered:\n- a.py\n" % none),
+                                 {"present": True, "ambiguous": False, "findings": [], "unparsed": []})
+        out = parse.scan_security_findings("## Exception\ncode: AMBIGUOUS\nevidence: no diff\n")
+        self.assertEqual((out["present"], out["ambiguous"]), (False, True))
+
+    def test_a_finding_in_another_shape_is_never_a_clean_pass(self):
+        for text in ("- a.py:3 — injection — high\nCovered:\n- a.py\n", "**1. a.py:3** — injection\nCovered:\n- a.py\n",
+                     "None of these is safe: a.py:3\nCovered:\n- a.py\n", "Covered:\n- a.py\n1. a.py:3 — injection\n"):
+            with self.subTest(text):
+                out = parse.scan_security_findings("## Findings\n" + text)
+                self.assertEqual((out["findings"], len(out["unparsed"])), ([], 1))
+
+    def test_none_of_them_raises(self):
+        for scan in (parse.scan_resolution, parse.scan_resolution_class, parse.scan_security_findings):
+            for junk in self.JUNK:
+                scan(junk)
+
+
 class ScanRigorTests(unittest.TestCase):
     """#198: the PR body's `Rigor:` line, and the level a phase counts under."""
 

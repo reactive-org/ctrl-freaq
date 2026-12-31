@@ -49,6 +49,10 @@ worktree's own working tree — every mismatch is a ``WORKSPACE_MISMATCH`` decis
 silent proceed. ``remove --work`` also emits ``WORKSPACE_MISMATCH`` (reason ``cwd_inside_target``)
 when invoked from inside the worktree it would remove.
 
+Import-only, for the merger's conflict resolution (#289): :func:`begin_conflict_merge`, :func:`commit_conflict_merge`,
+:func:`push_or_undo` (``sync-base``'s own push) and :func:`undo_conflict_merge`. None has a subcommand: each is one step of
+a sequence only ``merge_route.py`` runs, with a sub-agent between the first two.
+
 Path conventions (architecture.md §6)
 --------------------------------------
     work workspace : <root>/.worktrees/<branch>
@@ -97,7 +101,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import config_block  # noqa: E402  (import after sys.path setup, by necessity; in-process composition)
+import carry_forward  # noqa: E402  (import after sys.path setup, by necessity; in-process composition)
+import config_block  # noqa: E402
 from pipelib import hooks, process  # noqa: E402
 from pipelib.decisions import (  # noqa: E402
     AMBIGUOUS,
@@ -1370,42 +1375,16 @@ def _hard_fail(result):
     sys.exit(1)
 
 
-def _build_sync_base(root, branch, base):
-    """Pure ``sync-base`` core: merge ``origin/<base>`` into the work worktree for ``branch`` and
-    push the PR branch, returning ``(payload, notices, decision)`` — **never emits**.
-
-    Why it exists (#255): when a ready PR's base moves, the evaluator brings the base in itself, in
-    its own asserted worktree, instead of sending the PR back to the resolver. The merge is always
-    ``--no-edit --no-ff`` — never a rebase, which would force-push under the open PR — so a base
-    update is always a two-parent merge commit ``carry_forward.py`` can recognise.
-
-    Every refusal is an ``AMBIGUOUS`` decision, taken before anything merges:
-      - a ``base`` that is not a valid branch name (a leading ``-`` would reach ``git fetch`` as an
-        option), checked before any fetch;
-      - no work worktree for ``branch``;
-      - uncommitted changes;
-      - HEAD not exactly ``origin/<branch>`` after the fetch — ahead, diverged **or behind** (behind
-        means the PR head moved remotely: a fresh gate's case, never this tool's).
-    A base tip HEAD already contains is an ok no-op (``already_current: True``). A conflict is an ok
-    payload: the merge is aborted, nothing is pushed and ``conflict.files`` names the unmerged paths.
-    A rejected push is an ok payload too: ``git reset --keep <before>`` puts the worktree back at the
-    PR head (otherwise every later prep's ``attach`` would refuse it), ``pushed: False`` and
-    ``push_error`` carries git's stderr. A push that exits non-zero is first checked against the
-    remote: when ``origin/<branch>`` already holds the merge (the ref landed, then the client failed),
-    it is reported pushed, not reset — a reset would leave the worktree behind the PR head.
-
-    A failed fetch, a merge that fails without unmerged paths, or a failed recovery
-    (``merge --abort``, ``reset --keep``) is a hard exit with stderr and no envelope. It runs no
-    tests and no setup hooks itself — the caller's next full prep re-runs the hooks — but git still
-    runs the repo's own ``pre-merge-commit`` and ``pre-push`` hooks, whatever they do: they are the
-    repo's policy, so nothing passes ``--no-verify``. A rejecting hook reads as a hard exit (merge)
-    or a rejected push (``push_error`` carries its output).
-    """
+def _ready_for_base(root, branch, base):
+    """``(ready, decision)``: every test a merge of ``origin/<base>`` into ``branch``'s work worktree must pass before it
+    starts, with both refs fetched. ``ready`` is ``{"path", "before", "tip"}`` — the worktree, its HEAD, which is the PR's
+    pushed head, and the base's tip — and ``None`` beside the ``AMBIGUOUS`` refusal. :func:`_build_sync_base` lists the
+    refusals. A failed fetch is a hard exit."""
     root = str(_resolve_main_root(root))
     # ``branch`` is pinned by the worktree lookup below (it must name a real worktree's branch); ``base``
     # reaches ``git fetch`` as a positional argument, where a leading ``-`` would parse as an option.
     if not _is_branch_name(base, root):
-        return None, [], needs_decision(
+        return None, needs_decision(
             AMBIGUOUS,
             summary="%r is not a valid branch name — refusing to merge it as the base" % base,
             context={"branch": branch, "base": base},
@@ -1414,7 +1393,7 @@ def _build_sync_base(root, branch, base):
     target_path = _work_path(root, branch)
     entry = _find_worktree_at_path(_list_worktrees(root), target_path)
     if entry is None or entry["branch"] != branch:
-        return None, [], needs_decision(
+        return None, needs_decision(
             AMBIGUOUS,
             summary="no work worktree for branch %r at %s — nothing to bring the base into"
             % (branch, target_path),
@@ -1424,7 +1403,7 @@ def _build_sync_base(root, branch, base):
     path = str(target_path)
 
     if _is_dirty(path):
-        return None, [], needs_decision(
+        return None, needs_decision(
             AMBIGUOUS,
             summary="work worktree for branch %r has uncommitted changes — refusing to merge the base"
             % branch,
@@ -1460,7 +1439,7 @@ def _build_sync_base(root, branch, base):
             else:
                 relation = "diverged"
                 summary = "has diverged from origin/%s" % branch
-        return None, [], needs_decision(
+        return None, needs_decision(
             AMBIGUOUS,
             summary="work worktree for branch %r %s — refusing to merge the base" % (branch, summary),
             context={"branch": branch, "base": base, "path": path, "head_sha": before,
@@ -1472,6 +1451,62 @@ def _build_sync_base(root, branch, base):
                 "leave the base as it is",
             ],
         )
+    return {"path": path, "before": before, "tip": base_tip}, None
+
+
+def push_or_undo(path, branch, before, merged):
+    """Push ``merged``, the merge at ``path``'s HEAD, to ``branch``, or put the worktree back at ``before``, the PR's head
+    (otherwise every later prep's ``attach`` would refuse it). ``{"pushed", "push_error"}``, ``push_error`` git's stderr.
+
+    A push that exits non-zero is first checked against the remote: when ``origin/<branch>`` already holds ``merged`` (the
+    ref landed, then the client failed), it is reported pushed, not reset — a reset would leave the worktree behind the PR
+    head. A failed ``reset --keep`` is a hard exit."""
+    push = _git(["push", "origin", "HEAD:refs/heads/%s" % branch], path)
+    if push.returncode == 0:
+        return {"pushed": True, "push_error": None}
+    # The exit alone does not say the ref was refused: it can land and the client still fail.
+    landed = _git(["ls-remote", "origin", "refs/heads/%s" % branch], path)
+    if landed.returncode == 0 and landed.stdout.split()[:1] == [merged]:
+        _git(["fetch", "origin", branch], path)  # best effort: refresh origin/<branch> for attach
+        return {"pushed": True, "push_error": None}
+    reset = _git(["reset", "--keep", before], path)
+    if reset.returncode != 0:
+        _hard_fail(reset)
+    return {"pushed": False, "push_error": push.stderr.strip()}
+
+
+def _build_sync_base(root, branch, base):
+    """Pure ``sync-base`` core: merge ``origin/<base>`` into the work worktree for ``branch`` and
+    push the PR branch, returning ``(payload, notices, decision)`` — **never emits**.
+
+    Why it exists (#255): when a ready PR's base moves, the evaluator brings the base in itself, in
+    its own asserted worktree, instead of sending the PR back to the resolver. The merge is always
+    ``--no-edit --no-ff`` — never a rebase, which would force-push under the open PR — so a base
+    update is always a two-parent merge commit ``carry_forward.py`` can recognise.
+
+    Every refusal is an ``AMBIGUOUS`` decision, taken before anything merges:
+      - a ``base`` that is not a valid branch name (a leading ``-`` would reach ``git fetch`` as an
+        option), checked before any fetch;
+      - no work worktree for ``branch``;
+      - uncommitted changes;
+      - HEAD not exactly ``origin/<branch>`` after the fetch — ahead, diverged **or behind** (behind
+        means the PR head moved remotely: a fresh gate's case, never this tool's).
+    A base tip HEAD already contains is an ok no-op (``already_current: True``). A conflict is an ok
+    payload: the merge is aborted, nothing is pushed and ``conflict.files`` names the unmerged paths.
+    A rejected push is an ok payload too (:func:`push_or_undo`): the worktree is back at the PR head,
+    ``pushed: False`` and ``push_error`` carries git's stderr.
+
+    A failed fetch, a merge that fails without unmerged paths, or a failed recovery
+    (``merge --abort``, ``reset --keep``) is a hard exit with stderr and no envelope. It runs no
+    tests and no setup hooks itself — the caller's next full prep re-runs the hooks — but git still
+    runs the repo's own ``pre-merge-commit`` and ``pre-push`` hooks, whatever they do: they are the
+    repo's policy, so nothing passes ``--no-verify``. A rejecting hook reads as a hard exit (merge)
+    or a rejected push (``push_error`` carries its output).
+    """
+    ready, decision = _ready_for_base(root, branch, base)
+    if decision is not None:
+        return None, [], decision
+    path, before, base_tip = ready["path"], ready["before"], ready["tip"]
 
     result = {"before": before, "base_tip": base_tip, "after": before, "already_current": False,
               "merged": False, "pushed": False, "conflict": None, "push_error": None}
@@ -1501,21 +1536,11 @@ def _build_sync_base(root, branch, base):
         return payload, [], None
 
     merged_sha = _current_sha(path)
-    push = _git(["push", "origin", "HEAD:refs/heads/%s" % branch], path)
-    if push.returncode != 0:
-        # The exit alone does not say the ref was refused: it can land and the client still fail.
-        landed = _git(["ls-remote", "origin", "refs/heads/%s" % branch], path)
-        if landed.returncode == 0 and landed.stdout.split()[:1] == [merged_sha]:
-            _git(["fetch", "origin", branch], path)  # best effort: refresh origin/<branch> for attach
-            result.update({"after": merged_sha, "merged": True, "pushed": True})
-            return payload, [], None
-        reset = _git(["reset", "--keep", before], path)
-        if reset.returncode != 0:
-            _hard_fail(reset)
-        result["push_error"] = push.stderr.strip()
-        return payload, [], None
-
-    result.update({"after": merged_sha, "merged": True, "pushed": True})
+    pushed = push_or_undo(path, branch, before, merged_sha)
+    if pushed["pushed"]:
+        result.update({"after": merged_sha, "merged": True, "pushed": True})
+    else:
+        result["push_error"] = pushed["push_error"]
     return payload, [], None
 
 
@@ -1526,6 +1551,171 @@ def _cmd_sync_base(args):
         return EXIT_OK
     emit_ok(payload=payload, notices=notices)
     return EXIT_OK
+
+
+# ---------------------------------------------------------------------------
+# A conflicted merge of the base, resolved by a sub-agent (#289) — import-only, driven by merge_route.py. Between
+# ``begin`` and ``commit`` a sub-agent edits the conflicted files; between ``commit`` and the push others judge the commit.
+# ---------------------------------------------------------------------------
+
+# A line git's own conflict hunk opens or closes with, seven markers or more: ``conflict-marker-size`` and a nested base
+# section both lengthen it.
+_CONFLICT_MARKER_RE = re.compile(rb"^(?:<{7,}|>{7,}) ")
+
+
+def _nul_list(argv, cwd):
+    """A ``-z`` listing as a set, each name exactly as git printed it. A failed read raises ``RuntimeError``."""
+    result = _git(argv, cwd)
+    if result.returncode != 0:
+        raise RuntimeError("git %s (cwd=%s) failed: %s" % (" ".join(argv), cwd, result.stderr))
+    return {item for item in result.stdout.split("\0") if item}
+
+
+def _unmerged_paths(path):
+    """The index's unmerged paths, by their exact names: a set."""
+    return {entry.partition("\t")[2] for entry in _nul_list(["ls-files", "--unmerged", "-z"], path)}
+
+
+def _merge_head(path):
+    """The commit a merge in progress at ``path`` is bringing in, or ``None`` with no merge in progress."""
+    result = _git(["rev-parse", "-q", "--verify", "MERGE_HEAD"], path)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def begin_conflict_merge(root, branch, base):
+    """Start the merge of ``origin/<base>`` into ``branch``'s work worktree and leave its conflict there to be resolved:
+    ``(payload, decision)``. Refuses what ``sync-base`` refuses, with the same decisions.
+
+    ``payload`` is ``{"path", "before", "tip", "state", "files"}``. ``state`` is ``conflict`` (the merge is in progress and
+    ``files`` are its conflicted paths, sorted), ``clean`` (git merged it alone; that merge is aborted) or ``current`` (HEAD
+    already holds the tip). Only ``conflict`` leaves anything behind. ``rerere`` is off, so no earlier recorded resolution
+    is replayed unseen, and the conflict style is pinned to ``diff3``, so the merge base's text is in each hunk whatever the
+    repo's git config says. A merge that fails with no conflicted path, or with one that is not UTF-8, is a hard exit, aborted
+    first, as in ``sync-base``."""
+    ready, decision = _ready_for_base(root, branch, base)
+    if decision is not None:
+        return None, decision
+    path, tip = ready["path"], ready["tip"]
+    payload = dict(ready, state="current", files=[])
+    if contains_commit(path, tip) is True:
+        return payload, None
+    merge = _git(["-c", "rerere.enabled=false", "-c", "merge.conflictStyle=diff3", "merge", "--no-ff", "--no-commit", tip],
+                 path)
+    try:
+        files = sorted(_unmerged_paths(path)) if merge.returncode != 0 else []
+    except UnicodeDecodeError:
+        files = []
+        sys.stderr.write("a conflicted path is not UTF-8\n")
+    if files:
+        return dict(payload, state="conflict", files=files), None
+    if _merge_head(path) is not None:
+        abort = _git(["merge", "--abort"], path)
+        if abort.returncode != 0:
+            _hard_fail(abort)
+    if merge.returncode != 0:
+        _hard_fail(merge)
+    return dict(payload, state="clean"), None
+
+
+def _marker_lines(data):
+    return {line.rstrip(b"\r") for line in data.split(b"\n") if _CONFLICT_MARKER_RE.match(line)}
+
+
+def _left_markers(path, parents, name):
+    """Whether the file ``name`` holds a conflict marker line that it holds in neither of ``parents``. A symlink, a
+    submodule and a deleted file hold none. A parent's copy that is not UTF-8 text counts as holding none, which only makes
+    the test stricter."""
+    full = Path(path) / name
+    if full.is_symlink() or not full.is_file():
+        return False
+    left = _marker_lines(full.read_bytes())
+    for parent in parents if left else ():
+        try:
+            blob = _git(["cat-file", "blob", "%s:%s" % (parent, name)], path)
+        except UnicodeDecodeError:
+            continue
+        if blob.returncode == 0:
+            left -= _marker_lines(blob.stdout.encode("utf-8"))
+    return bool(left)
+
+
+def _some(paths):
+    """Up to five of ``paths`` for an error line, and how many more there are."""
+    paths = sorted(paths)
+    return ", ".join(paths[:5]) + (" and %d more" % (len(paths) - 5) if len(paths) > 5 else "")
+
+
+def _commit_resolution(path, before, tip, files, message):
+    """:func:`commit_conflict_merge`'s work: ``(merge, error)``, one of them ``None``, undoing nothing."""
+    if _merge_head(path) != tip:
+        return None, "the merge of %s is no longer in progress" % tip[:7]
+    allowed = set(files)
+    # The target's own clean changes are staged already, so a stray edit shows here only while it is not: one that was
+    # staged too looks like them, and is caught below, when the commit is compared with git's own merge.
+    stray = (_nul_list(["diff", "--name-only", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", "-z"], path)
+             | _nul_list(["ls-files", "--others", "--exclude-standard", "-z"], path)) - allowed
+    if stray:
+        return None, "changed outside the conflicted files: %s" % _some(stray)
+    marked = [name for name in files if _left_markers(path, (before, tip), name)]
+    if marked:
+        return None, "conflict markers left in %s" % _some(marked)
+    # `-A` stages a file resolved by deleting it; `-f` one that is tracked and ignored.
+    add = _git(["--literal-pathspecs", "add", "-f", "-A", "--"] + list(files), path)
+    if add.returncode != 0:
+        return None, "git add failed: %s" % add.stderr.strip()
+    commit = _git(["-c", "rerere.enabled=false", "commit", "-q", "-m", message], path)
+    if commit.returncode != 0:
+        # A hook may print to either stream.
+        return None, "the commit failed: %s" % (commit.stderr.strip() or commit.stdout.strip() or "no output")
+    merge = _current_sha(path)
+    if _git_stdout(["rev-list", "--parents", "-n", "1", merge], path).split()[1:] != [before, tip]:
+        return None, "the commit is not the merge of %s into %s" % (tip[:7], before[:7])
+    if _is_dirty(path):
+        return None, "the worktree is not clean after the commit"
+    _text, changed = carry_forward.remerge_diff(path, merge)
+    stray = set(changed) - allowed
+    if stray:
+        return None, "the commit changes more than the conflicted files: %s" % _some(stray)
+    return merge, None
+
+
+def commit_conflict_merge(path, before, tip, files, message):
+    """Commit the resolution of the merge :func:`begin_conflict_merge` left at ``path``, locally: ``{"merge", "error"}``,
+    ``merge`` the new commit or ``None`` beside why there is none.
+
+    A resolution may change only ``files``, the conflicted paths. Exactly those are staged, and no hook is skipped. It is an
+    ``error`` when the merge of ``tip`` is not in progress, anything else is changed or untracked, a conflict marker is
+    left, the commit or a hook fails, the commit's parents are not ``before`` and ``tip``, the worktree is not clean after
+    it, or the commit differs from git's own merge outside ``files``. That last test is the one that holds: it also sees an
+    edit staged before the commit and a file a hook staged.
+
+    On an ``error`` the merge is undone (:func:`undo_conflict_merge`) — unless HEAD was not ``before`` to begin with. Then
+    someone else has committed here, and nothing is touched."""
+    head = _current_sha(path)
+    if head != before:
+        return {"merge": None, "error": "the worktree is at %s, not at %s" % (head[:7], before[:7])}
+    try:
+        merge, error = _commit_resolution(path, before, tip, files, message)
+    except (RuntimeError, OSError, UnicodeDecodeError) as exc:  # a failed read, `carry_forward`'s included
+        merge, error = None, str(exc)
+    if error is not None:
+        undo_conflict_merge(path, before)
+    return {"merge": merge, "error": error}
+
+
+def undo_conflict_merge(path, before):
+    """Put the worktree at ``path`` back at ``before``, dropping a merge in progress or the merge commit made on it, and
+    return the untracked files left there, sorted, which this never deletes.
+
+    **The one hard reset of a worktree someone may be working in.** ``merge --abort`` refuses
+    when a file the merge itself updated was edited again, which would leave the worktree half-merged. It is safe only on
+    what the caller has shown: :func:`begin_conflict_merge` found the worktree clean at ``before``, and HEAD is still there
+    or at the merge this run committed. At any other HEAD a person's commit would be dropped, so never call it there. A
+    failed reset is a hard exit."""
+    reset = _git(["reset", "--hard", before], path)
+    if reset.returncode != 0:
+        _hard_fail(reset)
+    return sorted(_nul_list(["ls-files", "--others", "--exclude-standard", "-z"], path))
 
 
 # ---------------------------------------------------------------------------
