@@ -1825,6 +1825,27 @@ class ConflictMergeTests(PrWorktreeCase):
         self._assert_back(wt, before)
         self.assertFalse((wt / "clean.txt").exists())
 
+    def test_merge_output_that_is_not_utf8_aborts_before_it_fails(self):
+        import contextlib
+        import io
+        wt, before, _tip = self._conflict()
+        real_git = workspace._git
+
+        def names_a_latin_1_file(argv, cwd):
+            result = real_git(argv, cwd)
+            if "--no-commit" in argv:
+                b"Auto-merging caf\xe9".decode("utf-8")
+            return result
+
+        workspace._git = names_a_latin_1_file
+        self.addCleanup(setattr, workspace, "_git", real_git)
+        said = io.StringIO()
+        with self.assertRaises(SystemExit) as stopped, contextlib.redirect_stderr(said):
+            workspace.begin_conflict_merge(str(self.root), self.BRANCH, "main")
+        self.assertEqual(stopped.exception.code, 1)
+        self.assertIn("not UTF-8", said.getvalue())
+        self._assert_back(wt, before)
+
     def test_it_refuses_what_sync_base_refuses(self):
         def both(base="main"):
             _payload, decision = workspace.begin_conflict_merge(str(self.root), self.BRANCH, base)

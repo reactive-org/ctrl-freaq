@@ -571,9 +571,11 @@ def conflict_files(git_dir, head, tip):
 
 
 # What a merge commit changed beyond git's own merge of its parents. The options pin the output against the reader's git
-# config; `--no-renames` lists both ends of a move, so a file emptied into a conflicted one is named.
+# config; `--no-renames` lists both ends of a move, so a file emptied into a conflicted one is named, and `--text` shows the
+# content of a file an attribute marks `-diff` or `binary`, which git would otherwise replace with one sentence: whoever
+# judges this diff would then judge nothing.
 _REMERGE_DIFF = ["-c", "merge.conflictStyle=diff3", "show", "--remerge-diff", "--format=", "--no-color", "--no-ext-diff",
-                 "--no-textconv", "--no-renames", "--no-show-signature", "--ignore-submodules=none"]
+                 "--no-textconv", "--text", "--no-renames", "--no-show-signature", "--ignore-submodules=none"]
 
 
 def remerge_diff(git_dir, merge):
@@ -582,7 +584,7 @@ def remerge_diff(git_dir, merge):
 
     ``paths`` leaves out a file whose edit/delete conflict was settled by keeping the file as git left it: the remerge has
     that content too. A caller that wants every resolved file adds the conflict's own list. Raises :class:`_GitFailure` on
-    a failed read, on a diff that is not UTF-8 and on a commit that is not a two-parent merge, whose ordinary diff git
+    a failed read, on a diff that is not UTF-8 (a real binary file's) and on a commit that is not a two-parent merge, whose ordinary diff git
     would otherwise print here."""
     try:
         if len(_parents(git_dir, merge)) != 2:

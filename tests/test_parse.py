@@ -2910,6 +2910,16 @@ class ScanResolutionTests(unittest.TestCase):
                 out = parse.scan_security_findings("## Findings\n" + text)
                 self.assertEqual((out["findings"], len(out["unparsed"])), ([], 1))
 
+    def test_a_reply_that_corrects_itself_under_a_second_heading_fails_closed(self):
+        clean = "## Findings\nNone.\n\nCovered:\n- a.py\n\n"
+        out = parse.scan_security_findings(clean + "## Findings\n1. a.py:3 — injection\n\nCovered:\n- a.py\n")
+        self.assertIn("1. a.py:3 — injection", out["findings"] + out["unparsed"])
+        first = "## Resolution\nverdict: resolved\n- `a` — x\n## Notes\n1. aside\n"
+        self.assertEqual(parse.scan_resolution(first)["verdict"], "resolved")
+        self.assertIsNone(parse.scan_resolution(first + "## Resolution\nverdict: failed\n- `a` — y\n")["verdict"])
+        out = parse.scan_resolution_class("## Class\n- mechanical · a — imports: x\n## Class\n- judgment · a — no\n")
+        self.assertEqual(out["verdicts"]["a"]["class"], "judgment")
+
     def test_none_of_them_raises(self):
         for scan in (parse.scan_resolution, parse.scan_resolution_class, parse.scan_security_findings):
             for junk in self.JUNK:

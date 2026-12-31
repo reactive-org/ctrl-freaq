@@ -554,6 +554,17 @@ class ConflictReadTests(_Sandbox):
         self.assertIn("+both", text)
         self.assertIn("-|||||||", text, "diff3, whatever the config")
 
+    def test_no_attribute_hides_what_a_resolution_wrote(self):
+        for attribute in ("-diff", "binary"):
+            with self.subTest(attribute):
+                self.write(".gitattributes", "shared.txt %s\n" % attribute)
+                self.commit("attributes")
+                _head, tip = self._sides(lambda: self.write("shared.txt", "pr side %s\n" % attribute),
+                                         lambda: self.write("shared.txt", "base side %s\n" % attribute))
+                text, _paths = carry_forward.remerge_diff(
+                    self.dir, self._merge(tip, lambda: self.write("shared.txt", "both %s\n" % attribute)))
+                self.assertIn("+both %s" % attribute, text)
+
     def test_remerge_diff_names_both_ends_of_a_move(self):
         self.write("moved.txt", "".join("content %d\n" % n for n in range(20)))
         head, tip = self._shared()

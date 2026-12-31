@@ -1590,8 +1590,8 @@ def begin_conflict_merge(root, branch, base):
     ``files`` are its conflicted paths, sorted), ``clean`` (git merged it alone; that merge is aborted) or ``current`` (HEAD
     already holds the tip). Only ``conflict`` leaves anything behind. ``rerere`` is off, so no earlier recorded resolution
     is replayed unseen, and the conflict style is pinned to ``diff3``, so the merge base's text is in each hunk whatever the
-    repo's git config says. A merge that fails with no conflicted path, or with one that is not UTF-8, is a hard exit, aborted
-    first, as in ``sync-base``."""
+    repo's git config says. A merge that fails with no conflicted path, or one whose output names a file that is not UTF-8,
+    is a hard exit, aborted first."""
     ready, decision = _ready_for_base(root, branch, base)
     if decision is not None:
         return None, decision
@@ -1599,19 +1599,25 @@ def begin_conflict_merge(root, branch, base):
     payload = dict(ready, state="current", files=[])
     if contains_commit(path, tip) is True:
         return payload, None
-    merge = _git(["-c", "rerere.enabled=false", "-c", "merge.conflictStyle=diff3", "merge", "--no-ff", "--no-commit", tip],
-                 path)
+    merge, files = None, []
     try:
+        merge = _git(["-c", "rerere.enabled=false", "-c", "merge.conflictStyle=diff3", "merge", "--no-ff", "--no-commit",
+                      tip], path)
         files = sorted(_unmerged_paths(path)) if merge.returncode != 0 else []
-    except UnicodeDecodeError:
-        files = []
-        sys.stderr.write("a conflicted path is not UTF-8\n")
+    except UnicodeDecodeError as exc:
+        # git names every file it merges, conflicted or not, by its raw bytes. The merge may have begun: abort it below.
+        unreadable = "git's output is not UTF-8, a file name most likely: %s" % exc
+    else:
+        unreadable = None
     if files:
         return dict(payload, state="conflict", files=files), None
     if _merge_head(path) is not None:
         abort = _git(["merge", "--abort"], path)
         if abort.returncode != 0:
             _hard_fail(abort)
+    if unreadable is not None:
+        sys.stderr.write(unreadable + "\n")
+        sys.exit(1)
     if merge.returncode != 0:
         _hard_fail(merge)
     return dict(payload, state="clean"), None

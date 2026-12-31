@@ -2612,14 +2612,17 @@ _NO_FINDINGS_RE = re.compile(r"^(?:[-*+]\s+)?(?:none|no findings)\.?$", re.IGNOR
 
 
 def _reply_section(text, heading_re):
-    """The stripped non-blank lines under the first heading ``heading_re`` matches, up to the next `##` heading; ``None``
-    with no such heading."""
-    lines = text.splitlines() if isinstance(text, str) else []
-    start = next((i for i, line in enumerate(lines) if heading_re.match(line.strip())), None)
-    if start is None:
-        return None
-    end = next((j for j in range(start + 1, len(lines)) if re.match(r"^##(?!#)", lines[j])), len(lines))
-    return [line.strip() for line in lines[start + 1:end] if line.strip()]
+    """The stripped non-blank lines under every heading ``heading_re`` matches, each up to the next `##` heading; ``None``
+    with no such heading. Every one, because a reply can correct itself under a second heading: the later lines then meet
+    the first ones, and what disagrees fails closed."""
+    section, inside = None, False
+    for line in map(str.strip, text.splitlines() if isinstance(text, str) else []):
+        if re.match(r"^##(?!#)", line):
+            inside = heading_re.match(line) is not None
+            section = [] if inside and section is None else section
+        elif inside and line:
+            section.append(line)
+    return section
 
 
 def _plain_path(path):
