@@ -534,44 +534,42 @@ def _is_ancestor(git_dir, ancestor, descendant):
     raise _GitFailure("merge-base --is-ancestor failed")
 
 
-def _clean_merge_tree(git_dir, p1, p2):
-    """The tree ``git merge-tree --write-tree`` makes of ``p1`` and ``p2``, or ``None`` on a conflict
-    (exit 1). Any other exit is a git failure."""
-    result = process.run(["git", "merge-tree", "--write-tree", p1, p2], cwd=str(git_dir))
-    if result.returncode == 1:
-        return None
-    if result.returncode != 0:
-        raise _GitFailure("merge-tree failed")
-    lines = result.stdout.split()
-    if not lines:
-        raise _GitFailure("merge-tree printed no tree")
-    return lines[0]
-
-
-def conflict_files(git_dir, head, tip):
-    """The paths that conflict when ``tip`` is merged into ``head``, sorted; ``[]`` for a clean merge. Nothing is written
-    to the checkout.
+def _merge_tree(git_dir, p1, p2):
+    """``(tree, clean, files)`` of ``git merge-tree --write-tree``, which merges ``p2`` into ``p1`` without touching the
+    checkout: the tree it makes, whether that took no conflict, and the conflicting paths, sorted.
 
     git exits 1 on a conflict and also for a commit it does not have, and only the first prints a tree, so anything
     without one raises :class:`_GitFailure` instead of reading as a conflict."""
     try:
-        result = process.run(["git", "merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", head, tip],
+        result = process.run(["git", "merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", p1, p2],
                              cwd=str(git_dir))
     except UnicodeDecodeError as exc:
         raise _GitFailure("a conflicting path is not UTF-8: %s" % exc) from exc
     tree, *files = result.stdout.split("\0")
     if result.returncode not in (0, 1) or not _SHA_RE.match(tree):
         raise _GitFailure("merge-tree failed")
-    if result.returncode == 0:
+    return tree, result.returncode == 0, sorted({path for path in files if path})
+
+
+def _clean_merge_tree(git_dir, p1, p2):
+    """The tree of ``p1`` and ``p2`` merged, or ``None`` on a conflict (:func:`_merge_tree`)."""
+    tree, clean, _files = _merge_tree(git_dir, p1, p2)
+    return tree if clean else None
+
+
+def conflict_files(git_dir, head, tip):
+    """The paths that conflict when ``tip`` is merged into ``head``, sorted; ``[]`` for a clean merge
+    (:func:`_merge_tree`)."""
+    _tree_sha, clean, files = _merge_tree(git_dir, head, tip)
+    if clean:
         return []
-    files = sorted({path for path in files if path})
     if not files:
         raise _GitFailure("merge-tree reported a conflict and named no path")
     return files
 
 
-# What a merge commit changed beyond git's own merge of its parents. The options pin the output against the reader's git
-# config; `--no-renames` lists both ends of a move, so a file emptied into a conflicted one is named, and `--text` shows the
+# What a merge commit changed beyond git's own merge of its parents. The options keep the reader's git config from
+# hiding or replacing any of it (how a hunk is cut and prefixed stays the reader's); `--no-renames` lists both ends of a move, so a file emptied into a conflicted one is named, and `--text` shows the
 # content of a file an attribute marks `-diff` or `binary`, which git would otherwise replace with one sentence: whoever
 # judges this diff would then judge nothing.
 _REMERGE_DIFF = ["-c", "merge.conflictStyle=diff3", "show", "--remerge-diff", "--format=", "--no-color", "--no-ext-diff",

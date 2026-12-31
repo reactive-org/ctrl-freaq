@@ -409,8 +409,9 @@ def assess_paths(root, paths, base_rev):
     "error"}``.
 
     ``base_rev`` is the commit the self-edit comparison reads the three blocks at (:func:`match`), so a block it holds and
-    the working tree dropped or changed is a match. That pair can name a file that is not in ``paths``, when the block
-    moved. A failed read is ``error`` and never raised, a non-empty ``unparsed`` included; ``matches`` then holds what
+    the working tree dropped or changed is a match. The comparison is of the block
+    and not of ``paths``: whenever it differs and ``paths`` holds none of its candidate files, the pair names its host file
+    anyway, so a caller judging only ``paths`` drops the pairs outside them. A failed read is ``error`` and never raised, a non-empty ``unparsed`` included; ``matches`` then holds what
     could still be read, so a caller tests ``error`` first and takes it as the stricter outcome."""
     declaration = {"present": False, "source": None, "entries": [], "unparsed": []}
     matches, error = [], None

@@ -49,9 +49,11 @@ worktree's own working tree — every mismatch is a ``WORKSPACE_MISMATCH`` decis
 silent proceed. ``remove --work`` also emits ``WORKSPACE_MISMATCH`` (reason ``cwd_inside_target``)
 when invoked from inside the worktree it would remove.
 
-Import-only, for the merger's conflict resolution (#289): :func:`begin_conflict_merge`, :func:`commit_conflict_merge`,
-:func:`push_or_undo` (``sync-base``'s own push) and :func:`undo_conflict_merge`. None has a subcommand: each is one step of
-a sequence only ``merge_route.py`` runs, with a sub-agent between the first two.
+Import-only, for the merger's conflict resolution (#289): :func:`begin_conflict_merge`, :func:`commit_conflict_merge`
+and :func:`undo_conflict_merge`, beside :func:`push_or_undo`, which ``sync-base`` uses too. None has a subcommand: each is one
+step of a sequence ``merge_route.py`` runs, with sub-agents between them. One rule holds for every step, ``sync-base``'s
+included: it moves HEAD only off the commit the merge started from, or off the merge this run made there. At any other HEAD
+someone has committed, and the step leaves the worktree alone and says so.
 
 Path conventions (architecture.md §6)
 --------------------------------------
@@ -1454,25 +1456,64 @@ def _ready_for_base(root, branch, base):
     return {"path": path, "before": before, "tip": base_tip}, None
 
 
+def _drop_merge(path, before, tip):
+    """Put the worktree back at ``before`` from the merge of ``tip`` this run just tried: abort it when it is in progress,
+    reset it when git committed it. Anything else is left as it is. A recovery that fails is a hard exit."""
+    if _merge_head(path) == tip:
+        dropped = _git(["merge", "--abort"], path)
+    elif _is_merge_of(path, before, tip):
+        dropped = _git(["reset", "--keep", before], path)
+    else:
+        return
+    if dropped.returncode != 0:
+        _hard_fail(dropped)
+
+
+def _is_merge_of(path, before, tip):
+    """Whether HEAD at ``path`` is a merge of ``tip`` into ``before``."""
+    return _git_stdout(["rev-list", "--parents", "-n", "1", "HEAD"], path).split()[1:] == [before, tip]
+
+
+def _give_up_merge(path, before, tip, exc):
+    """A merge whose outcome could not be read: drop it, say why, and exit 1. Nothing is left behind, so the caller may run
+    the whole step again. ``exc`` is a decode error when git named a file, conflicted or not, by bytes that are not UTF-8."""
+    _drop_merge(path, before, tip)
+    sys.stderr.write(("git's output is not UTF-8, a file name most likely: %s" % exc
+                      if isinstance(exc, UnicodeDecodeError) else str(exc)) + "\n")
+    sys.exit(1)
+
+
 def push_or_undo(path, branch, before, merged):
-    """Push ``merged``, the merge at ``path``'s HEAD, to ``branch``, or put the worktree back at ``before``, the PR's head
-    (otherwise every later prep's ``attach`` would refuse it). ``{"pushed", "push_error"}``, ``push_error`` git's stderr.
+    """Push the commit ``merged`` to ``branch``, or put the worktree back at ``before``, the PR's head (otherwise every later
+    prep's ``attach`` would refuse it). ``{"pushed", "push_error"}``, ``push_error`` git's stderr.
+
+    It is ``merged`` that is pushed and not HEAD: sub-agents judge a resolution between its commit and its push, and a commit
+    made on top meanwhile was judged by nobody. Such a commit is not dropped either: the worktree is then left alone, and
+    ``push_error`` says so.
 
     A push that exits non-zero is first checked against the remote: when ``origin/<branch>`` already holds ``merged`` (the
     ref landed, then the client failed), it is reported pushed, not reset — a reset would leave the worktree behind the PR
     head. A failed ``reset --keep`` is a hard exit."""
-    push = _git(["push", "origin", "HEAD:refs/heads/%s" % branch], path)
-    if push.returncode == 0:
-        return {"pushed": True, "push_error": None}
+    try:
+        push = _git(["push", "origin", "%s:refs/heads/%s" % (merged, branch)], path)
+        error = push.stderr.strip()
+        if push.returncode == 0:
+            return {"pushed": True, "push_error": None}
+    except UnicodeDecodeError as exc:  # a hook's or the server's output: whether the ref landed is still to be read
+        error = "git's output is not UTF-8: %s" % exc
     # The exit alone does not say the ref was refused: it can land and the client still fail.
     landed = _git(["ls-remote", "origin", "refs/heads/%s" % branch], path)
     if landed.returncode == 0 and landed.stdout.split()[:1] == [merged]:
         _git(["fetch", "origin", branch], path)  # best effort: refresh origin/<branch> for attach
         return {"pushed": True, "push_error": None}
+    head = _current_sha(path)
+    if head != merged:
+        error += "; the worktree is at %s, not at the merge %s, and was left alone" % (head[:7], merged[:7])
+        return {"pushed": False, "push_error": error}
     reset = _git(["reset", "--keep", before], path)
     if reset.returncode != 0:
         _hard_fail(reset)
-    return {"pushed": False, "push_error": push.stderr.strip()}
+    return {"pushed": False, "push_error": error}
 
 
 def _build_sync_base(root, branch, base):
@@ -1493,11 +1534,12 @@ def _build_sync_base(root, branch, base):
         means the PR head moved remotely: a fresh gate's case, never this tool's).
     A base tip HEAD already contains is an ok no-op (``already_current: True``). A conflict is an ok
     payload: the merge is aborted, nothing is pushed and ``conflict.files`` names the unmerged paths.
-    A rejected push is an ok payload too (:func:`push_or_undo`): the worktree is back at the PR head,
-    ``pushed: False`` and ``push_error`` carries git's stderr.
+    A rejected push is an ok payload too (:func:`push_or_undo`): the worktree is back at the PR head
+    unless a later commit is on top, ``pushed: False`` and ``push_error`` carries git's stderr.
 
-    A failed fetch, a merge that fails without unmerged paths, or a failed recovery
-    (``merge --abort``, ``reset --keep``) is a hard exit with stderr and no envelope. It runs no
+    A failed fetch, a merge that fails without unmerged paths or whose outcome cannot be read, or a failed
+    recovery (``merge --abort``, ``reset --keep``) is a hard exit with stderr and no envelope, and all but the
+    last leave the worktree at the PR head. It runs no
     tests and no setup hooks itself — the caller's next full prep re-runs the hooks — but git still
     runs the repo's own ``pre-merge-commit`` and ``pre-push`` hooks, whatever they do: they are the
     repo's policy, so nothing passes ``--no-verify``. A rejecting hook reads as a hard exit (merge)
@@ -1520,17 +1562,17 @@ def _build_sync_base(root, branch, base):
     # Merge the SHA resolved above, never the ref name: every worktree shares ``origin/<base>``, so
     # another session's fetch could move it between the read and the merge, and the payload's
     # ``base_tip`` and the no-op test must describe the commit actually merged.
-    merge = _git(["merge", "--no-edit", "--no-ff", "-m",
-                  "Merge remote-tracking branch 'origin/%s' into %s" % (base, branch), base_tip], path)
+    # ``rerere`` must not stage a replayed resolution: a conflict with no unmerged path would read as a failed merge.
+    try:
+        merge = _git(["merge", "--no-rerere-autoupdate", "--no-edit", "--no-ff", "-m",
+                      "Merge remote-tracking branch 'origin/%s' into %s" % (base, branch), base_tip], path)
+        unmerged = _git_stdout(["diff", "--name-only", "--diff-filter=U"], path) if merge.returncode != 0 else ""
+    except (UnicodeDecodeError, RuntimeError) as exc:
+        _give_up_merge(path, before, base_tip, exc)
     if merge.returncode != 0:
-        unmerged = _git(["diff", "--name-only", "--diff-filter=U"], path)
-        files = [line for line in unmerged.stdout.splitlines() if line.strip()]
-        in_progress = _git(["rev-parse", "-q", "--verify", "MERGE_HEAD"], path).returncode == 0
-        if in_progress:
-            abort = _git(["merge", "--abort"], path)
-            if abort.returncode != 0:
-                _hard_fail(abort)
-        if unmerged.returncode != 0 or not files:
+        files = [line for line in unmerged.splitlines() if line.strip()]
+        _drop_merge(path, before, base_tip)
+        if not files:
             _hard_fail(merge)
         result["conflict"] = {"files": files}
         return payload, [], None
@@ -1558,9 +1600,9 @@ def _cmd_sync_base(args):
 # ``begin`` and ``commit`` a sub-agent edits the conflicted files; between ``commit`` and the push others judge the commit.
 # ---------------------------------------------------------------------------
 
-# A line git's own conflict hunk opens or closes with, seven markers or more: ``conflict-marker-size`` and a nested base
-# section both lengthen it.
-_CONFLICT_MARKER_RE = re.compile(rb"^(?:<{7,}|>{7,}) ")
+# How many markers git writes on a conflict hunk's lines. The ``conflict-marker-size`` attribute changes it either way, and a
+# base section inside a base section lengthens it.
+_CONFLICT_MARKER_SIZE = 7
 
 
 def _nul_list(argv, cwd):
@@ -1590,8 +1632,8 @@ def begin_conflict_merge(root, branch, base):
     ``files`` are its conflicted paths, sorted), ``clean`` (git merged it alone; that merge is aborted) or ``current`` (HEAD
     already holds the tip). Only ``conflict`` leaves anything behind. ``rerere`` is off, so no earlier recorded resolution
     is replayed unseen, and the conflict style is pinned to ``diff3``, so the merge base's text is in each hunk whatever the
-    repo's git config says. A merge that fails with no conflicted path, or one whose output names a file that is not UTF-8,
-    is a hard exit, aborted first."""
+    repo's git config says. A merge that fails with no conflicted path, or whose outcome cannot be read, is a hard exit,
+    aborted first."""
     ready, decision = _ready_for_base(root, branch, base)
     if decision is not None:
         return None, decision
@@ -1599,32 +1641,25 @@ def begin_conflict_merge(root, branch, base):
     payload = dict(ready, state="current", files=[])
     if contains_commit(path, tip) is True:
         return payload, None
-    merge, files = None, []
     try:
         merge = _git(["-c", "rerere.enabled=false", "-c", "merge.conflictStyle=diff3", "merge", "--no-ff", "--no-commit",
                       tip], path)
         files = sorted(_unmerged_paths(path)) if merge.returncode != 0 else []
-    except UnicodeDecodeError as exc:
-        # git names every file it merges, conflicted or not, by its raw bytes. The merge may have begun: abort it below.
-        unreadable = "git's output is not UTF-8, a file name most likely: %s" % exc
-    else:
-        unreadable = None
+    except (UnicodeDecodeError, RuntimeError) as exc:
+        _give_up_merge(path, ready["before"], tip, exc)
     if files:
         return dict(payload, state="conflict", files=files), None
-    if _merge_head(path) is not None:
-        abort = _git(["merge", "--abort"], path)
-        if abort.returncode != 0:
-            _hard_fail(abort)
-    if unreadable is not None:
-        sys.stderr.write(unreadable + "\n")
-        sys.exit(1)
+    _drop_merge(path, ready["before"], tip)
     if merge.returncode != 0:
         _hard_fail(merge)
     return dict(payload, state="clean"), None
 
 
-def _marker_lines(data):
-    return {line.rstrip(b"\r") for line in data.split(b"\n") if _CONFLICT_MARKER_RE.match(line)}
+def _marker_lines(data, size):
+    """The lines of ``data`` that open or close a conflict hunk, or its base section, ``size`` markers or more. The bare
+    ``=======`` between the sides is not one: it is ordinary text under a heading."""
+    marker = re.compile(rb"^(?:<{%d,}|>{%d,}|\|{%d,}) " % (size, size, size))
+    return {line.rstrip(b"\r") for line in data.split(b"\n") if marker.match(line)}
 
 
 def _left_markers(path, parents, name):
@@ -1634,14 +1669,17 @@ def _left_markers(path, parents, name):
     full = Path(path) / name
     if full.is_symlink() or not full.is_file():
         return False
-    left = _marker_lines(full.read_bytes())
+    attribute = _git(["check-attr", "-z", "conflict-marker-size", "--", name], path).stdout.split("\0")[2:3]
+    declared = int(attribute[0]) if attribute and re.match(r"^[1-9][0-9]{0,2}$", attribute[0]) else _CONFLICT_MARKER_SIZE
+    size = min(declared, _CONFLICT_MARKER_SIZE)
+    left = _marker_lines(full.read_bytes(), size)
     for parent in parents if left else ():
         try:
             blob = _git(["cat-file", "blob", "%s:%s" % (parent, name)], path)
         except UnicodeDecodeError:
             continue
         if blob.returncode == 0:
-            left -= _marker_lines(blob.stdout.encode("utf-8"))
+            left -= _marker_lines(blob.stdout.encode("utf-8"), size)
     return bool(left)
 
 
@@ -1651,35 +1689,41 @@ def _some(paths):
     return ", ".join(paths[:5]) + (" and %d more" % (len(paths) - 5) if len(paths) > 5 else "")
 
 
-def _commit_resolution(path, before, tip, files, message):
-    """:func:`commit_conflict_merge`'s work: ``(merge, error)``, one of them ``None``, undoing nothing."""
+def _stage_resolution(path, before, tip, files):
+    """:func:`commit_conflict_merge`'s first half: test the resolution and stage it. Why it cannot be committed, or ``None``."""
     if _merge_head(path) != tip:
-        return None, "the merge of %s is no longer in progress" % tip[:7]
+        return "the merge of %s is no longer in progress" % tip[:7]
     allowed = set(files)
     # The target's own clean changes are staged already, so a stray edit shows here only while it is not: one that was
     # staged too looks like them, and is caught below, when the commit is compared with git's own merge.
     stray = (_nul_list(["diff", "--name-only", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", "-z"], path)
              | _nul_list(["ls-files", "--others", "--exclude-standard", "-z"], path)) - allowed
     if stray:
-        return None, "changed outside the conflicted files: %s" % _some(stray)
+        return "changed outside the conflicted files: %s" % _some(stray)
     marked = [name for name in files if _left_markers(path, (before, tip), name)]
     if marked:
-        return None, "conflict markers left in %s" % _some(marked)
+        return "conflict markers left in %s" % _some(marked)
     # `-A` stages a file resolved by deleting it; `-f` one that is tracked and ignored.
     add = _git(["--literal-pathspecs", "add", "-f", "-A", "--"] + list(files), path)
     if add.returncode != 0:
-        return None, "git add failed: %s" % add.stderr.strip()
+        return "git add failed: %s" % add.stderr.strip()
+    return None
+
+
+def _commit_resolution(path, before, tip, files, message):
+    """:func:`commit_conflict_merge`'s second half: commit what is staged and test the commit. ``(merge, error)``, one of them
+    ``None``."""
     commit = _git(["-c", "rerere.enabled=false", "commit", "-q", "-m", message], path)
     if commit.returncode != 0:
         # A hook may print to either stream.
         return None, "the commit failed: %s" % (commit.stderr.strip() or commit.stdout.strip() or "no output")
     merge = _current_sha(path)
-    if _git_stdout(["rev-list", "--parents", "-n", "1", merge], path).split()[1:] != [before, tip]:
+    if not _is_merge_of(path, before, tip):
         return None, "the commit is not the merge of %s into %s" % (tip[:7], before[:7])
     if _is_dirty(path):
         return None, "the worktree is not clean after the commit"
     _text, changed = carry_forward.remerge_diff(path, merge)
-    stray = set(changed) - allowed
+    stray = set(changed) - set(files)
     if stray:
         return None, "the commit changes more than the conflicted files: %s" % _some(stray)
     return merge, None
@@ -1695,18 +1739,33 @@ def commit_conflict_merge(path, before, tip, files, message):
     it, or the commit differs from git's own merge outside ``files``. That last test is the one that holds: it also sees an
     edit staged before the commit and a file a hook staged.
 
-    On an ``error`` the merge is undone (:func:`undo_conflict_merge`) — unless HEAD was not ``before`` to begin with. Then
-    someone else has committed here, and nothing is touched."""
+    On an ``error`` the merge is undone (:func:`undo_conflict_merge`), and the error names the untracked files left — but only
+    when HEAD, read again, is ``before`` or the merge this call committed. Anywhere else someone has committed here, a hook
+    included: nothing is touched, and the error ends by saying the worktree was left. After an ``error``, then, HEAD is
+    ``before`` exactly when nothing foreign is there. One git call still separates that read from the reset, and git has
+    nothing that closes it."""
     head = _current_sha(path)
     if head != before:
-        return {"merge": None, "error": "the worktree is at %s, not at %s" % (head[:7], before[:7])}
+        return {"merge": None, "error": "the worktree is at %s, not at %s, and was left alone" % (head[:7], before[:7])}
+    merge, committing = None, False
     try:
-        merge, error = _commit_resolution(path, before, tip, files, message)
+        error = _stage_resolution(path, before, tip, files)
+        if error is None:
+            committing = True
+            merge, error = _commit_resolution(path, before, tip, files, message)
     except (RuntimeError, OSError, UnicodeDecodeError) as exc:  # a failed read, `carry_forward`'s included
         merge, error = None, str(exc)
-    if error is not None:
-        undo_conflict_merge(path, before)
-    return {"merge": merge, "error": error}
+    if error is None:
+        return {"merge": merge, "error": None}
+    try:
+        head = _current_sha(path)
+        ours = head == before or (committing and _is_merge_of(path, before, tip))
+    except RuntimeError:
+        return {"merge": None, "error": error + "; the worktree's HEAD could not be read, and it was left alone"}
+    if not ours:
+        return {"merge": None, "error": error + "; the worktree was left at %s" % head[:7]}
+    untracked = undo_conflict_merge(path, before)
+    return {"merge": None, "error": error + ("; untracked files left: %s" % _some(untracked) if untracked else "")}
 
 
 def undo_conflict_merge(path, before):
@@ -1717,11 +1776,15 @@ def undo_conflict_merge(path, before):
     when a file the merge itself updated was edited again, which would leave the worktree half-merged. It is safe only on
     what the caller has shown: :func:`begin_conflict_merge` found the worktree clean at ``before``, and HEAD is still there
     or at the merge this run committed. At any other HEAD a person's commit would be dropped, so never call it there. A
-    failed reset is a hard exit."""
+    failed reset is a hard exit. A name that is not UTF-8 is listed with git's own escapes."""
     reset = _git(["reset", "--hard", before], path)
     if reset.returncode != 0:
         _hard_fail(reset)
-    return sorted(_nul_list(["ls-files", "--others", "--exclude-standard", "-z"], path))
+    others = ["ls-files", "--others", "--exclude-standard"]
+    try:
+        return sorted(_nul_list(others + ["-z"], path))
+    except UnicodeDecodeError:
+        return sorted(_git_stdout(["-c", "core.quotePath=true"] + others, path).splitlines())
 
 
 # ---------------------------------------------------------------------------

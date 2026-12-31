@@ -1722,6 +1722,61 @@ class SyncBaseTests(PrWorktreeCase):
         self.assertTrue(envelope["sync_base"]["pushed"])
         self.assertEqual(log.read_text(encoding="utf-8").count("ran"), 1, "once at ensure, never at sync-base")
 
+    def _unreadable(self, when):
+        """Make `workspace._git` run the command `when` picks, then fail to decode what it said."""
+        real_git = workspace._git
+
+        def git(argv, cwd):
+            result = real_git(argv, cwd)
+            if when(argv):
+                b"Auto-merging caf\xe9".decode("utf-8")
+            return result
+
+        workspace._git = git
+        self.addCleanup(setattr, workspace, "_git", real_git)
+
+    def test_merge_output_that_is_not_utf8_leaves_the_worktree_at_the_pr_head(self):
+        import contextlib
+        import io
+        for name in ("base.txt", "feature.txt"):  # git commits the first merge, and leaves the second in progress
+            with self.subTest(name):
+                self.setUp()
+                wt = self._mk_pr_worktree()
+                before = _git(["rev-parse", "HEAD"], wt)
+                self._commit_elsewhere("main", name, "a base commit\n")
+                self._unreadable(lambda argv: argv[0] == "merge" and "--no-ff" in argv)
+                said = io.StringIO()
+                with self.assertRaises(SystemExit) as stopped, contextlib.redirect_stderr(said):
+                    workspace._build_sync_base(str(self.root), self.BRANCH, "main")
+                self.assertEqual(stopped.exception.code, 1)
+                self.assertIn("not UTF-8", said.getvalue())
+                self.assertEqual(_git(["rev-parse", "HEAD"], wt), before)
+                self.assertEqual(_git(["status", "--porcelain"], wt), "")
+                self.assertEqual(self._remote_tip(), before)
+
+    def test_a_push_whose_output_is_not_utf8_is_read_from_the_remote(self):
+        wt = self._mk_pr_worktree()
+        self._commit_elsewhere("main", "base.txt", "a base commit\n")
+        self._unreadable(lambda argv: argv[0] == "push")
+        payload, _notices, _decision = workspace._build_sync_base(str(self.root), self.BRANCH, "main")
+        self.assertTrue(payload["sync_base"]["pushed"])
+        self.assertEqual(self._remote_tip(), _git(["rev-parse", "HEAD"], wt))
+
+    def test_a_replayed_resolution_is_still_a_conflict(self):
+        wt = self._mk_pr_worktree()
+        before = _git(["rev-parse", "HEAD"], wt)
+        tip = self._commit_elsewhere("main", "feature.txt", "the base's different change\n")
+        _git(["config", "rerere.enabled", "true"], wt)
+        _git(["config", "rerere.autoupdate", "true"], wt)
+        _git(["fetch", "origin"], wt)
+        subprocess.run(["git", "merge", "--no-ff", tip], cwd=str(wt), capture_output=True)
+        _write(wt / "feature.txt", "an earlier answer\n")
+        _git(["commit", "-am", "resolved once"], wt)
+        _git(["reset", "--hard", before], wt)
+        result = self._envelope(["sync-base", "--work", self.BRANCH, "--base", "main"])["sync_base"]
+        self.assertEqual(result["conflict"], {"files": ["feature.txt"]})
+        self.assertEqual(_git(["status", "--porcelain"], wt), "")
+
     def test_a_missing_base_is_a_usage_error(self):
         rc, out, _err = self._run(["sync-base", "--work", self.BRANCH])
         self.assertEqual(rc, 2)
@@ -1846,6 +1901,19 @@ class ConflictMergeTests(PrWorktreeCase):
         self.assertIn("not UTF-8", said.getvalue())
         self._assert_back(wt, before)
 
+    def test_a_failed_listing_of_the_conflict_aborts_it(self):
+        wt, before, _tip = self._conflict()
+        real = workspace._unmerged_paths
+
+        def failing(_path):
+            raise RuntimeError("git ls-files failed")
+
+        workspace._unmerged_paths = failing
+        self.addCleanup(setattr, workspace, "_unmerged_paths", real)
+        with self.assertRaises(SystemExit):
+            workspace.begin_conflict_merge(str(self.root), self.BRANCH, "main")
+        self._assert_back(wt, before)
+
     def test_it_refuses_what_sync_base_refuses(self):
         def both(base="main"):
             _payload, decision = workspace.begin_conflict_merge(str(self.root), self.BRANCH, base)
@@ -1902,18 +1970,31 @@ class ConflictMergeTests(PrWorktreeCase):
         self._assert_refused_and_undone("the commit changes more than the conflicted files: clean.txt", act)
 
     def test_a_stray_new_file_is_refused_and_left(self):
-        wt = self._assert_refused_and_undone("notes.txt", lambda wt: _write(wt / "notes.txt", "mine\n"), "?? notes.txt")
+        wt = self._assert_refused_and_undone("notes.txt; untracked files left: notes.txt",
+                                             lambda wt: _write(wt / "notes.txt", "mine\n"), "?? notes.txt")
         self.assertEqual((wt / "notes.txt").read_text(encoding="utf-8"), "mine\n")
 
     def test_a_left_conflict_marker_is_refused(self):
         wt, before, tip = self._conflict()
-        for marker in ("<<<<<<< HEAD", ">>>>>>> main", "<<<<<<<<< Temporary merge branch 1"):
+        for marker in ("<<<<<<< HEAD", "||||||| abc1234", ">>>>>>> main", "<<<<<<<<< Temporary merge branch 1"):
             with self.subTest(marker):
                 self._begin()
                 _write(wt / "feature.txt", "both\n%s\nlines\n" % marker)
                 self.assertEqual(self._commit(wt, before, tip),
                                  {"merge": None, "error": "conflict markers left in feature.txt"})
                 self._assert_back(wt, before)
+
+    def test_a_shorter_marker_the_file_declares_is_refused(self):
+        wt = self._mk_pr_worktree()
+        _write(wt / ".gitattributes", "feature.txt conflict-marker-size=4\n")
+        _git(["add", "-A"], wt)
+        _git(["commit", "-m", "short markers"], wt)
+        _git(["push", "origin", self.BRANCH], wt)
+        before = _git(["rev-parse", "HEAD"], wt)
+        tip = self._commit_elsewhere("main", "feature.txt", "the base's line\n")
+        self._begin()
+        self.assertRegex((wt / "feature.txt").read_text(encoding="utf-8"), r"(?m)^<{4} HEAD$")
+        self.assertIn("conflict markers left", self._commit(wt, before, tip)["error"])
 
     def test_a_marker_line_a_parent_already_has_is_content(self):
         wt = self._mk_pr_worktree()
@@ -1940,10 +2021,28 @@ class ConflictMergeTests(PrWorktreeCase):
         self._assert_refused_and_undone(
             "not clean after the commit", lambda _wt: self._hook("post-commit", "echo hooked > feature.txt"))
 
-    def test_a_commit_that_is_not_that_merge_is_refused(self):
-        self._assert_refused_and_undone(
-            "is not the merge of",
-            lambda _wt: self._hook("post-commit", "git -c core.hooksPath=/dev/null commit -q --allow-empty -m extra"))
+    def test_a_commit_that_is_not_that_merge_is_refused_and_left(self):
+        wt, before, tip = self._started()
+        self._hook("post-commit", "git -c core.hooksPath=/dev/null commit -q --allow-empty -m extra")
+        result = self._commit(wt, before, tip)
+        self.assertIsNone(result["merge"])
+        self.assertIn("is not the merge of", result["error"])
+        self.assertEqual(_git(["log", "-1", "--format=%s"], wt), "extra", "whoever made it, it is not this run's to drop")
+        self.assertTrue(result["error"].endswith("; the worktree was left at %s" % _git(["rev-parse", "HEAD"], wt)[:7]))
+        self.assertEqual(self._remote_tip(), before)
+
+    def test_a_merge_a_person_finishes_meanwhile_is_left(self):
+        wt, before, tip = self._started()
+        real = workspace._stage_resolution
+
+        def finished_first(*args):
+            _git(["commit", "-am", "a person finished it"], wt)
+            return real(*args)
+
+        workspace._stage_resolution = finished_first
+        self.addCleanup(setattr, workspace, "_stage_resolution", real)
+        self.assertIn("the worktree was left at", self._commit(wt, before, tip)["error"])
+        self.assertEqual(_git(["log", "-1", "--format=%s"], wt), "a person finished it")
 
     def test_a_merge_no_longer_in_progress_is_refused(self):
         self._assert_refused_and_undone("no longer in progress", lambda wt: _git(["merge", "--abort"], wt))
@@ -2012,6 +2111,34 @@ class ConflictMergeTests(PrWorktreeCase):
         merge = self._commit(wt, before, tip)["merge"]
         self.assertEqual(workspace.push_or_undo(str(wt), self.BRANCH, before, merge), {"pushed": True, "push_error": None})
         self.assertEqual(self._remote_tip(), merge)
+
+    def test_a_commit_on_top_is_neither_pushed_nor_dropped(self):
+        wt, before, tip = self._started()
+        merge = self._commit(wt, before, tip)["merge"]
+        _git(["commit", "--allow-empty", "-m", "made while the merge was judged"], wt)
+        top = _git(["rev-parse", "HEAD"], wt)
+        hook = Path(self.origin.path) / "hooks" / "pre-receive"
+        _write(hook, "#!/bin/sh\nexit 1\n")
+        os.chmod(str(hook), 0o755)
+        result = workspace.push_or_undo(str(wt), self.BRANCH, before, merge)
+        self.assertFalse(result["pushed"])
+        self.assertIn("was left alone", result["push_error"])
+        self.assertEqual(_git(["rev-parse", "HEAD"], wt), top)
+        hook.unlink()
+        self.assertTrue(workspace.push_or_undo(str(wt), self.BRANCH, before, merge)["pushed"])
+        self.assertEqual(self._remote_tip(), merge)
+
+    def test_an_untracked_name_that_is_not_utf8_is_still_reported(self):
+        wt, before, _tip = self._started()
+        _write(wt / "notes.txt", "mine\n")
+        real = workspace._nul_list
+
+        def undecodable(_argv, _cwd):
+            b"caf\xe9".decode("utf-8")
+
+        workspace._nul_list = undecodable
+        self.addCleanup(setattr, workspace, "_nul_list", real)
+        self.assertEqual(workspace.undo_conflict_merge(str(wt), before), ["notes.txt"])
 
     def test_a_push_that_lands_under_a_failing_client_is_pushed(self):
         from pipelib.process import CommandResult

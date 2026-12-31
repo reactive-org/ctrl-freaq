@@ -2859,8 +2859,11 @@ class ScanResolutionTests(unittest.TestCase):
         for said in ("", "verdict: resolved\nverdict: failed\n", "verdict: mostly\n", "verdict:\n",
                      "verdict: resolved\nverdict: mostly\n"):
             with self.subTest(said):
-                self.assertIsNone(parse.scan_resolution("## Resolution\n%s- `a` — x\n" % said)["verdict"])
-        self.assertEqual(parse.scan_resolution("verdict: resolved\n"), {"verdict": None, "files": {}, "unparsed": ["verdict: resolved"]})
+                out = parse.scan_resolution("## Resolution\n%s- `a` — x\n" % said)
+                self.assertIsNone(out["verdict"])
+                self.assertEqual(out["unparsed"], said.splitlines())
+        self.assertEqual(parse.scan_resolution("verdict: resolved\n"),
+                         {"verdict": None, "files": {}, "unparsed": ["verdict: resolved"]})
 
     def test_a_resolution_line_of_another_shape_covers_no_file(self):
         out = parse.scan_resolution("## Resolution\nverdict: resolved\n- a.py — no backticks\n- `b.py`\n")

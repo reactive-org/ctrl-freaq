@@ -2556,6 +2556,12 @@ _COVERED_HEADER_RE = re.compile(r"^(\*\*)?Covered:(\*\*)?\s*$")
 _COVERED_ITEM_RE = re.compile(r"^-\s+(.+?)\s*$")
 
 
+def _plain_path(path):
+    """A path as a model wrote it, without surrounding backticks or a leading `./`: a formatting slip is not another file."""
+    path = path.strip().strip("`")
+    return path[2:] if path.startswith("./") else path
+
+
 def _covered_paths(findings_text):
     """The `Covered:` block's `- <path>` lines, in source order. The block starts at a line that is
     exactly `Covered:` (bolded or not) and ends at the first line that is neither blank nor a `- ` item;
@@ -2573,8 +2579,7 @@ def _covered_paths(findings_text):
             match = _COVERED_ITEM_RE.match(stripped)
             if not match:
                 break
-            path = match.group(1).strip("`")
-            paths.append(path[2:] if path.startswith("./") else path)
+            paths.append(_plain_path(match.group(1)))
         return paths
     return []
 
@@ -2599,7 +2604,7 @@ def security_coverage(changed_text, findings_text):
 #
 # One rule holds for all three: `unparsed` is every line of the reply that no other field holds, wherever it stands. So a
 # caller never reads `resolved`, `mechanical` or `findings: []` beside a non-empty `unparsed` as a clean answer: the model
-# said something more, and it may be the finding. Each scanner used to guess which lines mattered, and dropped the rest.
+# said something more, and it may be the finding.
 RESOLUTION_VERDICTS = ("resolved", "failed")
 RESOLUTION_CLASSES = ("mechanical", "judgment")
 RESOLUTION_KINDS = ("lockfile", "imports", "changelog")
@@ -2641,12 +2646,6 @@ def _reply_ambiguous(unparsed):
     return any(_TRIAGE_CODE_RE.match(line) for line in unparsed)
 
 
-def _plain_path(path):
-    """A path as a model wrote it, without surrounding backticks or a leading `./`: a formatting slip is not another file."""
-    path = path.strip().strip("`")
-    return path[2:] if path.startswith("./") else path
-
-
 def scan_resolution(text):
     """Scan the resolving sub-agent's `## Resolution`. Returns `{"verdict", "files", "unparsed"}`:
 
@@ -2654,21 +2653,23 @@ def scan_resolution(text):
         section, no such line, one off the vocabulary, or two that differ.
       - `files` — `{path: note}` from the ``- `<path>` — <note>`` lines. Whether every conflicted file has one is the
         caller's test, since only it holds the list; `resolved` counts only then.
-      - `unparsed` — the rest, an off-vocabulary verdict and a second, different note on one path included.
+      - `unparsed` — the rest, every verdict line when they give no one verdict and a second, different note on one path
+        included.
 
     Never raises."""
     section, unparsed = _reply_section(text, _RESOLUTION_HEADING_RE)
-    verdicts, files = set(), {}
+    verdicts, files = [], {}
     for line in section or []:
         verdict, entry = _RESOLUTION_VERDICT_RE.match(line), _RESOLUTION_FILE_RE.match(line)
         if verdict:
-            verdicts.add(verdict.group(1).lower())
-            if verdict.group(1).lower() not in RESOLUTION_VERDICTS:
-                unparsed.append(line)
+            verdicts.append((verdict.group(1).lower(), line))
         elif not entry or files.setdefault(_plain_path(entry.group(1)), entry.group(2)) != entry.group(2):
             unparsed.append(line)
-    verdict = verdicts.pop() if len(verdicts) == 1 else None
-    return {"verdict": verdict if verdict in RESOLUTION_VERDICTS else None, "files": files, "unparsed": unparsed}
+    said = {value for value, _line in verdicts}
+    verdict = said.pop() if len(said) == 1 and said <= set(RESOLUTION_VERDICTS) else None
+    if verdict is None:
+        unparsed += [line for _value, line in verdicts]
+    return {"verdict": verdict, "files": files, "unparsed": unparsed}
 
 
 def scan_resolution_class(text):

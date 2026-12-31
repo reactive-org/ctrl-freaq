@@ -604,6 +604,15 @@ class ConflictReadTests(_Sandbox):
         self.assertEqual(carry_forward.resolved_merges(self.dir, []), [])
         with self.assertRaises(carry_forward._GitFailure):
             carry_forward.resolved_merges(self.dir, [{"merge": "1" * 40, "base_parent": tip}])
+        with self.assertRaises(carry_forward._GitFailure):  # a commit git lacks is not a conflict
+            carry_forward._clean_merge_tree(self.dir, self.recorded, "1" * 40)
+
+        def undecodable(*_args, **_kwargs):
+            b"caf\xe9".decode("utf-8")
+
+        with mock.patch.object(carry_forward.process, "run", undecodable), \
+                self.assertRaises(carry_forward._GitFailure):
+            carry_forward._clean_merge_tree(self.dir, self.recorded, tip)
 
 
 class BuildCarryForwardTests(_Sandbox):
