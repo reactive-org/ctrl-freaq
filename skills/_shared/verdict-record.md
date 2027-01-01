@@ -66,7 +66,7 @@ verdict, and **after S6**, whose strategy, subject and body the record holds, af
 the merge queue, and the evaluator's `Approve PR` card is the operator's only say on a standard or a story one. So the record waits
 for the operator's **Approve**, when that card is asked, and for a last refresh that still shows the gated head. A session
 that ends at the card, a last refresh that failed, a PR turned back to draft, a PR pointed at another branch, a head that moved, a security dismissal its thread no longer confirms,
-a code review with issues nobody has judged, and a PR the merger could only send back all leave no new record. Nothing is
+a code review with issues nobody has judged, and a PR an approval may not queue (one that already conflicts, or whose head moved) all leave no new record. Nothing is
 lost by waiting: no PR takes a base update at the card.
 
 ## The approval time

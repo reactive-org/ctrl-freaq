@@ -2556,6 +2556,12 @@ _COVERED_HEADER_RE = re.compile(r"^(\*\*)?Covered:(\*\*)?\s*$")
 _COVERED_ITEM_RE = re.compile(r"^-\s+(.+?)\s*$")
 
 
+def _plain_path(path):
+    """A path as a model wrote it, without surrounding backticks or a leading `./`: a formatting slip is not another file."""
+    path = path.strip().strip("`")
+    return path[2:] if path.startswith("./") else path
+
+
 def _covered_paths(findings_text):
     """The `Covered:` block's `- <path>` lines, in source order. The block starts at a line that is
     exactly `Covered:` (bolded or not) and ends at the first line that is neither blank nor a `- ` item;
@@ -2573,8 +2579,7 @@ def _covered_paths(findings_text):
             match = _COVERED_ITEM_RE.match(stripped)
             if not match:
                 break
-            path = match.group(1).strip("`")
-            paths.append(path[2:] if path.startswith("./") else path)
+            paths.append(_plain_path(match.group(1)))
         return paths
     return []
 
@@ -2591,6 +2596,144 @@ def security_coverage(changed_text, findings_text):
         "uncovered": [path for path in changed if path not in covered_set],
         "extra": [path for path in covered if path not in changed_set],
     }
+
+
+# The merger's conflict resolution (#289): what the sub-agent that resolved a conflict replies, how a second one classes
+# each resolved file, and the security pass over the resolution. The models judge; `merge_route.py` decides what a verdict
+# does. Import-only, never raising, no decision code.
+#
+# One rule holds for all three: `unparsed` is every line of the reply that no other field holds, wherever it stands. So a
+# caller never reads `resolved`, `mechanical` or `findings: []` beside a non-empty `unparsed` as a clean answer: the model
+# said something more, and it may be the finding.
+RESOLUTION_VERDICTS = ("resolved", "failed")
+RESOLUTION_CLASSES = ("mechanical", "judgment")
+RESOLUTION_KINDS = ("lockfile", "imports", "changelog")
+
+_RESOLUTION_HEADING_RE = re.compile(r"^##\s+Resolution$", re.IGNORECASE)
+_RESOLUTION_VERDICT_RE = re.compile(r"^verdict:\s*(.*)$", re.IGNORECASE)
+_RESOLUTION_FILE_RE = re.compile(r"^-\s+`([^`]+)`\s+—\s+(\S.*)$")
+_RESOLUTION_CLASS_HEADING_RE = re.compile(r"^##\s+Class$", re.IGNORECASE)
+_FINDINGS_HEADING_RE = re.compile(r"^##\s+Findings$", re.IGNORECASE)
+_FINDING_LINE_RE = re.compile(r"^\d+[.)]\s+\S")
+_NO_FINDINGS_RE = re.compile(r"^(?:[-*+]\s+)?(?:none|no findings)\.?$", re.IGNORECASE)
+_REPLY_FENCE_RE = re.compile(r"^`{3,}\w*$")
+
+
+def _reply_section(text, heading_re):
+    """``(section, outside)``, which between them hold every non-blank line of a reply, stripped. ``section`` is the lines
+    under each heading ``heading_re`` matches, up to the next `##` heading; ``None`` with no such heading. ``outside`` is
+    the rest, a repeat of the heading included: its lines join the section's, and the repeat says the reply is not the one
+    it was asked for. A code fence around the whole reply is dropped; one inside it is a line like any other, as it is to
+    `_covered_paths`."""
+    lines = [line for line in map(str.strip, text.splitlines() if isinstance(text, str) else []) if line]
+    if len(lines) > 1 and _REPLY_FENCE_RE.match(lines[0]) and _REPLY_FENCE_RE.match(lines[-1]):
+        lines = lines[1:-1]
+    section, outside, inside = None, [], False
+    for line in lines:
+        if not re.match(r"^##(?!#)", line):
+            (section if inside else outside).append(line)
+            continue
+        inside = heading_re.match(line) is not None
+        if inside and section is None:
+            section = []
+        else:
+            outside.append(line)
+    return section, outside
+
+
+def _reply_ambiguous(unparsed):
+    """Whether the reply carries a `code: AMBIGUOUS` line, under whatever heading: no field but `unparsed` holds one."""
+    return any(_TRIAGE_CODE_RE.match(line) for line in unparsed)
+
+
+def scan_resolution(text):
+    """Scan the resolving sub-agent's `## Resolution`. Returns `{"verdict", "files", "unparsed"}`:
+
+      - `verdict` — `"resolved"` or `"failed"` when every `verdict:` line in the section says the same one; `None` with no
+        section, no such line, one off the vocabulary, or two that differ.
+      - `files` — `{path: note}` from the ``- `<path>` — <note>`` lines. Whether every conflicted file has one is the
+        caller's test, since only it holds the list; `resolved` counts only then.
+      - `unparsed` — the rest, every verdict line when they give no one verdict and a second, different note on one path
+        included.
+
+    Never raises."""
+    section, unparsed = _reply_section(text, _RESOLUTION_HEADING_RE)
+    verdicts, files = [], {}
+    for line in section or []:
+        verdict, entry = _RESOLUTION_VERDICT_RE.match(line), _RESOLUTION_FILE_RE.match(line)
+        if verdict:
+            verdicts.append((verdict.group(1).lower(), line))
+        elif not entry or files.setdefault(_plain_path(entry.group(1)), entry.group(2)) != entry.group(2):
+            unparsed.append(line)
+    said = {value for value, _line in verdicts}
+    verdict = said.pop() if len(said) == 1 and said <= set(RESOLUTION_VERDICTS) else None
+    if verdict is None:
+        unparsed += [line for _value, line in verdicts]
+    return {"verdict": verdict, "files": files, "unparsed": unparsed}
+
+
+def scan_resolution_class(text):
+    """Scan the resolution class's `## Class`. Returns `{"present", "ambiguous", "verdicts", "unparsed"}`:
+
+      - `present` — the section exists.
+      - `ambiguous` — the reply carries a `code: AMBIGUOUS` line anywhere, so no class in it counts.
+      - `verdicts` — `{path: {"class", "kind", "evidence"}}` from `- mechanical · <path> — <kind>: <evidence>` and
+        `- judgment · <path> — <evidence>` lines, the path ending at the first ` — `. A `mechanical` line with no kind from
+        `RESOLUTION_KINDS`, or nothing after it, reads `judgment`, and so does every path an `unparsed` line names.
+      - `unparsed` — the rest, a line with an unknown class and a second, different line for one path included.
+
+    A file with no verdict is `judgment` to the caller, which holds the list. Never raises."""
+    section, unparsed = _reply_section(text, _RESOLUTION_CLASS_HEADING_RE)
+    verdicts = {}
+    for line in section or []:
+        match = _TRIAGE_LINE_RE.match(line)
+        cls = match.group(1).lower() if match else None
+        if cls not in RESOLUTION_CLASSES:
+            unparsed.append(line)
+            continue
+        path, evidence, kind = _plain_path(match.group(2)), match.group(3), None
+        if cls == "mechanical":
+            said = _TRIAGE_KIND_RE.match(evidence)
+            kind = said.group(1).lower() if said and said.group(2).strip() else None
+            if kind not in RESOLUTION_KINDS:
+                cls, kind = "judgment", None
+        entry = {"class": cls, "kind": kind, "evidence": evidence}
+        if verdicts.setdefault(path, entry) != entry:
+            unparsed.append(line)
+    for path, verdict in verdicts.items():
+        if any(path in line for line in unparsed):
+            verdict.update({"class": "judgment", "kind": None})
+    return {"present": section is not None, "ambiguous": _reply_ambiguous(unparsed), "verdicts": verdicts,
+            "unparsed": unparsed}
+
+
+def scan_security_findings(text):
+    """Scan a security pass's reply (`skills/evaluator/references/security-review-prompt.md`) for what it found. Returns
+    `{"present", "ambiguous", "findings", "unparsed"}`:
+
+      - `present` — the `## Findings` section exists.
+      - `ambiguous` — the reply carries a `code: AMBIGUOUS` line anywhere: the pass did not run, and its `## Exception`
+        form has no `## Findings`.
+      - `findings` — the numbered lines under `## Findings`, before the `Covered:` block, verbatim.
+      - `unparsed` — the rest, but for a plain "None" or "No findings", which says what `findings: []` says, and the
+        `Covered:` block's `- <path>` items. Those are `security_coverage`'s, whose `extra` names one that is no listed
+        file; an item holding ` — `, the separator between a finding's fields, is not a path.
+
+    What the pass read is `security_coverage`'s answer, not this one's. Never raises."""
+    section, unparsed = _reply_section(text, _FINDINGS_HEADING_RE)
+    findings, covered = [], False
+    for line in section or []:
+        if covered:
+            if not _COVERED_ITEM_RE.match(line) or " — " in line:
+                unparsed.append(line)
+        elif _COVERED_HEADER_RE.match(line):
+            covered = True
+        elif _FINDING_LINE_RE.match(line):
+            findings.append(line)
+        elif not _NO_FINDINGS_RE.match(line):
+            unparsed.append(line)
+    return {"present": section is not None, "ambiguous": _reply_ambiguous(unparsed), "findings": findings,
+            "unparsed": unparsed}
 
 
 def run_security_coverage(args):

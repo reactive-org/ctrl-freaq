@@ -4,7 +4,9 @@ Dispatched from [`review-level.md`](review-level.md) §2 (S5.1 loop entry, over 
 (S5.2, over a non-final phase's shipped diff, when a fix round moved `HEAD` past the loop-entry SHA), immediately
 before the `blast_radius.py assess` call it feeds — on a planned run only. The evaluator's S4.6 dispatches it too
 (`../../evaluator/references/review-threads.md` §1), with `<<final>>` true over the PR's cumulative diff, so the
-judgment's cited sites become review threads. The planner judged the phase's blast
+judgment's cited sites become review threads. The merger dispatches it over one merge commit's remerge diff, `<<final>>` true, to
+judge a conflict's resolution (`../../merger/references/conflict-resolution.md` §2, #289); there `merge_route.py` reads the verdict, and a
+`raise` asks the operator. The planner judged the phase's blast
 radius before the diff existed (its `## Review level` line); `blast_radius.py` adds only fact signals over the diff
 (a declared sensitive path, a failed sensitive read). Neither reads what the diff
 actually does. This `Explore`-type judgment sub-agent (architecture.md §8) does: it returns `raise` or `hold`, and

@@ -492,6 +492,132 @@ class _Sandbox(unittest.TestCase):
         return fact, notices
 
 
+class ConflictReadTests(_Sandbox):
+    """The merger's reads of a conflict before the merge and of its resolution after it (#289)."""
+
+    def _sides(self, pr, base):
+        """Commit `pr()` on the PR and `base()` on the base, and return `(head, tip)`."""
+        pr()
+        self.commit("pr side")
+        head = self.rev("HEAD")
+        return head, self.advance_base(None, None, edit=base)
+
+    def _merge(self, tip, resolve):
+        """Merge `tip`, conflict or not, with `resolve()`'s edits in the merge commit."""
+        subprocess.run(["git", "merge", "--no-ff", "--no-commit", tip], cwd=str(self.dir), capture_output=True)
+        resolve()
+        self.commit("merge")
+        return self.rev("HEAD")
+
+    def _shared(self):
+        return self._sides(lambda: self.write("shared.txt", "pr side\n"), lambda: self.write("shared.txt", "base side\n"))
+
+    def test_conflict_files_for_a_clean_and_a_content_conflict(self):
+        tip = self.rev("refs/remotes/origin/main")
+        self.assertEqual(carry_forward.conflict_files(self.dir, self.recorded, tip), [])
+        head, tip = self._shared()
+        self.assertEqual(carry_forward.conflict_files(self.dir, head, tip), ["shared.txt"])
+        self.assertEqual(self.git("status", "--porcelain"), "", "nothing is written to the checkout")
+
+    def test_conflict_files_names_an_edit_delete_and_an_awkward_path(self):
+        self.merge_base()
+        self.write("a é.txt", "seed\n")
+        self.commit("awkward")
+        self.git("push", "-q", "origin", "HEAD:refs/heads/main")
+
+        def pr():
+            self.write("a é.txt", "pr\n")
+            self.write("shared.txt", "pr side\n")
+
+        def base():
+            self.write("a é.txt", "base\n")
+            (self.dir / "shared.txt").unlink()
+
+        head, tip = self._sides(pr, base)
+        self.assertEqual(carry_forward.conflict_files(self.dir, head, tip), ["a é.txt", "shared.txt"])
+
+    def test_a_missing_commit_raises_and_never_reads_as_a_conflict(self):
+        for head, tip in ((self.recorded, "1" * 40), ("1" * 40, self.recorded)):
+            with self.assertRaises(carry_forward._GitFailure):
+                carry_forward.conflict_files(self.dir, head, tip)
+
+    def test_remerge_diff_shows_what_the_merge_commit_wrote(self):
+        _head, tip = self._shared()
+
+        def resolve():
+            self.write("shared.txt", "both\n")
+            self.edit_line("app.py", 5, "slipped in\n")
+
+        text, paths = carry_forward.remerge_diff(self.dir, self._merge(tip, resolve))
+        self.assertEqual(paths, ["app.py", "shared.txt"])
+        self.assertIn("+slipped in", text)
+        self.assertIn("+both", text)
+        self.assertIn("-|||||||", text, "diff3, whatever the config")
+
+    def test_no_attribute_hides_what_a_resolution_wrote(self):
+        for attribute in ("-diff", "binary"):
+            with self.subTest(attribute):
+                self.write(".gitattributes", "shared.txt %s\n" % attribute)
+                self.commit("attributes")
+                _head, tip = self._sides(lambda: self.write("shared.txt", "pr side %s\n" % attribute),
+                                         lambda: self.write("shared.txt", "base side %s\n" % attribute))
+                text, _paths = carry_forward.remerge_diff(
+                    self.dir, self._merge(tip, lambda: self.write("shared.txt", "both %s\n" % attribute)))
+                self.assertIn("+both %s" % attribute, text)
+                ours, theirs = carry_forward.conflict_sides(self.dir, _head, tip, ["shared.txt"])
+                self.assertIn("+pr side %s" % attribute, ours)
+                self.assertIn("+base side %s" % attribute, theirs)
+
+    def test_remerge_diff_names_both_ends_of_a_move(self):
+        self.write("moved.txt", "".join("content %d\n" % n for n in range(20)))
+        head, tip = self._shared()
+
+        def resolve():
+            (self.dir / "moved.txt").rename(self.dir / "elsewhere.txt")
+            self.write("shared.txt", "both\n")
+
+        self.git("config", "diff.renames", "copies")
+        _text, paths = carry_forward.remerge_diff(self.dir, self._merge(tip, resolve))
+        self.assertEqual(paths, ["elsewhere.txt", "moved.txt", "shared.txt"])
+
+    def test_remerge_diff_of_a_clean_merge_and_a_kept_file_is_empty(self):
+        self.assertEqual(carry_forward.remerge_diff(self.dir, self.merge_base()), ("", []))
+        _head, tip = self._sides(lambda: self.write("shared.txt", "pr side\n"), lambda: (self.dir / "shared.txt").unlink())
+        _text, paths = carry_forward.remerge_diff(self.dir, self._merge(tip, lambda: None))
+        self.assertEqual(paths, [], "why a caller adds the conflict's own files")
+
+    def test_remerge_diff_raises_on_anything_but_a_readable_merge(self):
+        for commit in (self.recorded, "1" * 40):
+            with self.assertRaises(carry_forward._GitFailure):
+                carry_forward.remerge_diff(self.dir, commit)
+        _head, tip = self._shared()
+        merge = self._merge(tip, lambda: (self.dir / "shared.txt").write_bytes(b"caf\xe9\n"))
+        with self.assertRaises(carry_forward._GitFailure):
+            carry_forward.remerge_diff(self.dir, merge)
+
+    def test_resolved_merges_are_the_ones_git_did_not_make_alone(self):
+        clean = self.merge_base()
+        _head, tip = self._shared()
+        resolved = self._merge(tip, lambda: self.write("shared.txt", "both\n"))
+        tip = self.advance_base("third.txt", "x\n")
+        edited = self._merge(tip, lambda: self.write("third.txt", "edited inside a clean merge\n"))
+        chain = [{"merge": sha, "base_parent": self.rev(sha + "^2")} for sha in (clean, resolved, edited)]
+        self.assertEqual(carry_forward.resolved_merges(self.dir, chain), [resolved, edited])
+        self.assertEqual(carry_forward.resolved_merges(self.dir, chain[:1]), [])
+        self.assertEqual(carry_forward.resolved_merges(self.dir, []), [])
+        with self.assertRaises(carry_forward._GitFailure):
+            carry_forward.resolved_merges(self.dir, [{"merge": "1" * 40, "base_parent": tip}])
+        with self.assertRaises(carry_forward._GitFailure):  # a commit git lacks is not a conflict
+            carry_forward._clean_merge_tree(self.dir, self.recorded, "1" * 40)
+
+        def undecodable(*_args, **_kwargs):
+            b"caf\xe9".decode("utf-8")
+
+        with mock.patch.object(carry_forward.process, "run", undecodable), \
+                self.assertRaises(carry_forward._GitFailure):
+            carry_forward._clean_merge_tree(self.dir, self.recorded, tip)
+
+
 class BuildCarryForwardTests(_Sandbox):
     def test_one_clean_base_update_holds(self):
         base_tip = self.rev("refs/remotes/origin/main")

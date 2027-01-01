@@ -6,7 +6,7 @@ evaluation would not fix any of these. Read it when a queue entry or a `check` c
 | `pass_reason` | What clears it |
 |---|---|
 | `no-worktree` | `/ctrl-freaq:workspace-open #<issue>`: the merger never opens one. With a detail from `check`, the worktree is open but its setup commands failed: fix what the detail names, then the same command runs them again |
-| `dirty-worktree` | commit or discard the changes in the PR's worktree |
+| `dirty-worktree` | commit or discard the changes in the PR's worktree. With a detail, it says what was found there and left alone while a conflict was being resolved. A merge that a stopped run left in progress is cleared with `git merge --abort` in that worktree, never by committing it: nobody has judged what is there. A commit that run made and never pushed (check that it is the merge of the target) is dropped with `git reset --keep <the PR's head>`, never pushed; a person's own commit is theirs to keep or drop |
 | `unpushed-worktree` | push or drop the worktree's extra commits; pushing them needs a fresh evaluation |
 | `stale-worktree` | pull the PR's branch in its worktree |
 | `fork` | a person merges it on GitHub: this run cannot push to a fork's branch |

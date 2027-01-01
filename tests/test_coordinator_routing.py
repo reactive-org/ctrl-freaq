@@ -591,7 +591,8 @@ class MergerSessionTests(unittest.TestCase):
         self.assertIn("`integration` (the epic's own PR: `number` / `draft` / `approved` / `gate`", self.router)
 
     def test_a_conflict_asks_the_resolver_to_bring_the_target_in(self):
-        self.assertIn("For a `conflict` on a standard or story PR the line also asks it to merge the target's tip in (never a "
+        self.assertIn("For a `conflict` or a `resolution-failed` (the merger tried to resolve it and could not) on a standard or "
+                      "story PR the line also asks it to merge the target's tip in (never a "
                       "rebase), resolve the files, re-run its gates and push, as §3 does", self.merger)
 
     def test_a_merged_pr_is_finished_before_its_worktree_closes(self):

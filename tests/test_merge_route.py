@@ -25,7 +25,8 @@ import review_threads  # noqa: E402
 import rigor  # noqa: E402
 import workspace  # noqa: E402
 from pipelib import process  # noqa: E402
-from tests.support.mergersandbox import GREEN, REPO, VIEWER, MergerSandbox, git, issue_node  # noqa: E402
+from tests.support.mergersandbox import (  # noqa: E402
+    GREEN, HOLD, RAISE, REPO, VIEWER, MergerSandbox, class_reply, git, issue_node, resolution_reply, security_reply)
 
 HEAD = "a" * 40
 OTHER = "b" * 40
@@ -75,7 +76,17 @@ def _drop(facts, path):
 MOVED = {"carry_forward": {"holds": True, "reasons": []}}
 # The target changed a file of the PR's own, and the narrow re-check passed or failed (#288).
 RECHECKED = {"carry_forward": {"holds": False, "reasons": ["base-touches-pr-file"]}}
-PASSED = {"passed": True, "touched": ["a.py"], "moved": [], "tests": [], "plan": True}
+PASSED = {"passed": True, "touched": ["a.py"], "moved": [], "tests": [], "plan": True, "unmeasured": [], "resolutions": []}
+RESOLVED = {"carry_forward": {"holds": False, "reasons": ["resolved-conflict", "base-touches-pr-file"]}}
+
+
+def asking(accepted=False, **reasons):
+    """A passed re-check over one measured resolution that asks for ``reasons`` (underscores for hyphens)."""
+    ask = {name.replace("_", "-"): detail for name, detail in reasons.items()}
+    return dict(PASSED, resolutions=[{"merge": OTHER, "files": ["a.py"], "ask": ask, "diff_path": "d",
+                                      "accepted": accepted}])
+
+
 FAILED = dict(PASSED, passed=False, moved=["a.py"])
 FORCED = dict(MOVED, **{"config.sensitive_paths.forced_ask": True})
 RECORD = {"head": HEAD, "created_at": SINCE, "inputs": "d" * 64, "rigor": "full"}
@@ -171,7 +182,7 @@ class RouteTableTests(unittest.TestCase):
             changes = {"pr_type": pr_type, "carry_forward.reasons": ["other-base", "same-head"]}
             self.assertEqual(self.derive(changes, record=None), ("route", "leave", ["other-base"]))
         for reason in carry_forward.CARRY_REASONS:
-            if reason not in ("same-head", "base-touches-pr-file"):
+            if reason not in ("same-head",) + merge_route.RECHECK_REASONS:
                 self.assertEqual(self.derive({"carry_forward.reasons": [reason]}), ("route", "leave", [reason]))
         both = ["same-head", "inputs-changed"]
         self.assertEqual(self.derive({"carry_forward.reasons": both}), ("route", "leave", both))
@@ -191,16 +202,66 @@ class RouteTableTests(unittest.TestCase):
 
     def test_beside_any_other_reason_a_re_check_decides_nothing(self):
         for other in carry_forward.CARRY_REASONS:
-            if other == "base-touches-pr-file":
+            if other in merge_route.RECHECK_REASONS:
                 continue
-            reasons = sorted(["base-touches-pr-file", other], key=carry_forward.CARRY_REASONS.index)
-            for recheck in (PASSED, FAILED, None):
-                self.assertEqual(self.derive({"carry_forward.reasons": reasons}, recheck=recheck),
-                                 ("route", "leave", reasons))
+            for own in merge_route.RECHECK_REASONS:
+                reasons = sorted([own, other], key=carry_forward.CARRY_REASONS.index)
+                for recheck in (PASSED, FAILED, None):
+                    self.assertEqual(self.derive({"carry_forward.reasons": reasons}, recheck=recheck),
+                                     ("route", "leave", reasons))
         self.assertFalse(merge_route.needs_recheck([]))
 
+    def test_a_measured_resolution_asks_for_each_reason_until_it_is_accepted(self):
+        for reason in merge_route.ASK_REASONS:
+            ask = {reason.replace("-", "_"): "why"}
+            self.assertEqual(self.derive(RESOLVED, recheck=asking(**ask)), ("route", "ask", [reason]))
+            self.assertEqual(self.derive(RESOLVED, recheck=asking(True, **ask)), ("route", "merge", []))
+        self.assertEqual(self.derive(RESOLVED, recheck=asking()), ("route", "merge", []))
+        both = asking(resolution_raised="r", resolution_sensitive="s")
+        self.assertEqual(self.derive(RESOLVED, recheck=both)[2], ["resolution-sensitive", "resolution-raised"])
+        # Asked last: whatever else decides comes first, and an update or a wait is still owed.
+        for changes, answer in (({"merge_guard.base_moved": True}, "update"), ({"ci.class": "pending"}, "wait-ci"),
+                                ({"ci.class": "red"}, "route"), ({"pr.mergeStateStatus": "BLOCKED"}, "route")):
+            step, outcome, _reasons = self.derive(dict(RESOLVED, **changes), recheck=both)
+            self.assertEqual(step, answer)
+            self.assertNotEqual(outcome, "ask")
+
+    def test_a_resolution_nobody_measured_leaves_with_every_reason(self):
+        by_hand = dict(PASSED, passed=False, unmeasured=[OTHER])
+        self.assertEqual(self.derive(RESOLVED, recheck=by_hand), ("route", "leave", RESOLVED["carry_forward"]["reasons"]))
+
+    def test_a_conflict_is_resolved_unless_the_result_could_not_merge(self):
+        files = {"files": ["a.py"], "refusal": None}
+        refused = dict(files, refusal="no plan")
+        bound = merge_route.BASE_UPDATE_BOUND
+        self.assertEqual(self.derive(tip_missing=True, conflict=files), ("resolve", None, []))
+        self.assertEqual(self.derive(tip_missing=True, conflict=refused), ("route", "eject", ["conflict"]))
+        self.assertEqual(self.derive(tip_missing=True, conflict={"unread": "why"}), ("route", "leave", ["gate-unread"]))
+        self.assertEqual(self.derive(tip_missing=True, conflict={"files": [], "refusal": None}), ("update", None, []))
+        for conflict in (files, refused, {"unread": "why"}):
+            self.assertEqual(self.derive(tip_missing=True, conflict=conflict, updates=bound),
+                             ("route", "leave", ["update-bound"]))
+            self.assertEqual(self.derive({"pr.isDraft": True}, tip_missing=True, conflict=conflict),
+                             ("route", "leave", ["draft"]))
+            self.assertEqual(self.derive(INTEGRATION, tip_missing=True, conflict=conflict),
+                             ("route", "eject", ["base-moved"]))
+
+    def test_what_the_operator_is_asked_about_on_the_card_holds_no_gate_and_nothing_else_is_excused(self):
+        thread = dict(_thread(state="superseded"), url="u1")
+        asked = {"threads": ["u1"], "keys": ["sensitive:a.py"]}
+        ask = asking(resolution_sensitive="a.py")
+        changes = dict(RESOLVED, **{"review_threads.threads": [thread]})
+        flags = {"new": ["sensitive:a.py"], "untriaged": []}
+        self.assertEqual(self.derive(changes, recheck=ask, flags=flags, asked=asked),
+                         ("route", "ask", ["resolution-sensitive"]))
+        self.assertEqual(self.derive(changes, recheck=ask, flags=flags), ("route", "leave", ["threads", "new-flags"]))
+        more = dict(changes, **{"review_threads.threads": [thread, dict(thread, url="u2")]})
+        self.assertEqual(self.derive(more, recheck=ask, flags=flags, asked=asked), ("route", "leave", ["threads"]))
+        for late in ({"new": ["sensitive:b.py"], "untriaged": []}, {"new": [], "untriaged": ["a.py"]}):
+            self.assertEqual(self.derive(changes, recheck=ask, flags=late, asked=asked), ("route", "leave", ["new-flags"]))
+
     def test_a_failed_re_check_says_which_comparison_failed_and_where(self):
-        said = merge_route._recheck_detail({"moved": ["a.py", "b.py"], "tests": ["t.py"], "plan": False})
+        said = merge_route._recheck_detail({"moved": ["a.py", "b.py"], "tests": ["t.py"], "plan": False, "unmeasured": [], "resolutions": []})
         self.assertIn("a.py, b.py", said)
         self.assertIn("its test plan names: t.py", said)
         self.assertIn("no plan that could be read", said)
@@ -1007,6 +1068,7 @@ class NarrowRecheckTests(MergerSandbox):
         worktree, approved = updated
         facts = {"workspace": {"path": str(worktree)}, "pr": {"baseRefName": "main", "closingIssuesReferences": []},
                  "merge_guard": {"gated_head": git(["rev-parse", "HEAD"], worktree)}, "plans": {},
+                 "carry_forward": {"chain": chain(worktree, approved)},
                  "review_issue": 0}
         for number, plan in enumerate(plans):
             if not story:
@@ -1019,18 +1081,18 @@ class NarrowRecheckTests(MergerSandbox):
     def test_a_target_change_to_a_file_the_plan_calls_no_test_passes(self):
         plan = "## Changes (file-level)\n- `src/a.py`\n## Test plan\n- `tests/a_test.py`\n"
         self.assertEqual(self.recheck("src/a.py", plan), {
-            "passed": True, "touched": ["src/a.py"], "moved": [], "tests": [], "plan": True})
+            "passed": True, "touched": ["src/a.py"], "moved": [], "tests": [], "plan": True, "unmeasured": [], "resolutions": []})
 
     def test_a_target_change_to_the_prs_own_tests_fails(self):
         self.assertEqual(self.recheck("tests/a_test.py", "## Test plan\n- `tests/a_test.py`\n"), {
-            "passed": False, "touched": ["tests/a_test.py"], "moved": [], "tests": ["tests/a_test.py"], "plan": True})
+            "passed": False, "touched": ["tests/a_test.py"], "moved": [], "tests": ["tests/a_test.py"], "plan": True, "unmeasured": [], "resolutions": []})
 
     def test_a_test_folder_covers_its_files(self):
         self.assertEqual(self.recheck("tests/a_test.py", "## Test plan\n- `tests/`\n")["tests"], ["tests/a_test.py"])
 
     def test_a_test_the_plan_names_by_a_pattern_fails(self):
         self.assertEqual(self.recheck("tests/a_test.py", "## Test plan\n- `tests/*_test.py`\n"), {
-            "passed": False, "touched": ["tests/a_test.py"], "moved": [], "tests": [], "plan": False})
+            "passed": False, "touched": ["tests/a_test.py"], "moved": [], "tests": [], "plan": False, "unmeasured": [], "resolutions": []})
 
     def test_every_closing_issues_test_plan_counts(self):
         other = "## Test plan\n- `tests/other_test.py`\n"
@@ -1046,24 +1108,29 @@ class NarrowRecheckTests(MergerSandbox):
             with self.subTest(name):
                 self.assertEqual(self.judge(updated, "## Test plan\n%s\n" % line), {
                     "passed": False, "touched": ["tests/a_test.py"], "moved": [], "tests": ["tests/a_test.py"],
-                    "plan": True})
+                    "plan": True, "unmeasured": [], "resolutions": []})
 
     def test_those_forms_pass_when_the_target_changed_no_test(self):
         updated = self.updated("src/a.py")
         for name, line in self.FORMS.items():
             with self.subTest(name):
                 self.assertEqual(self.judge(updated, "## Test plan\n%s\n" % line), {
-                    "passed": True, "touched": ["src/a.py"], "moved": [], "tests": [], "plan": True})
+                    "passed": True, "touched": ["src/a.py"], "moved": [], "tests": [], "plan": True, "unmeasured": [], "resolutions": []})
 
     def test_a_named_test_the_pr_did_not_change_may_change(self):
         # Decided on 2026-12-24: only the PR's own tests count.
         plan = "## Test plan\n- `tests/a_test.py`\n- `tests/other_test.py`, unedited\n"
         self.assertEqual(self.judge(self.updated("src/a.py", "tests/other_test.py"), plan), {
-            "passed": True, "touched": ["src/a.py"], "moved": [], "tests": [], "plan": True})
+            "passed": True, "touched": ["src/a.py"], "moved": [], "tests": [], "plan": True, "unmeasured": [], "resolutions": []})
 
     def test_no_readable_plan_fails(self):
         self.assertEqual(self.recheck("src/a.py", None), {
-            "passed": False, "touched": ["src/a.py"], "moved": [], "tests": [], "plan": False})
+            "passed": False, "touched": ["src/a.py"], "moved": [], "tests": [], "plan": False, "unmeasured": [], "resolutions": []})
+
+
+def chain(worktree, approved, base="main"):
+    """``facts.carry_forward.chain`` between ``approved`` and the worktree's head."""
+    return carry_forward._chain_reason(str(worktree), base, git(["rev-parse", "HEAD"], worktree), approved, set())[1]
 
 
 def shell_escaped(path):
@@ -1387,14 +1454,14 @@ class UpdateTests(MergerSandbox):
         """``update`` with the calls of ``target.name`` numbered in ``fails`` raising, or, for ``git fetch``, failing."""
         real, calls = getattr(target, name), []
 
-        def call(*args):
+        def call(*args, **kwargs):
             if name != "_git" or args[0][0] == "fetch":
                 calls.append(args)
                 if len(calls) - 1 in fails:
                     if name == "_git":
                         return mock.Mock(returncode=128, stdout="", stderr="connection dropped\n")
                     raise RuntimeError("connection dropped")
-            return real(*args)
+            return real(*args, **kwargs)
 
         with self.in_process(), mock.patch.object(target, name, call):
             return merge_route.build_update(REPO, 1, "main", self.token, str(self.root), self.scratch / "pr-1")
@@ -1458,6 +1525,763 @@ class UpdateTests(MergerSandbox):
                 answer = merge_route.build_update(REPO, 1, "main", "t", str(self.root), folder)
             self.assertEqual((answer["outcome"], answer["reasons"], answer["details"]),
                              ("leave", ["update-refused"], {"update-refused": said}))
+
+
+class ConflictCase(MergerSandbox):
+    """PR 1 and the target both changed the middle line of `shared.txt` since its approval (#289)."""
+
+    PLAN = "## Changes (file-level)\n- `shared.txt`\n- `gone.txt`\n## Test plan\n- `other_test.txt`\n"
+    BOTH = {"shared.txt": "one\nmine\ntheirs\nthree\n"}
+
+    def conflict(self, mine=None, theirs=None, plan=PLAN):
+        self.pr = self.open_pr(1, dict({"shared.txt": "one\nmine\nthree\n"}, **(mine or {})))
+        self.pr.plan = plan
+        self.approve(self.pr)
+        self.head = self.remote(self.pr.branch)
+        self.tip = self.push_to_main(dict({"shared.txt": "one\ntheirs\nthree\n"}, **(theirs or {})))
+        self.prep()
+        return self.pr
+
+    @property
+    def folder(self):
+        return self.scratch / "pr-1"
+
+    def resolving(self):
+        return json.loads((self.folder / "resolving.json").read_text(encoding="utf-8"))
+
+    def assertUndone(self, answer, said):
+        """The PR was ejected with its branch and worktree as they were."""
+        self.assertEqual((answer["outcome"], answer["reasons"], answer["result"]), ("eject", ["resolution-failed"], None))
+        self.assertTrue(answer["details"]["resolution-failed"].startswith("shared.txt"), answer["details"])
+        self.assertIn(said, answer["details"]["resolution-failed"])
+        self.assertAsItWas()
+
+    def assertAsItWas(self):
+        path = self.worktree(self.pr)
+        self.assertEqual((git(["rev-parse", "HEAD"], path), git(["status", "--porcelain"], path)), (self.head, ""))
+        self.assertEqual(self.remote(self.pr.branch), self.head)
+        self.assertFalse((self.folder / "resolving.json").exists())
+
+    def assertLeftAlone(self, answer, said):
+        self.assertEqual((answer["step"], answer["reasons"], answer["result"]), ("pass-over", ["dirty-worktree"], None))
+        self.assertIn(said, answer["details"]["dirty-worktree"])
+
+
+class ResolveStartTests(ConflictCase):
+    def test_check_names_the_conflict_and_what_the_sub_agents_are_given(self):
+        self.conflict()
+        answer = self.route("check", self.pr)
+        self.assertEqual((answer["step"], answer["outcome"]), ("resolve", None), msg=str(answer))
+        given = answer["conflict"]
+        self.assertEqual((given["files"], given["tip"], given["phase"], given["plan_shipped_path"]),
+                         (["shared.txt"], self.tip, 1, None))
+        self.assertIn("## Test plan", Path(given["plan_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(Path(given["catalogue_path"]).read_text(encoding="utf-8"),
+                         "docs/prd.md — prd — binding — What it is.\n")
+        self.assertAsItWas()
+
+    def test_it_leaves_the_merge_in_progress_and_says_whose_it_is(self):
+        self.conflict()
+        answer = self.route("resolve-start", self.pr)
+        self.assertEqual((answer["step"], answer["result"], answer["resolution"]["files"]), (None, "started", ["shared.txt"]))
+        self.assertEqual(self.resolving(), {"token": self.token, "before": self.head, "tip": self.tip,
+                                            "files": ["shared.txt"], "merge": None})
+        self.assertEqual(Path(answer["resolution"]["files_path"]).read_text(encoding="utf-8"), "shared.txt\n")
+        sides = {side: Path(path).read_text(encoding="utf-8") for side, path in answer["resolution"]["sides"].items()}
+        self.assertIn("+mine", sides["pr"])
+        self.assertNotIn("theirs", sides["pr"])
+        self.assertIn("+theirs", sides["target"])
+        self.assertIn("<<<<<<<", (self.worktree(self.pr) / "shared.txt").read_text(encoding="utf-8"))
+        self.assertEqual(json.loads((self.folder / "state.json").read_text(encoding="utf-8"))["updates"], 1)
+        # Stopped here, the next check passes the PR over: a person may have started on the conflict.
+        self.assertEqual(self.route("check", self.pr)["reasons"], ["dirty-worktree"])
+
+    def test_a_conflict_that_is_gone_is_clean(self):
+        self.pr = self.open_pr(1)
+        self.approve(self.pr)
+        self.head = self.remote(self.pr.branch)
+        self.prep()
+        for files in (None, {"other.txt": "x\n"}):
+            if files:
+                self.push_to_main(files)
+            self.assertEqual(self.route("resolve-start", self.pr)["result"], "clean")
+            self.assertAsItWas()
+
+    def test_it_counts_and_refuses_as_an_update_does(self):
+        self.conflict()
+        for _ in range(merge_route.BASE_UPDATE_BOUND):
+            answer = self.route("update", self.pr)  # the target moved into the conflict between two calls
+            self.assertEqual((answer["step"], answer["result"]), (None, "conflict"))
+        self.assertEqual(self.route("resolve-start", self.pr)["reasons"], ["update-bound"])
+        self.assertAsItWas()
+
+    def test_an_earlier_resolutions_replies_are_gone_before_the_next_is_judged(self):
+        self.conflict()
+        self.folder.mkdir(parents=True, exist_ok=True)
+        for name in merge_route.REPLY_FILES:
+            (self.folder / name).write_text(security_reply(["shared.txt"]), encoding="utf-8")
+        self.resolve_start(self.pr, self.BOTH)
+        self.assertEqual([name for name in merge_route.REPLY_FILES if (self.folder / name).exists()], [])
+
+    def test_a_conflicted_link_is_never_handed_to_a_sub_agent(self):
+        # An edit to its path would write to whatever it points at, which the PR's author chose.
+        outside = self.tmp / "outside.txt"
+        outside.write_text("mine\n", encoding="utf-8")
+
+        def link(root, to, push):
+            (Path(root) / "link").unlink(missing_ok=True)
+            (Path(root) / "link").symlink_to(to)
+            git(["add", "-A"], root)
+            git(["commit", "-q", "-m", "link"], root)
+            git(["push", "-q", "origin", push], root)
+
+        link(self.root, "docs", "HEAD:main")
+        self.pr = self.open_pr(1)
+        self.pr.plan = self.PLAN
+        link(self.worktree(self.pr), str(outside), self.pr.branch)
+        self.approve(self.pr)
+        self.head = self.remote(self.pr.branch)
+        link(self.root, "shared.txt", "HEAD:main")
+        self.prep()
+        answer = self.route("resolve-start", self.pr)
+        self.assertEqual((answer["outcome"], answer["reasons"]), ("eject", ["resolution-failed"]), msg=str(answer))
+        self.assertIn("a symbolic link or a submodule is not edited as a file: link", answer["details"]["resolution-failed"])
+        self.assertAsItWas()
+
+    def test_a_submodule_reads_as_a_link_whichever_side_holds_it(self):
+        listed = {"100644 %s 1\ta file.py" % HEAD, "160000 %s 2\tlib" % HEAD, "100644 %s 3\tlib" % OTHER,
+                  "120000 %s 3\ta link" % HEAD}
+        with mock.patch.object(workspace, "_nul_list", return_value=listed):
+            self.assertEqual(workspace.unmerged_links("."), ["a link", "lib"])
+
+    def test_evidence_that_cannot_be_staged_undoes_the_merge(self):
+        self.conflict()
+        with self.in_process(), mock.patch.object(carry_forward, "conflict_sides", side_effect=RuntimeError("no")):
+            answer = merge_route.build_resolve_start(REPO, 1, "main", self.token, str(self.root), self.folder)
+        self.assertUndone(answer, "a read failed")
+
+
+class ResolutionRefusalTests(ConflictCase):
+    def refusal(self, **facts):
+        """The refusal over the sandbox's own conflict, with these facts changed."""
+        path = self.tmp / "plan.md"
+        path.write_text(facts.pop("plan", self.PLAN), encoding="utf-8")
+        base = {"workspace": {"path": str(self.worktree(self.pr))}, "plans": {"101": {"present": True, "body_path": str(path)}},
+                "pr": {"headRefOid": self.head, "closingIssuesReferences": [{"number": 101}]}, "review_issue": None,
+                "grounding_docs": [{"path": "docs/prd.md", "authority": "binding"}], "design": None,
+                "review_threads": {"threads": []}}
+        base.update(facts)
+        git(["fetch", "-q", "origin"], self.worktree(self.pr))
+        return merge_route.resolution_refusal(base, self.head, self.tip, ["shared.txt"])
+
+    def thread(self, **fields):
+        return dict({"f": 3, "url": "u", "origin": "pipeline", "subject": "file", "path": "shared.txt",
+                     "flags": ["sensitive:shared.txt"], "replaced": False, "retired": None, "summary": None}, **fields)
+
+    def test_a_result_that_could_merge_is_not_refused(self):
+        self.conflict()
+        self.assertIsNone(self.refusal())
+        self.assertIsNone(self.refusal(design={"check": "none"}))
+
+    def test_each_gate_the_result_would_fail_refuses(self):
+        self.conflict()
+        self.assertIn("no plan", self.refusal(plan="## Changes (file-level)\n- `shared.txt`\n"))
+        named = self.refusal(plan="## Test plan\n- `shared.txt`\n")
+        self.assertIn("files of this PR that its test plan names: shared.txt", named)
+        self.assertIn("design check", self.refusal(design={"check": "run"}))
+
+    def test_a_document_the_pr_was_judged_against_refuses(self):
+        self.conflict(theirs={"docs/prd.md": "# PRD, revised\n"})
+        self.assertIn("a document", self.refusal())
+
+    def test_a_whole_file_thread_the_card_could_not_stand_in_for_refuses(self):
+        self.conflict()
+        for held in (self.thread(origin="operator", flags=[]), self.thread(flags=["routine:shared.txt"]),
+                     self.thread(flags=["sensitive:shared.txt", "out-of-plan:t.py"]),
+                     self.thread(path="a.py", flags=["out-of-plan:a.py", "out-of-plan:shared.txt"]),
+                     self.thread(flags=["security:SEC-1:shared.txt"])):
+            with self.subTest(held["flags"], origin=held["origin"]):
+                self.assertIn("F3", self.refusal(review_threads={"threads": [held]}))
+        for free in (self.thread(), self.thread(flags=[], origin="operator", path="a.py"),
+                     self.thread(origin="operator", flags=[], replaced=True), self.thread(flags=["routine:shared.txt"], retired="x"),
+                     self.thread(flags=["design-departure:D1"], summary="abc"), self.thread(subject="line", flags=["plan:shared.txt"])):
+            self.assertIsNone(self.refusal(review_threads={"threads": [free]}))
+
+    def test_a_story_prs_plan_is_its_branch_issues(self):
+        self.open_epic()
+        story = self.open_story(1, {"shared.txt": "one\nmine\nthree\n"})
+        story.plan = self.PLAN
+        self.approve(story)
+        other = self.open_story(2, {"shared.txt": "one\ntheirs\nthree\n"})
+        self.merge(other)
+        self.epic.plans = ["## Story breakdown\n- #101 \"S\" — x\n- #102 \"S\" — x\n"]
+        self.prep("1", "--target", self.epic.branch)
+        self.assertEqual(self.route("check", story)["step"], "resolve")
+        story.plan = None
+        self.approve(story, "2026-12-20T12:00:00Z")
+        self.assertIn("no plan", self.route("check", story)["details"]["conflict"])
+
+
+class ResolveCommitTests(ConflictCase):
+    def test_it_commits_locally_and_stages_the_remerge_diff(self):
+        self.conflict()
+        self.resolve_start(self.pr, self.BOTH)
+        answer = self.resolve_commit(self.pr, self.BOTH)
+        merge = git(["rev-parse", "HEAD"], self.worktree(self.pr))
+        self.assertEqual((answer["step"], answer["result"], answer["resolution"]["merge"]), (None, "committed", merge))
+        self.assertEqual(self.remote(self.pr.branch), self.head)  # nothing is pushed until it is judged
+        self.assertEqual(self.resolving()["merge"], merge)
+        self.assertEqual(git(["log", "-1", "--format=%B"], self.worktree(self.pr)),
+                         "Merge remote-tracking branch 'origin/main' into 1-change\n\n"
+                         "Conflicts resolved by the merge queue in shared.txt.")
+        diff = Path(answer["resolution"]["diff_path"])
+        self.assertEqual(diff.name, "resolution-%s.diff" % merge)
+        self.assertIn("-<<<<<<<", diff.read_text(encoding="utf-8"))
+        self.assertEqual(Path(answer["resolution"]["files_path"]).read_text(encoding="utf-8"), "shared.txt\n")
+        # A call the host stopped after the commit runs again, and only stages the evidence.
+        diff.unlink()
+        again = self.resolve_commit(self.pr, self.BOTH)
+        self.assertEqual((again["result"], again["resolution"]), ("committed", answer["resolution"]))
+        self.assertTrue(diff.exists())
+
+    def test_a_reply_that_does_not_say_every_file_is_resolved_ejects(self):
+        self.conflict()
+        rows = ((resolution_reply(["shared.txt"], "failed"), "could not resolve it: shared.txt"), ("", "could not be read"),
+                (resolution_reply([]), "exactly the conflicted files"),
+                (resolution_reply(["shared.txt", "other.txt"]), "exactly the conflicted files"),
+                (resolution_reply(["shared.txt"]) + "I also changed the config.\n", "could not be read"))
+        for reply, said in rows:
+            with self.subTest(said):
+                (self.folder / "state.json").unlink(missing_ok=True)
+                self.resolve_start(self.pr, self.BOTH)
+                self.assertUndone(self.resolve_commit(self.pr, None, reply), said)
+
+    def test_an_edit_anywhere_else_and_a_marker_left_behind_eject(self):
+        self.conflict()
+        self.resolve_start(self.pr, dict(self.BOTH, **{"docs/prd.md": "# Mine\n"}))
+        self.assertUndone(self.resolve_commit(self.pr, self.BOTH), "docs/prd.md")
+        self.resolve_start(self.pr, {})
+        self.assertUndone(self.resolve_commit(self.pr, self.BOTH), "conflict markers left")
+
+    def test_a_resolution_that_leaves_nothing_to_judge_ejects(self):
+        self.conflict()
+        self.resolve_start(self.pr, self.BOTH)
+        verdict = self.reply("verdict", resolution_reply(self.BOTH))
+        real, reads = carry_forward.remerge_diff, []
+
+        def emptied(*args):  # `commit_conflict_merge` reads it first, to compare the commit with git's own merge
+            reads.append(args)
+            return real(*args) if len(reads) == 1 else ("\n", [])
+
+        with self.in_process(), mock.patch.object(carry_forward, "remerge_diff", emptied):
+            answer = merge_route.build_resolve_commit(REPO, 1, "main", self.token, str(self.root), self.folder, str(verdict))
+        self.assertUndone(answer, "nothing to judge")
+
+    def test_a_conflict_in_a_file_the_target_renamed_ejects_before_any_push(self):
+        lines = ["line %d\n" % n for n in range(40)]
+        self.push_to_main({"old.txt": "".join(lines)})
+        self.pr = self.open_pr(1, {"old.txt": "".join(["mine\n"] + lines[1:])})
+        self.pr.plan = self.PLAN
+        self.approve(self.pr)
+        self.head = self.remote(self.pr.branch)
+        (self.root / "old.txt").unlink()
+        self.push_to_main({"new.txt": "".join(["theirs\n"] + lines[1:])})
+        self.prep()
+        self.assertEqual(self.route("check", self.pr)["conflict"]["files"], ["new.txt"])
+        self.resolve_start(self.pr, {"new.txt": "".join(["mine\n", "theirs\n"] + lines[1:])})
+        answer = self.resolve_commit(self.pr, ["new.txt"])
+        self.assertEqual(answer["reasons"], ["resolution-failed"])
+        self.assertIn("outside the conflicted files: old.txt", answer["details"]["resolution-failed"])
+        self.assertAsItWas()
+
+
+class ResolveResumeTests(ConflictCase):
+    """What `resolve-commit` and `resolve-push` test before they touch a worktree a person may have been in."""
+
+    def setUp(self):
+        super().setUp()
+        self.conflict()
+        self.resolve_start(self.pr, self.BOTH)
+
+    def calls(self):
+        return (lambda: self.resolve_commit(self.pr, self.BOTH), lambda: self.resolve_push(self.pr, self.BOTH))
+
+    def test_a_resolution_that_is_not_this_runs_is_left_alone(self):
+        kept = self.folder / "resolving.json"
+        mine = self.resolving()
+        for call in self.calls():
+            for text in (None, "not json", json.dumps(dict(mine, token="another"))):
+                kept.unlink(missing_ok=True)
+                if text is not None:
+                    kept.write_text(text, encoding="utf-8")
+                self.assertLeftAlone(call(), "no resolution in progress")
+                self.assertEqual((self.worktree(self.pr) / "shared.txt").read_text(encoding="utf-8"), self.BOTH["shared.txt"])
+
+    def test_a_commit_someone_made_meanwhile_is_left_alone(self):
+        git(["add", "-A"], self.worktree(self.pr))
+        git(["commit", "-q", "-m", "a person's own resolution"], self.worktree(self.pr))
+        theirs = git(["rev-parse", "HEAD"], self.worktree(self.pr))
+        for call in self.calls():
+            self.assertLeftAlone(call(), "a commit this run did not record")
+            self.assertEqual(git(["rev-parse", "HEAD"], self.worktree(self.pr)), theirs)
+
+    def test_a_commit_or_an_edit_on_top_of_the_resolution_is_left_alone(self):
+        self.resolve_commit(self.pr, self.BOTH)
+        self.write(self.worktree(self.pr), {"note.txt": "mine\n"})
+        self.assertLeftAlone(self.resolve_push(self.pr, self.BOTH), "changed after the resolution")
+        top = self.commit(self.worktree(self.pr), {"note.txt": "mine\n"})
+        self.assertLeftAlone(self.resolve_push(self.pr, self.BOTH), "a commit this run did not record")
+        self.assertEqual(git(["rev-parse", "HEAD"], self.worktree(self.pr)), top)
+
+    def test_a_pr_that_closed_moved_or_was_retargeted_is_undone_and_read_again(self):
+        def moved():
+            # `HEAD` of the worktree has not moved, so nothing of that commit is there to lose.
+            tree = git(["rev-parse", "refs/heads/1-change^{tree}"], self.origin.path)
+            made = git(["-c", "user.name=x", "-c", "user.email=x@y", "commit-tree", "-p", self.head, "-m", "more", tree],
+                       self.origin.path)
+            git(["update-ref", "refs/heads/1-change", made], self.origin.path)
+            self.head, self.back = made, self.head
+
+        def unmoved():
+            git(["update-ref", "refs/heads/1-change", self.back], self.origin.path)
+            self.head = self.back
+
+        rows = ((lambda: setattr(self.pr, "state", "CLOSED"), lambda: setattr(self.pr, "state", "OPEN")),
+                (lambda: setattr(self.pr, "base", "other"), lambda: setattr(self.pr, "base", "main")), (moved, unmoved))
+        for index, (change, back) in enumerate(rows):
+            for call, committed in zip(self.calls(), (False, True)):
+                with self.subTest(index, committed=committed):
+                    if not (self.folder / "resolving.json").exists():
+                        (self.folder / "state.json").unlink(missing_ok=True)
+                        self.resolve_start(self.pr, self.BOTH)
+                    if committed:
+                        self.resolve_commit(self.pr, self.BOTH)
+                    change()
+                    answer = call()
+                    self.assertEqual((answer["step"], answer["result"]), (None, "clean"), msg=str(answer))
+                    back()
+                    self.assertAsItWas()
+
+    def test_a_merge_no_longer_in_progress_ejects(self):
+        git(["merge", "--abort"], self.worktree(self.pr))
+        self.assertUndone(self.resolve_commit(self.pr, self.BOTH), "no longer in progress")
+
+    def test_nothing_is_pushed_before_a_commit(self):
+        self.assertUndone(self.resolve_push(self.pr, self.BOTH), "no resolution is committed")
+
+    def test_a_pr_that_cannot_be_read_costs_neither_its_approval_nor_its_resolution(self):
+        self.gh_fail = [["pr", "view"]]
+        for call in self.calls():
+            self.assertLeftAlone(call(), "could not be read")
+        self.gh_fail = ()
+        self.assertEqual(self.resolve_commit(self.pr, self.BOTH)["result"], "committed")
+
+
+class ResolvePushTests(ConflictCase):
+    def setUp(self):
+        super().setUp()
+        self.conflict()
+
+    def ledger(self):
+        return json.loads((self.folder / "resolutions.json").read_text(encoding="utf-8"))
+
+    def test_a_judged_resolution_is_recorded_and_pushed(self):
+        answer = self.resolve(self.pr, self.BOTH)
+        merge = self.remote(self.pr.branch)
+        self.assertEqual((answer["step"], answer["result"], answer["after"]), (None, "pushed", merge))
+        self.assertEqual(self.ledger(), [{"merge": merge, "before": self.head, "tip": self.tip, "files": ["shared.txt"],
+                                          "sensitive": [], "ask": {}, "diff_path": answer["resolution"]["diff_path"]}])
+        self.assertFalse((self.folder / "resolving.json").exists())
+        self.assertEqual(json.loads((self.folder / "checks.json").read_text(encoding="utf-8"))["head"], self.head)
+
+    def test_a_push_that_landed_under_a_stopped_call_is_pushed(self):
+        self.resolve_start(self.pr, self.BOTH)
+        self.resolve_commit(self.pr, self.BOTH)
+        kept = (self.folder / "resolving.json").read_text(encoding="utf-8")
+        merge = self.resolve_push(self.pr, self.BOTH)["after"]
+        for call in (self.resolve_push, self.resolve_commit):
+            (self.folder / "resolving.json").write_text(kept, encoding="utf-8")
+            answer = call(self.pr, self.BOTH)
+            self.assertEqual((answer["result"], answer["after"]), ("pushed", merge))
+            self.assertEqual(git(["rev-parse", "HEAD"], self.worktree(self.pr)), merge)
+
+    def test_a_push_stopped_before_it_landed_leaves_every_check_still_owed(self):
+        # The stopped call had already named this head in `checks.json`, with a check no rollup shows yet.
+        self.resolve_start(self.pr, self.BOTH)
+        self.resolve_commit(self.pr, self.BOTH)
+        checks = self.folder / "checks.json"
+        checks.write_text(json.dumps({"head": self.head, "names": [["CheckRun", None, "ci/slow"]]}), encoding="utf-8")
+        merge = self.resolve_push(self.pr, self.BOTH)["after"]
+        owed = merge_route._expected_checks(self.folder, str(self.worktree(self.pr)), merge)
+        self.assertEqual({name for _kind, _workflow, name in owed}, {"ci/build", "ci/slow"})
+
+    def test_an_unread_reply_is_asked_for_once_more_then_taken_strictly(self):
+        self.resolve_start(self.pr, self.BOTH)
+        self.resolve_commit(self.pr, self.BOTH)
+        answer = self.resolve_push(self.pr, self.BOTH, judgment="")
+        self.assertEqual((answer["step"], answer["result"], answer["resolution"]["unread"]), (None, "unread", ["judgment"]))
+        self.assertEqual(self.remote(self.pr.branch), self.head)
+        self.assertEqual(self.resolve_push(self.pr, self.BOTH, "--final", judgment="")["result"], "pushed")
+        self.assertEqual(list(self.ledger()[0]["ask"]), ["resolution-raised"])
+
+    def test_a_finding_and_a_pass_that_did_not_finish_undo_it(self):
+        finding = security_reply(["shared.txt"], "shared.txt:2 — injection — high — x — y")
+        self.resolve_start(self.pr, self.BOTH)
+        self.resolve_commit(self.pr, self.BOTH)
+        self.assertUndone(self.resolve_push(self.pr, self.BOTH, security=finding, judgment=""), "injection")
+        self.resolve_start(self.pr, self.BOTH)
+        self.resolve_commit(self.pr, self.BOTH)
+        unfinished = security_reply([])
+        self.assertEqual(self.resolve_push(self.pr, self.BOTH, security=unfinished)["resolution"]["unread"], ["security"])
+        self.assertUndone(self.resolve_push(self.pr, self.BOTH, "--final", security=unfinished), "did not finish")
+        self.assertFalse((self.folder / "resolutions.json").exists())
+
+    def test_a_rejected_push_leaves_with_the_worktree_back_at_its_head(self):
+        hook = self.origin.path / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho no pushes today >&2\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        answer = self.resolve(self.pr, self.BOTH)
+        self.assertEqual((answer["outcome"], answer["reasons"], answer["result"]), ("leave", ["update-refused"], None))
+        self.assertIn("no pushes today", answer["details"]["update-refused"])
+        self.assertAsItWas()
+        self.assertFalse((self.folder / "checks.json").exists())
+
+    def test_a_second_resolution_keeps_the_firsts_evidence(self):
+        first = self.resolve(self.pr, self.BOTH)
+        self.push_to_main({"shared.txt": "one\ntheirs again\nthree\n"})
+        self.assertEqual(self.route("check", self.pr)["step"], "resolve")
+        second = self.resolve(self.pr, {"shared.txt": "one\nmine\ntheirs again\nthree\n"})
+        paths = [entry["diff_path"] for entry in self.ledger()]
+        self.assertEqual(paths, [first["resolution"]["diff_path"], second["resolution"]["diff_path"]])
+        self.assertTrue(all(Path(path).exists() for path in paths))
+        answer = self.route("check", self.pr)
+        self.assertEqual((answer["outcome"], len(answer["recheck"]["resolutions"])), ("merge", 2), msg=str(answer))
+
+    def test_a_ledger_that_is_lost_or_corrupt_sends_the_pr_back(self):
+        self.resolve(self.pr, self.BOTH)
+        self.assertEqual(self.route("check", self.pr)["outcome"], "merge")
+        path = self.folder / "resolutions.json"
+        entry = self.ledger()[0]
+        for broken in ("", "{}", "[1]", json.dumps([dict(entry, ask={"other": "x"})]), json.dumps([dict(entry, files="a")]),
+                       json.dumps([dict(entry, files=[1])]), json.dumps([dict(entry, more=1)])):
+            path.write_text(broken, encoding="utf-8")
+            self.assertEqual(merge_route._read_ledger(self.folder), [])
+        answer = self.route("check", self.pr)
+        self.assertEqual((answer["outcome"], answer["reasons"]), ("leave", ["resolved-conflict", "base-touches-pr-file"]))
+        self.assertIn(self.remote(self.pr.branch)[:7], answer["details"]["resolved-conflict"])
+
+
+class ResolveFailureTests(ConflictCase):
+    """git fails where a resolve call cleans up: the PR loses its turn or its approval, and never the whole run."""
+
+    def setUp(self):
+        super().setUp()
+        self.conflict()
+        self.resolve_start(self.pr, self.BOTH)
+
+    def call(self, build, *args, fail="reset"):
+        real = workspace._git
+
+        def git_call(argv, cwd):
+            if argv[0] == fail:
+                return mock.Mock(returncode=128, stdout="", stderr="cannot %s here\n" % fail)
+            return real(argv, cwd)
+
+        with self.in_process(), mock.patch.object(workspace, "_git", git_call):
+            return merge_route._for_one_pr(build, REPO, 1, "main", self.token, str(self.root), self.folder, *args)
+
+    def replies(self, security):
+        return {"class": str(self.reply("class", class_reply({"shared.txt": "imports"}))),
+                "judgment": str(self.reply("judgment", HOLD)), "security": str(self.reply("security", security))}
+
+    def test_a_failed_undo_never_hides_what_failed_the_resolution(self):
+        answer = self.call(merge_route.build_resolve_commit, str(self.reply("verdict", resolution_reply(["shared.txt"], "failed"))))
+        self.assertEqual((answer["outcome"], answer["reasons"]), ("eject", ["resolution-failed"]))
+        for said in ("could not resolve it", "could not be put back", "cannot reset here"):
+            self.assertIn(said, answer["details"]["resolution-failed"])
+
+    def test_a_finding_still_ejects_and_a_refused_push_still_leaves(self):
+        self.resolve_commit(self.pr, self.BOTH)
+        kept = (self.folder / "resolving.json").read_text(encoding="utf-8")
+        found = security_reply(["shared.txt"], "shared.txt:2 — injection — high — x — y")
+        answer = self.call(merge_route.build_resolve_push, self.replies(found))
+        self.assertEqual((answer["outcome"], answer["reasons"]), ("eject", ["resolution-failed"]))
+        self.assertIn("injection", answer["details"]["resolution-failed"])
+        (self.folder / "resolving.json").write_text(kept, encoding="utf-8")
+        hook = self.origin.path / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho no pushes today >&2\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        answer = self.call(merge_route.build_resolve_push, self.replies(security_reply(["shared.txt"])))
+        self.assertEqual((answer["outcome"], answer["reasons"]), ("leave", ["update-refused"]))
+        for said in ("no pushes today", "cannot reset here"):
+            self.assertIn(said, answer["details"]["update-refused"])
+        self.assertFalse((self.folder / "checks.json").exists())
+
+    def test_a_worktree_that_cannot_be_read_passes_the_pr_over_untouched(self):
+        answer = self.call(merge_route.build_resolve_commit, "x", fail="worktree")
+        self.assertLeftAlone(answer, "cannot worktree here")
+        self.assertEqual(self.resolving()["merge"], None)
+        self.assertEqual(self.resolve_commit(self.pr, self.BOTH)["result"], "committed")
+
+    def test_a_usage_error_still_exits(self):
+        with redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit) as exit_:
+            merge_route._for_one_pr(lambda *_args: (sys.stderr.write("wrong"), sys.exit(2)), REPO, 1)
+        self.assertEqual((exit_.exception.code, said.getvalue()), (2, "wrong"))
+
+
+class EditDeleteTests(ConflictCase):
+    def test_a_file_kept_as_git_left_it_still_counts_for_the_sensitive_match(self):
+        # Git's `--name-only` leaves it out, since the remerge has that content too; the diff itself holds one header line.
+        self.push_to_main({"gone.txt": "a\nb\nc\n", "CLAUDE.md": "<!-- pr-evaluator-sensitive-paths -->\n- `gone.txt`\n"
+                                                                 "<!-- /pr-evaluator-sensitive-paths -->\n"})
+        self.pr = self.open_pr(1, {"gone.txt": "a\nmine\nc\n", "shared.txt": "one\nmine\nthree\n"})
+        self.pr.plan = self.PLAN
+        self.approve(self.pr, full_rules=True)
+        self.head = self.remote(self.pr.branch)
+        (self.root / "gone.txt").unlink()
+        self.push_to_main({"shared.txt": "one\ntheirs\nthree\n"})
+        self.prep()
+        files = dict(self.BOTH, **{"gone.txt": "a\nmine\nc\n"})
+        answer = self.resolve(self.pr, files)
+        self.assertEqual((answer["result"], answer["resolution"]["sensitive"]), ("pushed", ["gone.txt"]))
+        self.assertEqual(carry_forward.remerge_diff(str(self.root), answer["after"])[1], ["shared.txt"])
+        self.assertEqual(Path(answer["resolution"]["files_path"]).read_text(encoding="utf-8"), "gone.txt\nshared.txt\n")
+        # It has no conflict markers either, so no diff shows what was left out of it, whatever its class.
+        self.assertEqual(self.route("check", self.pr)["reasons"], ["resolution-sensitive", "resolution-not-mechanical"])
+
+
+class UnmarkedFileTests(ConflictCase):
+    """A lockfile, classed mechanical, whose resolution leaves out one of the target's two entries."""
+
+    def resolved(self, attributes, mine="a\nmine\n", result="a\nmine\ntheirs 1\n"):
+        self.push_to_main({".gitattributes": attributes, "x.lock": "a\n"})
+        self.pr = self.open_pr(1, {"x.lock": mine})
+        self.pr.plan = self.PLAN.replace("`gone.txt`", "`x.lock`")
+        self.approve(self.pr)
+        self.push_to_main({"x.lock": "a\ntheirs 1\ntheirs 2\n"})
+        self.prep()
+        answer = self.resolve(self.pr, {"x.lock": result}, kinds={"x.lock": "lockfile"})
+        self.assertEqual(answer["result"], "pushed", msg=str(answer))
+        return self.route("check", self.pr)
+
+    def test_a_file_git_does_not_merge_by_line_always_asks(self):
+        answer = self.resolved("*.lock -merge\n")
+        self.assertEqual((answer["outcome"], answer["reasons"]), ("ask", ["resolution-not-mechanical"]), msg=str(answer))
+        self.assertIn("x.lock: its diff holds no conflict markers", answer["details"]["resolution-not-mechanical"])
+
+    def test_a_marker_line_of_the_prs_own_is_not_gits(self):
+        self.assertEqual(self.resolved("*.lock -merge\n", mine="a\n<<<<<<< mine\n")["reasons"], ["resolution-not-mechanical"])
+
+    def test_a_marked_one_is_judged_by_its_class(self):
+        self.assertEqual(self.resolved("")["outcome"], "merge")
+
+
+class JudgedTests(unittest.TestCase):
+    """The three replies read together."""
+
+    FILES = ["a.py", "b.lock"]
+
+    def judged(self, **replies):
+        given = {"class": class_reply({"a.py": "imports", "b.lock": "lockfile"}), "judgment": HOLD,
+                 "security": security_reply(self.FILES)}
+        given.update({name.rstrip("_"): text for name, text in replies.items()})
+        return merge_route._judged(given, self.FILES)
+
+    def test_three_plain_answers_ask_nothing(self):
+        self.assertEqual(self.judged(), ([], [], {}))
+        self.assertEqual(self.judged(judgment="```\n%s```\n" % HOLD), ([], [], {}))
+
+    def test_what_each_judge_can_make_the_operator_be_asked(self):
+        _found, unread, asks = self.judged(class_=class_reply({"a.py": None, "b.lock": "lockfile"}), judgment=RAISE)
+        self.assertEqual((unread, sorted(asks)), ([], ["resolution-not-mechanical", "resolution-raised"]))
+        self.assertIn("a.py", asks["resolution-not-mechanical"])
+        self.assertNotIn("b.lock", asks["resolution-not-mechanical"])
+        self.assertIn("seam at shared.txt:2", asks["resolution-raised"])
+
+    def test_a_reply_that_says_anything_it_was_not_asked_for_is_unread(self):
+        whole = class_reply({"a.py": "imports", "b.lock": "lockfile"})
+        cover = security_reply(self.FILES)
+        rows = (
+            ("class", "class_", ("", "code: AMBIGUOUS", class_reply({"a.py": "imports"}), whole + "One more thing.\n",
+                                 class_reply({"a.py": "imports", "b.lock": "lockfile", "c.py": "imports"}))),
+            ("judgment", "judgment", ("", "## Judgment\ncode: AMBIGUOUS\n", HOLD + RAISE, HOLD + "But see a.py:3.\n",
+                                      "The change is risky.\n" + HOLD, "## Judgment\nverdict: maybe\n")),
+            ("security", "security", ("", "## Exception\ncode: AMBIGUOUS\n", security_reply(["a.py"]),
+                                      security_reply(self.FILES + ["c.py"]), cover + "Watch a.py, it is exploitable.\n")),
+        )
+        strict = {"class": ["resolution-not-mechanical"], "judgment": ["resolution-raised"], "security": []}
+        for name, key, texts in rows:
+            for text in texts:
+                with self.subTest(name, text=text):
+                    found, unread, asks = self.judged(**{key: text})
+                    self.assertEqual((found, unread, list(asks)), ([], [name], strict[name]))
+
+    def test_a_finding_counts_in_a_reply_that_is_otherwise_unread(self):
+        found, unread, _asks = self.judged(security="## Findings\n1. a.py:2 — injection — high — x — y\n")
+        self.assertEqual((len(found), unread), (1, ["security"]))
+
+
+class MergeStateTests(ConflictCase):
+    """GitHub's own word on a conflict, at a head that holds the target's tip (#289)."""
+
+    def check(self, *states):
+        real, reads = merge_route.read_pr, []
+
+        def read(*args, **kwargs):
+            pr = real(*args, **kwargs)
+            reads.append(states[min(len(reads), len(states) - 1)])
+            return dict(pr, mergeStateStatus=reads[-1])
+
+        self.pr.merge_state = "DIRTY"  # what the facts hold, read before the waits
+        with self.in_process(), mock.patch.object(merge_route, "read_pr", read):
+            return merge_route.build_check(REPO, 1, "main", self.token, str(self.root), self.folder)[0]
+
+    def test_a_dirty_left_from_before_the_push_is_waited_out(self):
+        self.conflict()
+        self.resolve(self.pr, self.BOTH)
+        self.assertEqual(self.check("DIRTY", "DIRTY", "DIRTY", "UNKNOWN")["outcome"], "merge")
+        self.assertEqual(self.check("DIRTY", "BLOCKED")["reasons"], ["blocked"])
+
+    def test_one_that_stays_dirty_ejects_and_one_that_cannot_be_read_leaves(self):
+        self.conflict()
+        self.resolve(self.pr, self.BOTH)
+        answer = self.check("DIRTY")
+        self.assertEqual((answer["outcome"], answer["reasons"], answer["details"]), ("eject", ["conflict"], {}))
+        with mock.patch.object(merge_route, "_settled_merge_state", side_effect=RuntimeError("no")):
+            self.assertEqual(self.check("DIRTY")["reasons"], ["gate-unread"])
+
+
+class ResolvedRecheckTests(MergerSandbox):
+    """`narrow_recheck` and `asked_about` over merges since the approval, resolved and clean ones, in one worktree."""
+
+    LINES = ["line %d" % n for n in range(1, 31)]
+
+    def text(self, **edits):
+        return "\n".join(edits.get("l%d" % n, line) for n, line in enumerate(self.LINES, 1)) + "\n"
+
+    def setUp(self):
+        super().setUp()
+        self.push_to_main({"a.py": self.text(), "b.py": self.text()})
+        self.pr = self.open_pr(1, {name: self.text(l1="mine", l15="mine too") for name in ("a.py", "b.py")})
+        self.approved = self.remote(self.pr.branch)
+        self.path = self.worktree(self.pr)
+        self.ledger = []
+
+    def take(self, target, resolved=None, files=("a.py",), sensitive=()):
+        """The target takes ``target``, which is merged in: cleanly, or with ``resolved`` written and recorded as measured."""
+        self.push_to_main(target)
+        git(["fetch", "-q", "origin"], self.path)
+        if resolved is None:
+            git(["merge", "-q", "--no-ff", "--no-edit", "origin/main"], self.path)
+            return
+        before = git(["rev-parse", "HEAD"], self.path)
+        with self.assertRaises(RuntimeError):
+            git(["merge", "-q", "--no-ff", "--no-edit", "origin/main"], self.path)
+        merge = self.commit(self.path, resolved, "resolved")
+        self.ledger.append({"merge": merge, "before": before, "tip": self.remote("main"), "files": list(files),
+                            "sensitive": list(sensitive), "ask": {"resolution-raised": "why"}, "diff_path": "d-" + merge})
+
+    def facts(self, threads=()):
+        plan = self.tmp / "plan.md"
+        plan.write_text("## Test plan\n- `tests/a_test.py`\n", encoding="utf-8")
+        return {"workspace": {"path": str(self.path)}, "review_issue": None,
+                "pr": {"baseRefName": "main", "closingIssuesReferences": [{"number": 1}]},
+                "merge_guard": {"gated_head": git(["rev-parse", "HEAD"], self.path)},
+                "plans": {"1": {"present": True, "body_path": str(plan)}},
+                "carry_forward": {"chain": chain(self.path, self.approved)}, "review_threads": {"threads": list(threads)}}
+
+    def recheck(self, **args):
+        return merge_route.narrow_recheck(self.facts(), {"head": self.approved}, self.ledger, **args)
+
+    def test_a_measured_resolution_passes_and_is_reported(self):
+        self.take({"a.py": self.text(l1="theirs")}, {"a.py": self.text(l1="mine\ntheirs", l15="mine too")})
+        answer = self.recheck()
+        merge = self.ledger[0]["merge"]
+        self.assertEqual((answer["passed"], answer["touched"], answer["moved"], answer["unmeasured"]), (True, ["a.py"], [], []))
+        self.assertEqual(answer["resolutions"], [{"merge": merge, "files": ["a.py"], "ask": {"resolution-raised": "why"},
+                                                  "diff_path": "d-" + merge, "accepted": False}])
+        self.assertTrue(self.recheck(accepted=frozenset({merge}))["resolutions"][0]["accepted"])
+        entry, self.ledger = self.ledger, []
+        answer = self.recheck()
+        self.assertEqual((answer["passed"], answer["unmeasured"], answer["resolutions"]), (False, [merge], []))
+        self.ledger = entry
+
+    def test_a_change_a_later_clean_merge_absorbed_from_a_resolved_file_is_found(self):
+        self.take({"a.py": self.text(l1="theirs")}, {"a.py": self.text(l1="mine\ntheirs", l15="mine too")})
+        self.take({"a.py": self.text(l1="theirs", l15="mine too")})
+        self.assertEqual(self.recheck()["moved"], ["a.py"])
+        # And between two resolutions.
+        self.take({"a.py": self.text(l1="theirs again", l15="mine too")},
+                  {"a.py": self.text(l1="mine\ntheirs again", l15="mine too")})
+        answer = self.recheck()
+        self.assertEqual((answer["passed"], answer["moved"], len(answer["resolutions"])), (False, ["a.py"], 2))
+
+    def test_a_change_absorbed_outside_the_resolved_files_is_found(self):
+        self.take({"a.py": self.text(l1="theirs"), "b.py": self.text(l15="mine too")},
+                  {"a.py": self.text(l1="mine\ntheirs", l15="mine too")})
+        answer = self.recheck()
+        self.assertEqual((answer["passed"], answer["moved"]), (False, ["b.py"]))
+
+    def thread(self, *flags, **fields):
+        return dict({"f": 1, "url": "u1", "origin": "pipeline", "subject": "file", "path": flags[0].partition(":")[2],
+                     "flags": list(flags), "state": "superseded", "replaced": False, "retired": None}, **fields)
+
+    def asked(self, *threads):
+        return merge_route.asked_about(self.facts(threads), {"head": self.approved}, self.ledger)
+
+    def test_the_card_stands_in_for_a_sensitive_files_own_thread(self):
+        self.take({"a.py": self.text(l1="theirs")}, {"a.py": self.text(l1="mine\ntheirs", l15="mine too")}, sensitive=["a.py"])
+        own, group = self.thread("sensitive:a.py"), self.thread("sensitive:a.py", "sensitive:b.py", url="u2")
+        self.assertEqual(self.asked(own), {"threads": ["u1"], "keys": ["sensitive:a.py"]})
+        self.assertEqual(self.asked(group), {"threads": ["u2"], "keys": ["sensitive:a.py", "sensitive:b.py"]})
+        for other in (self.thread("sensitive:a.py", "out-of-plan:a.py"), self.thread("sensitive:a.py", state="changes-requested"),
+                      self.thread("sensitive:a.py", origin="operator"), self.thread("sensitive:a.py", state="unreviewed"),
+                      self.thread("routine:a.py"), self.thread("sensitive:a.py", subject="line")):
+            self.assertEqual(self.asked(other), {"threads": [], "keys": ["sensitive:a.py"]})
+        # The group's other member moves too, by no resolution's doing.
+        self.take({"b.py": self.text(l29="theirs"), "a.py": self.text(l1="theirs")})
+        self.assertEqual(self.asked(group)["threads"], [])
+        self.assertEqual(self.asked(own)["threads"], ["u1"])
+        # And the target changes the resolved file again: the answer no longer covers what it says.
+        self.take({"a.py": self.text(l1="theirs", l29="theirs"), "b.py": self.text(l29="theirs")})
+        self.assertEqual(self.asked(own), {"threads": [], "keys": []})
+
+    def test_nothing_is_excused_without_the_resolution_on_record_as_sensitive(self):
+        self.take({"a.py": self.text(l1="theirs")}, {"a.py": self.text(l1="mine\ntheirs", l15="mine too")})
+        self.assertEqual(self.asked(self.thread("sensitive:a.py")), {"threads": [], "keys": []})
+        self.ledger = []
+        self.assertEqual(self.asked(self.thread("sensitive:a.py")), {"threads": [], "keys": []})
+
+
+class AcceptedResolutionTests(ConflictCase):
+    def test_an_accepted_resolution_gives_a_spent_bound_back_once(self):
+        self.conflict()
+        merge = self.resolve(self.pr, self.BOTH, judgment=RAISE)["after"]
+        self.assertEqual(self.route("check", self.pr)["reasons"], ["resolution-raised"])
+        state = self.folder / "state.json"
+
+        def updates(count=None):
+            kept = json.loads(state.read_text(encoding="utf-8"))
+            if count is not None:
+                state.write_text(json.dumps(dict(kept, updates=count)), encoding="utf-8")
+            return kept["updates"]
+
+        updates(merge_route.BASE_UPDATE_BOUND)
+        self.push_to_main({"other.txt": "x\n"})
+        self.assertEqual(self.route("check", self.pr)["reasons"], ["update-bound"])
+        accepted = ("--accept-resolution", merge)
+        self.assertEqual(self.route("check", self.pr, *accepted)["step"], "update")
+        after = self.route("update", self.pr)["after"]
+        self.assertEqual(updates(), 1)
+        self.assertEqual(self.route("check", self.pr, "--after-push", after, *accepted)["outcome"], "merge")
+        updates(merge_route.BASE_UPDATE_BOUND)
+        self.route("check", self.pr, *accepted)
+        self.assertEqual(updates(), merge_route.BASE_UPDATE_BOUND)
+        # A commit that is no resolution of this PR's gives nothing back.
+        self.route("check", self.pr, "--accept-resolution", self.head)
+        self.assertEqual(updates(), merge_route.BASE_UPDATE_BOUND)
 
 
 class PostMergeTests(MergerSandbox):

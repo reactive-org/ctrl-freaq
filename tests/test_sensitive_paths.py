@@ -645,5 +645,66 @@ class AssessTests(SandboxCase):
             )
 
 
+class AssessPathsTests(SandboxCase):
+    """`assess_paths` (#289): `assess`'s declaration-and-match half over paths the caller holds — the files a conflict's
+    resolution wrote, read once against each side of the merge."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("CLAUDE.md", _block("- `infra/`"))
+        self.write("infra/a.tf", "a\n")
+        self.commit("seed")
+        _git(["push", "-q", "origin", "HEAD:main"], self.root)
+        _git(["checkout", "-q", "-b", "feature"], self.root)
+
+    def test_it_is_assess_for_the_same_paths(self):
+        self.write("infra/main.tf", "x\n")
+        self.write("CLAUDE.md", _block("- `infra/`", "- `docs/`"))
+        self.commit()
+        whole = sensitive_paths.assess(self.root, base_ref="main")
+        part = sensitive_paths.assess_paths(self.root, whole["paths"], whole["base"])
+        self.assertEqual(len(whole["matches"]), 2)
+        self.assertEqual(part, {key: whole[key] for key in ("present", "source", "patterns", "matches", "error")})
+        self.assertEqual(sensitive_paths.assess_paths(self.root, ["infra/a.tf"], whole["base"])["matches"][-1],
+                         {"pattern": "infra/", "path": "infra/a.tf"})
+
+    def _resolved(self, pr, base, resolution):
+        """Merge a base whose `CLAUDE.md` is `base` into a PR whose is `pr`, resolved to `resolution`: both parents."""
+        self.write("CLAUDE.md", pr)
+        before = self.commit("pr")
+        _git(["checkout", "-q", "-B", "base-work", "origin/main"], self.root)
+        self.write("CLAUDE.md", base)
+        tip = self.commit("base")
+        _git(["checkout", "-q", "feature"], self.root)
+        subprocess.run(["git", "merge", "--no-ff", "--no-commit", tip], cwd=str(self.root), capture_output=True)
+        self.write("CLAUDE.md", resolution)
+        self.commit("merge")
+        return before, tip
+
+    def _self_edits(self, revs):
+        return [[m["path"] for m in sensitive_paths.assess_paths(self.root, ["CLAUDE.md"], rev)["matches"]
+                 if m["pattern"] == SELF] for rev in revs]
+
+    def test_a_block_dropped_from_either_parent_is_a_match(self):
+        block, wider = _block("- `infra/`"), _block("- `infra/`", "- `docs/`")
+        # The base widened the block and the resolution lost it; then the PR did.
+        self.assertEqual(self._self_edits(self._resolved("pr\n" + block, "base\n" + wider, "both\n" + block)),
+                         [[], ["CLAUDE.md"]])
+        _git(["checkout", "-q", "-B", "feature", "origin/main"], self.root)
+        self.assertEqual(self._self_edits(self._resolved("pr\n" + wider, "base\n" + block, "both\n" + block)),
+                         [["CLAUDE.md"], []])
+
+    def test_a_block_neither_side_touched_is_no_match(self):
+        block = _block("- `infra/`")
+        self.assertEqual(self._self_edits(self._resolved("pr\n" + block, "base\n" + block, "both\n" + block)), [[], []])
+
+    def test_a_failed_read_is_an_error(self):
+        self.assertIn("not a readable commit", sensitive_paths.assess_paths(self.root, ["a"], "1" * 40)["error"])
+        self.write("CLAUDE.md", _block("- `infra/`", "- infra/no-backticks"))
+        fact = sensitive_paths.assess_paths(self.root, ["infra/a.tf"], _git(["rev-parse", "HEAD"], self.root))
+        self.assertIn("unreadable declaration", fact["error"])
+        self.assertIn({"pattern": "infra/", "path": "infra/a.tf"}, fact["matches"])
+
+
 if __name__ == "__main__":
     unittest.main()

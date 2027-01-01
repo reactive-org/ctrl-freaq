@@ -11,6 +11,8 @@ Subcommands, all ``merge_route.py <subcommand> <owner/repo> [<PR>] --target <bra
   ``reasons``. It composes the evaluator prep's own assembly (``prep_evaluator.assemble_facts``) at the PR's current
   head, so the merger and the evaluator read each live gate the same way. :func:`derive_route` holds the table.
 - ``update`` brings a moved base into the PR's branch (``workspace.py sync-base``'s core) in the PR's worktree.
+- ``resolve-start``, ``resolve-commit`` and ``resolve-push`` bring in one that conflicts (#289): they begin the merge, commit
+  what a sub-agent made of it, and push that once three others have judged it.
 - ``post-merge`` reports what a merged PR still owes: slices to close, findings and polish groups to file, and, into an
   epic branch, the story to record in the epic's delivery log and close.
 - ``delivery-entry`` renders that record and answers which write puts it on the epic (:data:`WRITES`).
@@ -24,12 +26,20 @@ last, just before ``merge`` or ``ask`` is answered: the merge call cannot pin it
 evaluator's assembly turns some failed
 reads into a strict value and a notice: those facts are assembled once more before they can cost an approval.
 
-**The narrow re-check** (#288). An approval whose only carry-forward failure is ``base-touches-pr-file`` still covers the
+**The narrow re-check** (#288). An approval whose only carry-forward failures are :data:`RECHECK_REASONS` still covers the
 PR when :func:`narrow_recheck` passes: its own change to every file is the one approved, and the target changed none of
 its tests: the files it changes that its plan's test plan names by a path, folder, file name or test id, in prose, a
 command or a link as well as in backticks (:func:`_names_file` says which forms count). A test the plan names and the PR
 did not change is not one of them. It compares and runs nothing: CI on the combined head, or the declared checks where
 there is no CI, is all that tests the two together. Every live gate a moved head owes is read there too.
+
+**A conflict is resolved, measured and then pushed** (#289). ``check`` sees it before anything is touched and answers
+``resolve``, unless the PR could not merge on the result anyway (:func:`resolution_refusal`). One sub-agent edits the
+conflicted files and nothing else. The commit's remerge diff, what it changed beyond git's own merge, is what the others
+judge, before the push. What they said is kept in a ledger by merge commit, so the approval covers a head holding a
+resolution only when this tool made and measured that very commit; ``resolved-conflict`` then goes through the same narrow
+re-check, which skips only the files the resolution wrote, and only across its own merge. A reason to ask
+(:data:`ASK_REASONS`) makes the last answer ``ask`` until ``--accept-resolution`` names that commit.
 
 **The target is any branch** (#290). Into an epic branch a story also waits for the stories its epic plan puts before it
 (``facts.epic.waits_on``): until they merge it is passed over, its approval kept, unless the operator accepted that very
@@ -37,13 +47,15 @@ wait on the up-front card (``--accept-waits-on``). GitHub records no closing ref
 the default one, so there the branch's own issue is the PR's (:func:`_judged_issues`, :func:`_pr_issues`).
 
 **Only ``leave`` and ``eject`` remove an approval**, and this script removes none itself: it writes nothing to GitHub
-but ``update``'s push. ``pass-over`` and ``gone`` leave the record standing.
+but the push of ``update`` and of ``resolve-push``. ``pass-over`` and ``gone`` leave the record standing.
 
 **The lock.** Every call takes ``--token`` and is refused (``TARGET_LOCKED``) once the lock file no longer holds it,
 tested again before the answer: a ``check`` can wait minutes, and a run whose lock was taken over meanwhile must not
 be told to merge.
 
-State lives in ``<scratch>/pr-<N>/``: ``state.json`` (the two counts, which a new token resets),
+State lives in ``<scratch>/pr-<N>/``: ``state.json`` (the two counts and the accepted resolutions, which a new token resets),
+``resolving.json`` (the one resolution in flight, and whose it is), ``resolutions.json`` (the ledger), ``resolution-<sha>.diff``
+and ``resolution-<sha>-files.txt`` (the evidence of each),
 ``checks.json`` (the CI checks an updated head must show again, until that head is itself approved), ``check.json`` (the
 whole facts block an answer was derived from, ``evidence_path``), the squash subject and body to merge with, and the
 stderr of a read that failed. Only the compact answer reaches stdout.
@@ -73,6 +85,7 @@ import carry_forward  # noqa: E402
 import ci_failures  # noqa: E402
 import ci_rollup  # noqa: E402
 import delivery_log  # noqa: E402
+import doc_catalogue  # noqa: E402
 import gh_gather  # noqa: E402
 import merger_lock  # noqa: E402
 import parse  # noqa: E402
@@ -90,7 +103,7 @@ from pipelib.spill import read_section  # noqa: E402
 from pipelib.thread import load_thread  # noqa: E402
 
 # What the run does next. `route` is the only one that carries an outcome.
-STEPS = ("update", "wait-ci", "local-gate", "pass-over", "route", "gone")
+STEPS = ("update", "resolve", "wait-ci", "local-gate", "pass-over", "route", "gone")
 
 # Where a PR ends up. A later rule story adds conditions under which a PR reaches one, never another outcome.
 OUTCOMES = ("merge", "ask", "leave", "eject")
@@ -110,11 +123,18 @@ LEAVE_REASONS = (
     "recheck-failed",
 )
 
-# The carry-forward reasons a passed narrow re-check stands in for (#288). Any other one still leaves.
-RECHECK_REASONS = ("base-touches-pr-file",)
+# The carry-forward reasons a passed narrow re-check stands in for (#288, #289). Any other one still leaves.
+RECHECK_REASONS = ("resolved-conflict", "base-touches-pr-file")
 
-# Why a PR goes back to the resolver.
-EJECT_REASONS = ("ci-red", "local-gate-red", "conflict", "base-moved")
+# Why a PR goes back to the resolver. `conflict` is one nobody tried to resolve, `resolution-failed` one this run did.
+EJECT_REASONS = ("ci-red", "local-gate-red", "conflict", "resolution-failed", "base-moved")
+
+# Why a resolved conflict needs the operator's answer before it merges (#289): the only three things they are asked about.
+ASK_REASONS = ("resolution-sensitive", "resolution-raised", "resolution-not-mechanical")
+
+# What a resolve call answers beside a null `step`. `clean`: there is nothing to resolve (any more), so `check` decides.
+# `unread`: the sub-agents' replies named in `resolution.unread` could not be read, and the commit is kept.
+RESOLVE_RESULTS = ("started", "clean", "committed", "unread", "pushed")
 
 # How a story's record reaches its epic, one `gh_persist.py` command each: a new comment, its own comment rewritten, the
 # legacy comment reposted with its line changed, or nothing, since the record names the PR or one that merged later.
@@ -142,7 +162,7 @@ _NO_INPUTS_DETAIL = ("the approval recorded no issue or plan, so it holds only a
 _GROUP_RE = re.compile(r"(?:^|[\s;])group:\s*(.+?)\s*(?:;| · | — |$)")
 
 _PR_FIELDS = ("number,title,url,state,isDraft,isCrossRepository,baseRefName,baseRefOid,headRefName,headRefOid,reviewDecision,"
-              "author,body,closingIssuesReferences,mergeCommit,mergedAt,statusCheckRollup")
+              "author,body,closingIssuesReferences,mergeCommit,mergedAt,mergeStateStatus,statusCheckRollup")
 
 # What a composed core raises when a read fails. A programming error is none of these and stays a crash.
 _READ_FAILURES = (SystemExit, OSError, RuntimeError, ValueError)
@@ -284,14 +304,14 @@ def read_pass_reason(root, pr, expected_head=None):
 
 def _read_state(folder, token):
     """``state.json``, or fresh counts when it is absent, unreadable or another run's."""
-    fresh = {"token": token, "updates": 0, "unregistered_head": None, "unregistered": 0}
+    fresh = {"token": token, "updates": 0, "unregistered_head": None, "unregistered": 0, "accepted": []}
     try:
         state = json.loads((folder / "state.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return fresh
     if not isinstance(state, dict) or set(state) != set(fresh) or state["token"] != token:
         return fresh
-    if type(state["updates"]) is not int or type(state["unregistered"]) is not int:
+    if type(state["updates"]) is not int or type(state["unregistered"]) is not int or not isinstance(state["accepted"], list):
         return fresh
     return state
 
@@ -313,13 +333,27 @@ def _count_unregistered(folder, token, head, missing):
     return state
 
 
+def _accept(folder, token, merges):
+    """Record the resolutions the operator has just accepted, and give the PR its base updates back: one that spent
+    :data:`BASE_UPDATE_BOUND` before the card would otherwise lose its approval straight after they said to merge it. Only
+    the first ``check`` that carries an answer does so."""
+    state = _read_state(folder, token)
+    fresh = merges.difference(state["accepted"])
+    if fresh:
+        _write_json(folder / "state.json", dict(state, updates=0, accepted=sorted(fresh.union(state["accepted"]))))
+
+
 def _check_names(rollup):
     """``{(kind, workflow, name)}`` of every check registered in ``rollup``."""
     return {ci_failures._head_entry_key(entry) for entry in rollup or []}
 
 
-def _expected_checks(folder, worktree, head):
+def _expected_checks(folder, worktree, head, pushing=False):
     """The checks the head before ``head`` had, when ``head`` is the base update made on it, else an empty set.
+
+    ``pushing`` is a call about to push onto ``head``: a list that names ``head`` itself is then one that an earlier such call
+    wrote and was stopped before its push landed, and what it listed is still owed. To any other call that list is the
+    newer head's, and a check of this one must neither read nor remove it.
 
     They belong to the head and not to the run that made it: a run that died after its push leaves the next one the
     same half-registered checks. :func:`build_update` names the updated head, which is its merge commit's first
@@ -327,6 +361,8 @@ def _expected_checks(folder, worktree, head):
     try:
         kept = json.loads((folder / "checks.json").read_text(encoding="utf-8"))
         names = {tuple(name) for name in kept["names"]}
+        if pushing and kept["head"] == head:
+            return names
         return names if workspace._git_stdout(["rev-parse", head + "^1"], worktree) == kept["head"] else set()
     except (OSError, ValueError, KeyError, TypeError):
         return set()
@@ -361,6 +397,19 @@ def _late_checks(repo, number, root, expected, pr, facts):
         if not missing:
             break
     return late, missing
+
+
+def _settled_merge_state(repo, number, root, head):
+    """GitHub's merge state once it no longer reads ``DIRTY`` at ``head``, or ``DIRTY`` after a bounded wait.
+
+    GitHub works it out in the background, and a PR whose conflict was just resolved was ``DIRTY`` until that push. It is
+    asked only when ``head`` holds the target's tip, where ``git`` says that nothing conflicts."""
+    for _ in range(ci_rollup.EXPECT_CI_TRIES):
+        time.sleep(ci_rollup.EXPECT_CI_DELAY)
+        now = read_pr(repo, number, cwd=root)
+        if now["headRefOid"] != head or now["mergeStateStatus"] != "DIRTY":
+            return now["mergeStateStatus"]
+    return "DIRTY"
 
 
 # ---------------------------------------------------------------------------
@@ -453,11 +502,13 @@ def _recheck_detail(recheck):
     return "; ".join(said)
 
 
-def _live_gates(facts, record, conversation, flags, author_trusted):
+def _live_gates(facts, record, conversation, flags, author_trusted, asked):
     """``[(reason, detail)]`` for every live gate that fails at this head: the evaluator's
     ``skills/evaluator/references/base-update.md`` §4 "Still run at the new head" list. A missing fact raises
-    :class:`_Unread`."""
+    :class:`_Unread`. ``asked`` (:func:`asked_about`) names the threads and flag keys the operator is asked about on the
+    resolution's own card instead; ``None`` excuses nothing."""
     failed = []
+    asked = asked or {"threads": [], "keys": []}
     # `same-head` is listed whenever the approved head is this one, so this holds whichever rule let a moved head through.
     # `holds` would not: it is false at a re-checked head, and every gate below would be skipped.
     moved = facts["pr_type"] != EPIC_INTEGRATION and "same-head" not in _need(facts, "carry_forward", "reasons")
@@ -466,7 +517,7 @@ def _live_gates(facts, record, conversation, flags, author_trusted):
     if not _need(threads, "available") or _need(threads, "truncated"):
         failed.append(("threads-unread", None))
     else:
-        refs = [_thread_ref(t) for t in gating_threads(_need(threads, "threads"))]
+        refs = [_thread_ref(t) for t in gating_threads(_need(threads, "threads")) if t["url"] not in asked["threads"]]
         if refs:
             failed.append(("threads", ", ".join(refs)))
         owed = [str(p["phase"]) for p in _need(facts, "highlights", "phases")
@@ -509,8 +560,10 @@ def _live_gates(facts, record, conversation, flags, author_trusted):
                 raise _Unread("flags")
         elif flags.get("unread"):
             failed.append(("gate-unread", flags["unread"]))
-        elif flags["new"] or flags["untriaged"]:
-            failed.append(("new-flags", ", ".join(flags["new"] + flags["untriaged"])))
+        else:
+            owed = [key for key in flags["new"] if key not in asked["keys"]] + flags["untriaged"]
+            if owed:
+                failed.append(("new-flags", ", ".join(owed)))
         # A sensitive match puts the record on `full` rules, so a forced ask first seen here has already failed
         # carry-forward (`rigor-raised`), and one seen before was asked on the evaluator's Approve card. Below `full`,
         # one other thing puts a record on `full` rules and so hides which it was: an author who was not trusted, or not
@@ -523,7 +576,8 @@ def _live_gates(facts, record, conversation, flags, author_trusted):
 
 
 def derive_route(facts, *, pass_reason, record, conversation, flags, updates, unregistered, cache_green, tip_missing,
-                 author_trusted, late_checks=False, local_gate=None, recheck=None, accepted_waits=frozenset()):
+                 author_trusted, late_checks=False, local_gate=None, recheck=None, accepted_waits=frozenset(), conflict=None,
+                 asked=None):
     """``(step, outcome | None, [(reason, detail)])``: the route table, the first rule that matches deciding.
 
     ``facts`` is ``prep_evaluator.assemble_facts``' block. The rest is what it does not carry: ``pass_reason`` from
@@ -534,15 +588,19 @@ def derive_route(facts, *, pass_reason, record, conversation, flags, updates, un
     ``tip_missing``, whether the head lacks the target's tip as ``git`` just fetched it, since GitHub's compare can lag
     the merge before this one; ``author_trusted``, from :func:`_author_trusted`; ``late_checks``, whether a check of the
     head before the update was not registered yet (:func:`_late_checks`); ``local_gate``, the ``(result, head)`` the run
-    passed back; ``accepted_waits``, the stories the operator let this PR merge ahead of.
+    passed back; ``accepted_waits``, the stories the operator let this PR merge ahead of; ``conflict``, from
+    :func:`read_conflict` or ``{"unread": why}``, ``None`` when the head holds the target's tip; ``asked``, from
+    :func:`asked_about`, ``None`` when it was not read.
 
     At rule 3 a passed re-check goes on to rule 4 like an approval that carried; a failed one is ``recheck-failed`` alone,
-    and one not read is ``gate-unread``. Rules 3 and 4 come before the base update and CI, so a PR that cannot merge is never told to update or to wait for
+    one not read is ``gate-unread``, and one that found a resolution this tool did not measure leaves with the
+    carry-forward's own reasons. At rule 5 a conflict is resolved, or ejects when :func:`resolution_refusal` says it
+    could not merge anyway. Rule 8 asks about each measured resolution that has a reason and no answer yet. Rules 3 and 4 come before the base update and CI, so a PR that cannot merge is never told to update or to wait for
     CI. Reading its facts can still take one bounded wait for late checks (:func:`_late_checks`), before this table runs.
     Every later check reads them again, so they hold at the head that merges. Pure."""
     try:
         return _derive(facts, pass_reason, record, conversation, flags, updates, unregistered, cache_green,
-                       tip_missing, author_trusted, late_checks, local_gate, recheck, accepted_waits)
+                       tip_missing, author_trusted, late_checks, local_gate, recheck, accepted_waits, conflict, asked)
     except _Unread as exc:
         return "route", "leave", [("gate-unread", str(exc))]
 
@@ -554,7 +612,7 @@ def waits_detail(waits):
 
 
 def _derive(facts, pass_reason, record, conversation, flags, updates, unregistered, cache_green, tip_missing,
-            author_trusted, late_checks, local_gate, recheck, accepted_waits):
+            author_trusted, late_checks, local_gate, recheck, accepted_waits, conflict, asked):
     # 1. No longer open.
     if _need(facts, "target", "state") != "OPEN":
         return "gone", None, []
@@ -601,6 +659,10 @@ def _derive(facts, pass_reason, record, conversation, flags, updates, unregister
                 raise _Unread("the narrow re-check")
             if "unread" in recheck:
                 return "route", "leave", [("gate-unread", recheck["unread"])]
+            if _need(recheck, "unmeasured"):
+                by_hand = {"resolved-conflict": "resolved outside the merge queue, in %s"
+                           % ", ".join(merge[:7] for merge in recheck["unmeasured"])}
+                return "route", "leave", [(reason, by_hand.get(reason)) for reason in reasons]
             if not recheck["passed"]:
                 return "route", "leave", [("recheck-failed", _recheck_detail(recheck))]
         elif reasons:
@@ -608,7 +670,7 @@ def _derive(facts, pass_reason, record, conversation, flags, updates, unregister
             return "route", "leave", [(reason, unrecorded.get(reason)) for reason in reasons]
 
     # 4. The live gates.
-    failed = _live_gates(facts, record, conversation, flags, author_trusted)
+    failed = _live_gates(facts, record, conversation, flags, author_trusted, asked)
     if failed:
         return "route", "leave", failed
 
@@ -618,6 +680,13 @@ def _derive(facts, pass_reason, record, conversation, flags, updates, unregister
             return "route", "eject", [("base-moved", None)]
         if updates >= BASE_UPDATE_BOUND:
             return "route", "leave", [("update-bound", None)]
+        if conflict is not None and "unread" in conflict:
+            return "route", "leave", [("gate-unread", conflict["unread"])]
+        if conflict is not None and conflict["files"]:
+            if conflict["refusal"]:
+                return "route", "eject", [("conflict", "%s; not resolved by the queue: %s"
+                                           % (", ".join(conflict["files"]), conflict["refusal"]))]
+            return "resolve", None, []
         return "update", None, []
 
     # 6. CI on this head, or the local gate where there is none.
@@ -644,7 +713,14 @@ def _derive(facts, pass_reason, record, conversation, flags, updates, unregister
         return "route", "leave", [("blocked", None)]
 
     # 8. Every rule passed.
-    return "route", "ask" if integration else "merge", []
+    if integration:
+        return "route", "ask", []
+    asks = {}
+    for resolution in recheck["resolutions"] if recheck else ():
+        for reason, detail in ({} if resolution["accepted"] else resolution["ask"]).items():
+            asks.setdefault(reason, []).append(detail)
+    return "route", "ask" if asks else "merge", [(reason, "; ".join(asks[reason])) for reason in ASK_REASONS
+                                                 if reason in asks]
 
 
 # ---------------------------------------------------------------------------
@@ -815,21 +891,167 @@ def _planned_tests(facts, files):
     return sorted(named) if plans else None
 
 
-def narrow_recheck(facts, record):
-    """``{"passed", "touched", "moved", "tests", "plan"}``: whether the approval ``record`` holds at this head though the
-    target changed files of the PR's own (#288).
+def narrow_recheck(facts, record, ledger=(), accepted=frozenset()):
+    """``{"passed", "touched", "moved", "tests", "plan", "unmeasured", "resolutions"}``: whether the approval ``record`` holds
+    at this head though the target changed files of the PR's own (#288), or conflicted with it (#289).
 
     It passes when the PR's own change is the one approved in every file (``moved`` empty, ``carry_forward.compare_change``)
     and the target changed none of the PR's own tests (``tests``: the ``touched`` files among :func:`_planned_tests`), so a
     green run still means what it meant at the approval. A test the plan names and the PR did not change does not count.
     ``plan`` false fails it: the plans do not say which files are the tests. Two edits to one file that clash in behaviour
-    pass it: only combined CI, or the declared checks where there is none, can catch those."""
-    change = carry_forward.compare_change(facts["workspace"]["path"], facts["pr"]["baseRefName"], record["head"],
-                                          facts["merge_guard"]["gated_head"])
-    planned = _planned_tests(facts, change["files"])
-    tests = [path for path in change["touched"] if path in (planned or [])]
-    return {"passed": planned is not None and not change["moved"] and not tests, "touched": change["touched"],
-            "moved": change["moved"], "tests": tests, "plan": planned is not None}
+    pass it: only combined CI, or the declared checks where there is none, can catch those.
+
+    **A resolved conflict.** ``ledger`` (:func:`_read_ledger`) holds the resolutions this tool made and measured. A merge since
+    the approval that is not git's own and is not in it is ``unmeasured``, which fails the re-check. The others cut the
+    history into stretches: across a stretch every file must be unmoved, and across a resolved merge every file but the ones
+    that resolution wrote. One comparison that skipped those files throughout would miss a later clean merge absorbing part
+    of the PR's change to one. ``resolutions`` says what each measured one still asks the operator, and whether its merge
+    commit is among ``accepted``."""
+    root, base = facts["workspace"]["path"], facts["pr"]["baseRefName"]
+    measured = {entry["merge"]: entry for entry in ledger}
+    resolved = carry_forward.resolved_merges(root, facts["carry_forward"]["chain"])
+    files, touched, moved = set(), set(), set()
+
+    def compare(old, new, written=()):
+        change = carry_forward.compare_change(root, base, old, new)
+        files.update(change["files"])
+        touched.update(change["touched"])
+        moved.update(path for path in change["moved"] if path not in written)
+
+    start = record["head"]
+    for merge in resolved:
+        before = carry_forward._parents(root, merge)[0]
+        compare(start, before)
+        compare(before, merge, measured.get(merge, {}).get("files", ()))
+        start = merge
+    compare(start, facts["merge_guard"]["gated_head"])
+    planned = _planned_tests(facts, sorted(files))
+    tests = sorted(touched.intersection(planned or []))
+    unmeasured = [merge for merge in resolved if merge not in measured]
+    return {
+        "passed": planned is not None and not moved and not tests and not unmeasured, "touched": sorted(touched),
+        "moved": sorted(moved), "tests": tests, "plan": planned is not None, "unmeasured": unmeasured,
+        "resolutions": [dict({key: measured[merge][key] for key in ("merge", "files", "ask", "diff_path")},
+                             accepted=merge in accepted) for merge in resolved if merge in measured],
+    }
+
+
+# ---------------------------------------------------------------------------
+# A conflict with the target (#289)
+# ---------------------------------------------------------------------------
+
+
+def _sensitive_only(thread):
+    """Whether ``thread`` is a pipeline thread about nothing but a sensitive file, or a group of them."""
+    return (thread["origin"] == "pipeline" and bool(thread["flags"])
+            and all(key.startswith("sensitive:") for key in thread["flags"]))
+
+
+def resolution_refusal(facts, head, tip, files):
+    """Why resolving the conflict of ``tip`` with ``head`` in ``files`` would be for nothing, or ``None``: the PR could not
+    merge on it. Each is a gate the head after the push would fail, tested here so that no code an agent wrote is pushed
+    first. A failed read raises."""
+    root = facts["workspace"]["path"]
+    ours, theirs = carry_forward._merge_sides(root, head, tip)
+    planned = _planned_tests(facts, sorted(ours))
+    if planned is None:
+        return "no plan that could be read in full says which files are this PR's tests"
+    tests = [path for path in planned if path in theirs]
+    if tests:
+        return "the target changed files of this PR that its test plan names: %s" % ", ".join(tests)
+    binding = carry_forward.binding_paths_from(facts["grounding_docs"], doc_catalogue.catalogue_hosts(root))
+    if carry_forward._touches(theirs, binding):
+        return "the target changed a document this PR was judged against"
+    if (facts["design"] or {}).get("check") == "run":
+        return "a design check is owed on any new head"
+    held = [_thread_ref(thread) for thread in facts["review_threads"].get("threads") or []
+            if thread["subject"] == "file" and not thread["replaced"] and not thread["retired"] and not thread["summary"]
+            and not _sensitive_only(thread)
+            and set(files).intersection(review_threads.file_check_paths(thread["path"], thread["flags"]))]
+    if held:
+        return "a review thread covers the whole of a conflicted file, and any change to it reopens it: %s" % ", ".join(held)
+    return None
+
+
+def read_conflict(facts, tip):
+    """``{"files", "refusal"}``: where bringing ``tip`` in conflicts with this head, and why that conflict is not resolved
+    here (:func:`resolution_refusal`). No files is a clean merge."""
+    head = facts["pr"]["headRefOid"]
+    files = carry_forward.conflict_files(facts["workspace"]["path"], head, tip)
+    return {"files": files, "refusal": resolution_refusal(facts, head, tip, files) if files else None}
+
+
+_LEDGER_SHAPE = {"merge": str, "before": str, "tip": str, "files": list, "sensitive": list, "ask": dict, "diff_path": str}
+
+
+def _read_ledger(folder):
+    """``resolutions.json``: every resolution this tool made and measured for this PR, or ``[]`` when it is absent or not of
+    that shape. An entry belongs to its merge commit and not to the run that made it, so a run that died after its push is
+    finished by the next. Losing one only sends the PR back."""
+    try:
+        ledger = json.loads((folder / "resolutions.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    sound = isinstance(ledger, list) and all(
+        isinstance(entry, dict) and set(entry) == set(_LEDGER_SHAPE)
+        and all(isinstance(entry[key], kind) for key, kind in _LEDGER_SHAPE.items())
+        and all(isinstance(path, str) for path in entry["files"] + entry["sensitive"])
+        and set(entry["ask"]) <= set(ASK_REASONS) and all(isinstance(said, str) for said in entry["ask"].values())
+        for entry in ledger)
+    return ledger if sound else []
+
+
+def asked_about(facts, record, ledger):
+    """``{"threads", "keys"}``: the review threads (by URL) and the flag keys that a resolution of a sensitive file reopened,
+    which the operator answers on that resolution's own card instead (the one exception to the hunk-unchanged rule,
+    ``skills/_shared/review-threads.md`` §4). Nothing merges on it unasked: a covered path is always under
+    ``resolution-sensitive``.
+
+    A path is covered when the newest measured resolution since the approval that holds it lists it as sensitive, and the
+    file is byte for byte the same from that merge to this head: a later change by the target ends it. A thread is excused
+    when a resolution is all that reopened it: it is about sensitive files alone, and each file it checks is covered or
+    unchanged since the approved head."""
+    root, head = facts["workspace"]["path"], facts["merge_guard"]["gated_head"]
+    measured = {entry["merge"]: entry for entry in ledger}
+
+    def same(commit, path):
+        one, other = (carry_forward._git(root, ["--literal-pathspecs", "ls-tree", "-z", sha, "--", path])
+                      for sha in (commit, head))
+        return one == other
+
+    newest = {}
+    for merge in carry_forward.resolved_merges(root, facts["carry_forward"]["chain"]):
+        newest.update({path: measured[merge] for path in (measured[merge]["files"] if merge in measured else ())})
+    covered = {path for path, entry in newest.items() if path in entry["sensitive"] and same(entry["merge"], path)}
+    excused = [thread for thread in facts["review_threads"].get("threads") or []
+               if _sensitive_only(thread) and thread["subject"] == "file" and thread["state"] == "superseded"
+               and not thread["replaced"] and not thread["retired"]
+               and all(path in covered or same(record["head"], path)
+                       for path in review_threads.file_check_paths(thread["path"], thread["flags"]))]
+    keys = {key for thread in excused for key in thread["flags"]} | {"sensitive:%s" % path for path in covered}
+    return {"threads": [thread["url"] for thread in excused], "keys": sorted(keys)}
+
+
+def _dispatch_fact(facts, conflict, tip, folder):
+    """What the ``resolve`` step's sub-agents are given, beside the answer's own ``worktree`` and ``base``: the plan of the
+    first judged issue and its legacy records, its last phase's number, and the repo's declared documents, one
+    ``<<catalogue_entries>>`` line each, in a file."""
+    plans = [facts["plans"].get(str(number)) or {} for number in _judged_issues(facts)]
+    plan = next(plan for plan in plans if plan.get("present"))  # `resolution_refusal` refuses without one it could read
+    try:
+        phases = parse.parse_phases(Path(plan["body_path"]).read_text(encoding="utf-8"))
+    except parse._PhasesMalformed:
+        phases = []
+    lines = []
+    for entry in facts["grounding_docs"]:
+        if entry["present"]:
+            lines.append("%s — %s — %s — %s" % tuple(entry[key] for key in ("path", "role", "authority", "summary")))
+            lines += ["  - %s" % member for member in entry["members"] or []]
+    path = folder / "catalogue-entries.txt"
+    atomic.write_text(path, "".join(line + "\n" for line in lines), ".catalogue-")
+    return {"files": conflict["files"], "tip": tip, "plan_path": plan["body_path"],
+            "plan_shipped_path": (plan.get("shipped") or {}).get("body_path"),
+            "phase": phases[-1]["number"] if phases else 1, "catalogue_path": str(path)}
 
 
 def _move_sites(text, line_re, group, move):
@@ -1037,12 +1259,13 @@ def _answer(number, step, outcome=None, reasons=(), **extra):
     own queue entry holds the one to rewrite, so only ``record_read`` true makes a null ``record`` mean there is none.
     ``issues`` are the PR's issues in this repo (:func:`_pr_issues`); ``gate`` is :func:`_gate_fact`'s, at ``local-gate`` alone;
     ``recheck`` is :func:`narrow_recheck`'s, ``None`` unless it was read: a PR that merges with one was compared, not
-    evaluated again."""
+    evaluated again. ``conflict`` is :func:`_dispatch_fact`'s, at ``resolve`` alone; ``asked`` is :func:`asked_about`'s, at
+    an ``ask`` alone."""
     answer = {
         "pr": number, "step": step, "outcome": outcome, "reasons": [reason for reason, _detail in reasons],
         "details": {reason: detail for reason, detail in reasons if detail}, "state": None, "head": None, "base": None,
         "issues": [], "ci": None, "gate": None, "worktree": None, "record": None, "record_read": False, "merge": None,
-        "evidence_path": None, "recheck": None,
+        "evidence_path": None, "recheck": None, "conflict": None, "asked": None,
     }
     answer.update(extra)
     return answer
@@ -1096,7 +1319,7 @@ def _open(repo, number, target, root, errors, expected_head=None):
 
 
 def build_check(repo, number, target, token, root, folder, after_push=None, expect_ci=False, local_gate=None,
-                accepted_waits=frozenset()):
+                accepted_waits=frozenset(), accepted_resolutions=frozenset()):
     """The ``check`` payload and notices for one PR. Raises :class:`_Decision` on ``AUTH_REQUIRED``."""
     errors = folder / "unread.txt"
     stop, pr, _default_branch, extra = _open(repo, number, target, root, errors, after_push)
@@ -1126,6 +1349,7 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
             "counted": carry_forward.find_record(conversation, facts["current_user"])[0],
             "record": record,
             "pass_reason": read_pass_reason(root, fresh)[1],
+            "tip": tip,
             "tip_missing": workspace.contains_commit(worktree, tip) is not True,
             "late": bool(late), "missing": bool(missing) or any(
                 notice.startswith(ci_rollup.CI_NOT_REGISTERED) for notice in notices),
@@ -1145,29 +1369,42 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
     facts, record = read["facts"], read["record"]
     head = facts["pr"]["headRefOid"]
     # Read apart from the facts: a failure here is one failed gate, and an earlier rule may still decide.
-    flags = recheck = None
+    # The rule that decides first is read last, since the log a double failure leaves is then the one its reason names.
+    conflict = flags = recheck = asked = None
     reasons = (facts["carry_forward"] or {}).get("reasons")
+    ledger = _read_ledger(folder)
+    if record is not None and read["tip_missing"] and facts["pr_type"] != EPIC_INTEGRATION:
+        conflict, why = _read_twice(lambda: read_conflict(facts, read["tip"]), errors)
+        conflict = conflict or {"unread": why}
     if record is not None and (reasons == [] or needs_recheck(reasons)) and facts["review_threads"].get("threads_path"):
         flags, why = _read_twice(lambda: rerun_flags(facts, folder / "flags", record), errors)
         flags = flags or {"unread": why}
-    # Second, since it decides first: the log a double failure leaves is then the one its reason names.
     if record is not None and needs_recheck(reasons):
-        recheck, why = _read_twice(lambda: narrow_recheck(facts, record), errors)
+        if ledger:
+            asked, _why = _read_twice(lambda: asked_about(facts, record, ledger), errors)
+        recheck, why = _read_twice(lambda: narrow_recheck(facts, record, ledger, accepted_resolutions), errors)
         recheck = recheck or {"unread": why}
     evidence = folder / "check.json"
-    _write_json(evidence, {"facts": facts, "notices": read["notices"], "flags": flags, "recheck": recheck})
+    _write_json(evidence, {"facts": facts, "notices": read["notices"], "flags": flags, "recheck": recheck,
+                           "conflict": conflict, "asked": asked})
     extra.update(state=facts["target"]["state"], head=head, base=facts["pr"]["baseRefName"],
                  ci=facts["ci"]["class"], record=_record_fact(read["counted"]), record_read=True,
                  evidence_path=str(evidence), recheck=recheck)
     if facts["target"]["state"] == "OPEN" and facts["pr"]["baseRefName"] != target:
         return _answer(number, "gone", **extra), read["notices"]
+    _accept(folder, token, accepted_resolutions.intersection(entry["merge"] for entry in ledger))
     state = _count_unregistered(folder, token, head, read["missing"])
-    step, outcome, reasons = derive_route(
-        facts, pass_reason=read["pass_reason"], record=record, conversation=read["conversation"], flags=flags,
+    inputs = dict(
+        pass_reason=read["pass_reason"], record=record, conversation=read["conversation"], flags=flags,
         updates=state["updates"], unregistered=state["unregistered"], cache_green=read["cache_green"],
         tip_missing=read["tip_missing"], author_trusted=_author_trusted(facts, repo, number, root),
         late_checks=read["late"], local_gate=local_gate, recheck=recheck, accepted_waits=accepted_waits,
+        conflict=conflict, asked=asked,
     )
+    step, outcome, reasons = derive_route(facts, **inputs)
+    if reasons == [("conflict", None)]:  # rule 7: only GitHub says so, of a head that holds the target's tip
+        facts["pr"]["mergeStateStatus"] = _read_twice(lambda: _settled_merge_state(repo, number, root, head), errors)[0]
+        step, outcome, reasons = derive_route(facts, **inputs)
     if outcome in ("merge", "ask"):
         # The facts above were read before the worktree's setup commands and every gate, which can take minutes, and the
         # merge call pins the head and never the base (SEC-3 on PR #299). So the PR's branch is read once more, last.
@@ -1178,9 +1415,12 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
             extra.update(state=now["state"], base=now["baseRefName"])
             return _answer(number, "gone", **extra), read["notices"]
         extra["merge"] = _merge_fact(record, facts["merge_config"], folder,
-                                     (pr["body"] or "") if outcome == "ask" else None)
+                                     (pr["body"] or "") if facts["pr_type"] == EPIC_INTEGRATION else None)
+        extra["asked"] = asked if outcome == "ask" else None
     if step == "local-gate":
         extra["gate"] = _gate_fact(facts)
+    if step == "resolve":
+        extra["conflict"] = _dispatch_fact(facts, conflict, read["tip"], folder)
     return _answer(number, step, outcome, reasons, **extra), read["notices"]
 
 
@@ -1189,21 +1429,14 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
 # ---------------------------------------------------------------------------
 
 
-def build_update(repo, number, target, token, root, folder):
-    """The ``update`` payload: :func:`_answer`'s shape plus ``result`` and ``after``.
-
-    ``result`` is ``pushed`` (``after`` is the new head, which the next ``check`` takes as ``--after-push``) or
-    ``already-current``, each with a ``None`` ``step``: run ``check`` again. ``conflict`` ejects the PR, its files in
-    ``details``; anything ``sync-base`` refused, or failed at twice, is ``refused`` and leaves the queue. Every run that reaches
-    ``sync-base`` counts towards :data:`BASE_UPDATE_BOUND`, whatever came of it."""
+def _start_update(repo, number, target, token, root, folder):
+    """``(stop, pr, extra, expected)``: every test ``update`` and ``resolve-start`` make before they touch the PR's worktree.
+    ``stop`` is the ``(step, outcome, reasons)`` to answer with, or ``None`` once this run is counted towards
+    :data:`BASE_UPDATE_BOUND`; ``expected`` is :func:`_expected_checks` at the head as it is."""
     errors = folder / "unread.txt"
-
-    def answer(step, outcome=None, reasons=(), result=None, after=None, **extra):
-        return dict(_answer(number, step, outcome, reasons, **extra), result=result, after=after)
-
     stop, pr, default_branch, extra = _open(repo, number, target, root, errors)
     if stop is not None:
-        return answer(*stop, **extra)
+        return stop, pr, extra, None
     if prep_evaluator._detect_pr_type(pr["baseRefName"], pr["headRefName"], default_branch) == EPIC_INTEGRATION:
         sys.stderr.write("merge_route.py: error: #%d is an epic-integration PR; its base is never brought in\n"
                          % number)
@@ -1211,58 +1444,420 @@ def build_update(repo, number, target, token, root, folder):
     worktree = extra["worktree"]
     state = _read_state(folder, token)
     if state["updates"] >= BASE_UPDATE_BOUND:
-        return answer("route", "leave", [("update-bound", None)], **extra)
-    checks = folder / "checks.json"
+        return ("route", "leave", [("update-bound", None)]), pr, extra, None
 
     def before():
         # Fetched here first: a target that cannot be reached costs no count.
         _fetch(worktree, pr["headRefName"], target)
-        return (_expected_checks(folder, worktree, pr["headRefOid"]),
-                checks.read_text(encoding="utf-8") if checks.exists() else None)
+        return _expected_checks(folder, worktree, pr["headRefOid"], pushing=True)
 
-    read, why = _read_twice(before, errors)
-    if read is None:
-        return answer("route", "leave", [("update-refused", why)], "refused", **extra)
-    expected, earlier = read
+    expected, why = _read_twice(before, errors)
+    if expected is None:
+        return ("route", "leave", [("update-refused", why)]), pr, extra, None
     state["updates"] += 1
     _write_json(folder / "state.json", state)
-    names = _check_names(pr["statusCheckRollup"]) | expected
-    moved = False
+    return None, pr, extra, expected
+
+
+@contextlib.contextmanager
+def _owed_checks(folder, pr, expected):
+    """Record the checks the head about to be pushed must show again, and yield a one-item list: set it to true once the head
+    moved. Written before the push, so that a run that dies after it leaves the list behind. A head that did not move owes
+    what the update that made it recorded, so the earlier list then comes back."""
+    checks = folder / "checks.json"
+    earlier = checks.read_text(encoding="utf-8") if checks.exists() else None
+    moved = [False]
     try:
-        # Before the push, so that a run that dies after it leaves the list behind.
+        names = _check_names(pr["statusCheckRollup"]) | expected
         _write_json(checks, {"head": pr["headRefOid"], "names": sorted(names, key=str)})
-        failed = None
-        for _ in range(2):
-            log = io.StringIO()
-            try:
-                with contextlib.redirect_stderr(log):
-                    payload, _notices, decision = workspace._build_sync_base(root, pr["headRefName"], target)
-                break
-            except _READ_FAILURES as exc:
-                failed = log.getvalue().strip() or str(exc)
-        else:
+        yield moved
+    finally:
+        if not moved[0]:
+            if earlier is None:
+                checks.unlink(missing_ok=True)
+            else:
+                atomic.write_text(checks, earlier, ".checks-")
+
+
+def _tried_twice(call):
+    """``(result | None, what the last failure said | None)`` of a git step whose every hard exit is safe to repeat."""
+    failed = None
+    for _ in range(2):
+        log = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(log):
+                return call(), failed
+        except _READ_FAILURES as exc:
+            failed = log.getvalue().strip() or str(exc)
+    return None, failed
+
+
+def build_update(repo, number, target, token, root, folder):
+    """The ``update`` payload: :func:`_answer`'s shape plus ``result`` and ``after``.
+
+    ``result`` is ``pushed`` (``after`` is the new head, which the next ``check`` takes as ``--after-push``),
+    ``already-current``, or ``conflict`` (the target moved into one since the last ``check``; nothing was kept), each with a
+    ``None`` ``step``: run ``check`` again. Anything ``sync-base`` refused, or failed at twice, is ``refused`` and leaves the
+    queue. Every run that reaches ``sync-base`` counts towards :data:`BASE_UPDATE_BOUND`, whatever came of it."""
+    def answer(step, outcome=None, reasons=(), result=None, after=None, **extra):
+        return dict(_answer(number, step, outcome, reasons, **extra), result=result, after=after)
+
+    stop, pr, extra, expected = _start_update(repo, number, target, token, root, folder)
+    if stop is not None:
+        return answer(*stop, result="refused" if stop[2] and stop[2][0][0] == "update-refused" else None, **extra)
+    with _owed_checks(folder, pr, expected) as moved:
+        # A repeat is safe: `sync-base` tests the worktree against the PR's fetched head before it merges.
+        synced, failed = _tried_twice(lambda: workspace._build_sync_base(root, pr["headRefName"], target))
+        if synced is None:
             return answer("route", "leave", [("update-refused", failed)], "refused", **extra)
+        payload, _notices, decision = synced
         if decision is not None:
             said = "; ".join(filter(None, [decision["summary"], failed]))
             return answer("route", "leave", [("update-refused", said)], "refused", **extra)
         sync = payload["sync_base"]
         if sync["conflict"]:
-            return answer("route", "eject", [("conflict", ", ".join(sync["conflict"]["files"]))], "conflict", **extra)
-        # The head and not `pushed`: every hard exit is safe to repeat, since `sync-base` tests the worktree against the
-        # PR's fetched head before it merges, but a push that landed under a failed first try then reads as current.
-        moved = sync["after"] != pr["headRefOid"]
-        if moved:
+            return answer(None, result="conflict", **extra)
+        # The head and not `pushed`: a push that landed under a failed first try reads as current.
+        moved[0] = sync["after"] != pr["headRefOid"]
+        if moved[0]:
             return answer(None, result="pushed", after=sync["after"], **extra)
         if sync["already_current"]:
             return answer(None, result="already-current", **extra)
         return answer("route", "leave", [("update-refused", sync["push_error"])], "refused", **extra)
-    finally:
-        # The head did not move, so what it owes is still what the update that made it recorded.
-        if not moved:
-            if earlier is None:
-                checks.unlink(missing_ok=True)
-            else:
-                atomic.write_text(checks, earlier, ".checks-")
+
+
+# ---------------------------------------------------------------------------
+# resolve-start, resolve-commit, resolve-push (#289)
+# ---------------------------------------------------------------------------
+
+# The three replies `resolve-push` reads, each a flag of its own: what judged the resolution, never what made it.
+REPLIES = ("class", "judgment", "security")
+
+# Where the session keeps each sub-agent's reply, in the PR's folder. `resolve-start` removes an earlier resolution's: one
+# that a dead sub-agent never replaced would otherwise be read as the judgment of code it never saw.
+REPLY_FILES = tuple("%s-reply.md" % name for name in ("resolution",) + REPLIES)
+
+
+def _resolve_answer(number, step, outcome=None, reasons=(), result=None, after=None, resolution=None, **extra):
+    """A resolve call's answer: :func:`_answer`'s shape plus ``result`` (:data:`RESOLVE_RESULTS`, ``None`` beside a step),
+    ``after`` (the pushed head) and ``resolution``, each of its fields ``None`` until it is known."""
+    known = {"merge": None, "files": None, "files_path": None, "diff_path": None, "sides": None, "sensitive": None,
+             "unread": None}
+    known.update(resolution or {})
+    return dict(_answer(number, step, outcome, reasons, **extra), result=result, after=after, resolution=known)
+
+
+def _undone(path, before, why):
+    """Undo the resolution at ``path`` and return ``why``, with the untracked files the undo left named. Only with HEAD shown
+    to be ``before`` or this run's own merge commit (``workspace.undo_conflict_merge``). A failed undo is added to ``why`` and
+    never replaces it."""
+    try:
+        left = workspace.undo_conflict_merge(path, before)
+    except (RuntimeError, OSError) as exc:
+        return "%s; %s" % (why, exc)
+    return why + ("; untracked files left in the worktree: %s" % ", ".join(left) if left else "")
+
+
+def _failed_resolution(folder, kept, why):
+    """The ``(step, outcome, reasons)`` of a resolution that came to nothing. Its worktree is already back at its head,
+    or ``why`` says that it could not be put back."""
+    (folder / "resolving.json").unlink(missing_ok=True)
+    return "route", "eject", [("resolution-failed", "%s: %s" % (", ".join(kept["files"]), why))]
+
+
+def build_resolve_start(repo, number, target, token, root, folder):
+    """The ``resolve-start`` payload (:func:`_resolve_answer`): begin the conflicted merge in the PR's worktree and stage what
+    the resolving sub-agent reads. ``started`` leaves the merge in progress, with ``resolving.json`` saying whose it is;
+    ``clean`` is a conflict that is gone. It makes ``update``'s tests and counts as one."""
+    stop, pr, extra, _expected = _start_update(repo, number, target, token, root, folder)
+    if stop is not None:
+        return _resolve_answer(number, *stop, **extra)
+    begun, failed = _tried_twice(lambda: workspace.begin_conflict_merge(root, pr["headRefName"], target))
+    if begun is None or begun[1] is not None:
+        said = "; ".join(filter(None, [begun and begun[1]["summary"], failed]))
+        return _resolve_answer(number, "route", "leave", [("update-refused", said)], **extra)
+    merge = begun[0]
+    if merge["state"] != "conflict":
+        (folder / "resolving.json").unlink(missing_ok=True)
+        return _resolve_answer(number, None, result="clean", **extra)
+    path, before, tip, files = (merge[key] for key in ("path", "before", "tip", "files"))
+    kept = {"token": token, "before": before, "tip": tip, "files": files, "merge": None}
+    _write_json(folder / "resolving.json", kept)
+    for name in REPLY_FILES:
+        (folder / name).unlink(missing_ok=True)
+
+    def stage():
+        links = workspace.unmerged_links(path)
+        if links:
+            return links
+        sides = dict(zip(("pr", "target"), carry_forward.conflict_sides(path, before, tip, files)))
+        for side, text in sides.items():
+            sides[side] = str(folder / ("conflict-%s.diff" % side))
+            atomic.write_text(sides[side], text, ".conflict-")
+        atomic.write_text(folder / "conflict-files.txt", "".join(name + "\n" for name in files), ".conflict-")
+        return sides
+
+    sides, why = _read_twice(stage, folder / "unread.txt")
+    if isinstance(sides, list):
+        # An edit to a link's path writes to whatever the link points at, which the PR's author chose.
+        sides, why = None, "a symbolic link or a submodule is not edited as a file: %s" % ", ".join(sides)
+    if sides is None:
+        return _resolve_answer(number, *_failed_resolution(folder, kept, _undone(path, before, why)), **extra)
+    return _resolve_answer(number, None, result="started", resolution={
+        "files": files, "files_path": str(folder / "conflict-files.txt"), "sides": sides}, **extra)
+
+
+def _resume(repo, number, target, token, root, folder, pushing):
+    """``(answer | None, kept, pr, path, extra)``: what ``resolve-commit`` and ``resolve-push`` test before they touch
+    anything, against ``resolving.json`` and never against what the worktree says of itself. Only commits are protected: with
+    HEAD still where the merge began and that merge gone, the worktree is reset, and edits nobody committed are lost.
+
+    They never go through :func:`_open`, whose worktree test reads a merge in progress as ``dirty-worktree``. Whatever does
+    not show that the worktree holds this run's own resolution is passed over with nothing touched: a commit there may be a
+    person's (or this run's own, from a call stopped before it recorded it), made while the sub-agents ran, and the undo would take it off their branch."""
+    try:
+        kept = json.loads((folder / "resolving.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        kept = None
+    errors, extra = folder / "unread.txt", {}
+    pr, why = _read_twice(lambda: read_pr(repo, number, cwd=root), errors)
+    if pr is not None:  # the default branch says which issue a story PR is for; unread, the closing issues alone are named
+        extra = _pr_extra(pr, _read_twice(lambda: read_default_branch(repo, root), errors)[0])
+
+    def passed(said):
+        return _resolve_answer(number, "pass-over", None, [("dirty-worktree", said)], **extra), kept, pr, None, extra
+
+    if not isinstance(kept, dict) or kept.get("token") != token:
+        return passed("this run has no resolution in progress for the PR, so the worktree was left as it is")
+    if pr is None:
+        return passed("the PR could not be read, so its resolution was left where it is: %s" % why)
+    path = workspace._work_path(root, pr["headRefName"])
+    entry = workspace._find_worktree_at_path(workspace._list_worktrees(root), path)
+    if entry is None or entry["branch"] != pr["headRefName"]:
+        return passed("the PR's worktree is gone or on another branch")
+    path = extra["worktree"] = str(path)
+    head, merge = workspace._current_sha(path), kept["merge"]
+    if merge is not None and pr["headRefOid"] == merge:
+        # Its push landed under a call the host stopped.
+        (folder / "resolving.json").unlink(missing_ok=True)
+        return _resolve_answer(number, None, result="pushed", after=merge, **extra), kept, pr, path, extra
+    if head not in (kept["before"], merge):
+        return passed("the worktree is at %s, a commit this run did not record: a person's, or its own merge from a call that was "
+                      "stopped" % head[:7])
+    if head == merge and workspace._is_dirty(path):
+        return passed("the worktree changed after the resolution was committed")
+    if _gone(pr, target) or pr["headRefOid"] != kept["before"]:
+        _undone(path, kept["before"], "")
+        (folder / "resolving.json").unlink(missing_ok=True)
+        return _resolve_answer(number, None, result="clean", **extra), kept, pr, path, extra
+    if head == kept["before"] and (pushing or workspace._merge_head(path) != kept["tip"]):
+        why = "no resolution is committed there" if pushing else "the merge is no longer in progress"
+        return (_resolve_answer(number, *_failed_resolution(folder, kept, _undone(path, kept["before"], why)), **extra),
+                kept, pr, path, extra)
+    return None, kept, pr, path, extra
+
+
+def _reply(path):
+    """A sub-agent's reply, as it was staged; one that is missing or is not text reads as empty, which no reader takes for an
+    answer."""
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return ""
+
+
+def _verdict_failure(text, files):
+    """Why the resolving sub-agent's reply does not say that every one of ``files`` is resolved, or ``None``. Pure."""
+    said = parse.scan_resolution(text)
+    if said["verdict"] is None or said["unparsed"]:
+        return "the sub-agent's reply could not be read"
+    notes = "; ".join("%s — %s" % item for item in sorted(said["files"].items()))
+    if said["verdict"] == "failed":
+        return "the sub-agent could not resolve it%s" % (": " + notes if notes else "")
+    if set(said["files"]) != set(files):
+        return "the sub-agent's reply does not account for exactly the conflicted files"
+    return None
+
+
+def _measure(path, target, kept, folder):
+    """``(resolution, why)``: the evidence of the committed resolution, staged under its merge commit's name so that a second
+    one never overwrites it; or why it may not be judged at all. An empty remerge diff leaves nothing to judge, and every
+    reader would take that for nothing to ask about."""
+    merge = kept["merge"]
+    text, changed = carry_forward.remerge_diff(path, merge)
+    if not text.strip():
+        return None, "the resolution is exactly what git's own merge left, so there is nothing to judge"
+    moved = set(carry_forward.compare_change(path, target, kept["before"], merge)["moved"]) - set(kept["files"])
+    if moved:
+        return None, "bringing the target in changes this PR's own change outside the conflicted files: %s" % ", ".join(sorted(moved))
+    files = sorted(set(kept["files"]).union(changed))
+    diff_path, files_path = (folder / ("resolution-%s%s" % (merge, end)) for end in (".diff", "-files.txt"))
+    atomic.write_text(diff_path, text, ".resolution-")
+    atomic.write_text(files_path, "".join(name + "\n" for name in files), ".resolution-")
+    return {"merge": merge, "files": files, "files_path": str(files_path), "diff_path": str(diff_path)}, None
+
+
+def build_resolve_commit(repo, number, target, token, root, folder, verdict):
+    """The ``resolve-commit`` payload (:func:`_resolve_answer`): commit the resolution locally and stage what the three judges
+    read. ``committed`` leaves the merge commit in the worktree, unpushed. ``verdict`` is the file with the resolving
+    sub-agent's reply. Run again at its own commit it only stages the evidence once more."""
+    stop, kept, pr, path, extra = _resume(repo, number, target, token, root, folder, False)
+    if stop is not None:
+        return stop
+
+    def failed(why):
+        return _resolve_answer(number, *_failed_resolution(folder, kept, why), **extra)
+
+    if kept["merge"] is None:
+        why = _verdict_failure(_reply(verdict), kept["files"])
+        if why is not None:
+            return failed(_undone(path, kept["before"], why))
+        message = "Merge remote-tracking branch 'origin/%s' into %s\n\nConflicts resolved by the merge queue in %s." % (
+            target, pr["headRefName"], ", ".join(kept["files"]))
+        made = workspace.commit_conflict_merge(path, kept["before"], kept["tip"], kept["files"], message)
+        if made["error"] is not None:
+            if workspace._current_sha(path) != kept["before"]:
+                return _resolve_answer(number, "pass-over", None, [("dirty-worktree", made["error"])], **extra)
+            return failed(made["error"])
+        kept["merge"] = made["merge"]
+        _write_json(folder / "resolving.json", kept)
+    measured, why = _read_twice(lambda: _measure(path, target, kept, folder), folder / "unread.txt")
+    resolution, why = measured if measured is not None else (None, why)
+    if resolution is None:
+        return failed(_undone(path, kept["before"], why))
+    return _resolve_answer(number, None, result="committed", resolution=resolution, **extra)
+
+
+def _resolved_sensitive(path, files, revs):
+    """``{path: why}`` for each of ``files`` the sensitive-path declaration names, or whose edit dropped or changed one of the
+    blocks that set a gate. It is judged against both parents (``revs``), so a block either side had is missed by neither. A
+    declaration that could not be read counts every file."""
+    judged = [sensitive_paths.assess_paths(path, files, rev) for rev in revs]
+    error = next((read["error"] for read in judged if read["error"] is not None), None)
+    if error is not None:
+        return dict.fromkeys(files, "the sensitive-path declaration could not be read: %s" % error)
+    named = {}
+    for read in judged:
+        for pair in read["matches"]:
+            if pair["path"] in files:  # a block the PR itself changed is paired with its host file
+                named.setdefault(pair["path"], pair["pattern"])
+    return named
+
+
+_UNMARKED_DETAIL = ("its diff holds no conflict markers, so what the other side had and the result leaves out does not show "
+                    "in it")
+
+
+def _judged(replies, files, unmarked=()):
+    """``(findings, unread, asks)`` of the three judges' replies over the resolution's ``files``. ``findings`` is what the
+    security pass found; ``unread`` the replies, by name, that do not plainly answer; ``asks`` the :data:`ASK_REASONS` the
+    other two give, an unread one counting as the stricter answer. Every reader reports the lines it could not place, and one
+    of those may be the finding, so a reply holding any is unread.
+
+    ``unmarked`` (``workspace.unmarked_files``) took judgment whatever its class: the class judge saw a diff that cannot show
+    what was left out of it. Pure."""
+    security = parse.scan_security_findings(replies["security"])
+    cover = parse.security_coverage("".join(name + "\n" for name in files), replies["security"])
+    classes = parse.scan_resolution_class(replies["class"])
+    judgment = parse.scan_blast_judgment(replies["judgment"])
+    # That reader takes the first `## Judgment` alone and drops prose, so a hold counts only when it is the whole reply.
+    said, outside = parse._reply_section(replies["judgment"], parse._BLAST_JUDGMENT_HEADING_RE)
+    unread = []
+    if set(classes["verdicts"]) != set(files) or classes["ambiguous"] or classes["unparsed"]:
+        unread.append("class")
+    if judgment["verdict"] != "raise" and not (judgment["verdict"] == "hold" and len(said) == 1 and not outside):
+        unread.append("judgment")
+    if (not security["present"] or security["ambiguous"] or security["unparsed"] or cover["uncovered"] or cover["extra"]):
+        unread.append("security")
+    asks = {}
+    if judgment["verdict"] == "raise":
+        asks["resolution-raised"] = "; ".join(
+            "%s at %s: %s" % (signal["dimension"], signal["site"], signal["evidence"]) for signal in judgment["signals"]
+        ) or "the judgment gave no site"
+    elif "judgment" in unread:
+        asks["resolution-raised"] = "the judgment of what the resolution reaches could not be read"
+    if "class" in unread:
+        asks["resolution-not-mechanical"] = "whether the resolution is mechanical could not be read"
+    else:
+        judged = ["%s: %s" % (name, entry["evidence"] if entry["class"] != "mechanical" else _UNMARKED_DETAIL)
+                  for name, entry in sorted(classes["verdicts"].items())
+                  if entry["class"] != "mechanical" or name in unmarked]
+        if judged:
+            asks["resolution-not-mechanical"] = "; ".join(judged)
+    return security["findings"], unread, asks
+
+
+def build_resolve_push(repo, number, target, token, root, folder, replies, final=False):
+    """The ``resolve-push`` payload (:func:`_resolve_answer`): read what the three judges said of the committed resolution
+    (``replies``, a file per :data:`REPLIES`), record it in the ledger, and push. ``pushed`` gives ``after``, which the next
+    ``check`` takes as ``--after-push``.
+
+    A reply that cannot be read answers ``unread`` once, with the commit kept, so that it can be asked for again; ``final``
+    says it was, and takes one still unread strictly. A security finding, or a pass that did not read every file, undoes the
+    resolution: nothing but a review thread can record a dismissal, so there is nothing to ask."""
+    stop, kept, pr, path, extra = _resume(repo, number, target, token, root, folder, True)
+    if stop is not None:
+        return stop
+    merge, before, tip = kept["merge"], kept["before"], kept["tip"]
+
+    def failed(why):
+        return _resolve_answer(number, *_failed_resolution(folder, kept, _undone(path, before, why)), **extra)
+
+    measured, why = _read_twice(
+        lambda: _measure(path, target, kept, folder) + (
+            _expected_checks(folder, path, before, pushing=True),
+            workspace.unmarked_files(path, merge, (before, tip), kept["files"])), folder / "unread.txt")
+    resolution, why, expected, unmarked = measured if measured is not None else (None, why, None, None)
+    if resolution is None:
+        return failed(why)
+    findings, unread, asks = _judged({name: _reply(file) for name, file in replies.items()}, resolution["files"],
+                                     unmarked)
+    if findings:
+        return failed("the security review found: %s" % " | ".join(findings))
+    if unread and not final:
+        return _resolve_answer(number, None, result="unread", resolution=dict(resolution, unread=unread), **extra)
+    if "security" in unread:
+        return failed("the security review did not finish, or did not read every resolved file")
+    sensitive = _resolved_sensitive(path, resolution["files"], (before, tip))
+    if sensitive:
+        asks["resolution-sensitive"] = "; ".join("%s (%s)" % item for item in sorted(sensitive.items()))
+    entry = {"merge": merge, "before": before, "tip": tip, "files": resolution["files"], "sensitive": sorted(sensitive),
+             "ask": asks, "diff_path": resolution["diff_path"]}
+    _write_json(folder / "resolutions.json", [e for e in _read_ledger(folder) if e["merge"] != merge] + [entry])
+    with _owed_checks(folder, pr, expected) as moved:
+        log = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(log):
+                pushed = workspace.push_or_undo(path, pr["headRefName"], before, merge)
+        except SystemExit:  # the push was refused and the worktree could not be put back either
+            return _resolve_answer(number, "route", "leave", [("update-refused", log.getvalue().strip())], **extra)
+        except _READ_FAILURES:
+            moved[0] = True  # it may have landed, so its checks may be owed
+            raise
+        moved[0] = pushed["pushed"]
+    (folder / "resolving.json").unlink(missing_ok=True)
+    if not pushed["pushed"]:
+        return _resolve_answer(number, "route", "leave", [("update-refused", pushed["push_error"])], **extra)
+    return _resolve_answer(number, None, result="pushed", after=merge,
+                           resolution=dict(resolution, sensitive=sorted(sensitive)), **extra)
+
+
+def _for_one_pr(build, repo, number, *args, **kwargs):
+    """``build``'s payload, or, when git or a read fails where no answer was foreseen, ``pass-over`` with what it said: the
+    failure costs this PR its turn and not the run. Nothing more is touched, and ``resolving.json`` stays. A usage error
+    (exit 2) still exits."""
+    log = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(log):
+            payload = build(repo, number, *args, **kwargs)
+    except _READ_FAILURES as exc:
+        if isinstance(exc, SystemExit) and exc.code == 2:
+            sys.stderr.write(log.getvalue())
+            raise
+        said = "; ".join(filter(None, [log.getvalue().strip(), "" if isinstance(exc, SystemExit) else str(exc)]))
+        return _resolve_answer(number, "pass-over", None, [("dirty-worktree", said or type(exc).__name__)])
+    sys.stderr.write(log.getvalue())
+    return payload
 
 
 # ---------------------------------------------------------------------------
@@ -1607,7 +2202,8 @@ def _shape_arg(path):
 def _parser():
     parser = argparse.ArgumentParser(prog="merge_route.py", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="subcommand", required=True)
-    for name in ("check", "update", "post-merge", "delivery-entry", "release"):
+    for name in ("check", "update", "resolve-start", "resolve-commit", "resolve-push", "post-merge", "delivery-entry",
+                 "release"):
         command = sub.add_parser(name)
         command.add_argument("repo", type=repo_arg, help="owner/repo")
         if name != "release":
@@ -1620,6 +2216,13 @@ def _parser():
         if name == "delivery-entry":
             command.add_argument("--shape-file", required=True, type=_shape_arg, dest="shape",
                                  help="a file holding what the story delivered, one paragraph")
+        if name == "resolve-commit":
+            command.add_argument("--verdict", required=True, help="a file holding the resolving sub-agent's reply")
+        if name == "resolve-push":
+            for reply in REPLIES:
+                command.add_argument("--" + reply, required=True, help="a file holding the %s sub-agent's reply" % reply)
+            command.add_argument("--final", action="store_true",
+                                 help="each unread reply was asked for once more: take one still unread strictly")
         if name == "check":
             command.add_argument("--after-push", type=_sha_arg, default=None, help="the head `update` just pushed")
             command.add_argument("--expect-ci", action="store_true",
@@ -1629,6 +2232,8 @@ def _parser():
             command.add_argument("--accept-waits-on", type=_stories_arg, default=frozenset(), metavar="STORY[,STORY…]",
                                  help="the stories the epic's delivery log does not record that the operator let this PR merge "
                                       "ahead of, on the up-front card")
+            command.add_argument("--accept-resolution", type=_sha_arg, action="append", default=[], metavar="MERGE",
+                                 help="a resolution's merge commit the operator accepted; once per resolution")
     return parser
 
 
@@ -1660,9 +2265,17 @@ def main(argv):
         if args.subcommand == "check":
             payload, notices = build_check(args.repo, args.pr, args.target, args.token, root, folder,
                                            after_push=args.after_push, expect_ci=args.expect_ci,
-                                           local_gate=args.local_gate, accepted_waits=args.accept_waits_on)
+                                           local_gate=args.local_gate, accepted_waits=args.accept_waits_on,
+                                           accepted_resolutions=frozenset(args.accept_resolution))
         elif args.subcommand == "update":
             payload = build_update(args.repo, args.pr, args.target, args.token, root, folder)
+        elif args.subcommand == "resolve-start":
+            payload = _for_one_pr(build_resolve_start, args.repo, args.pr, args.target, args.token, root, folder)
+        elif args.subcommand == "resolve-commit":
+            payload = _for_one_pr(build_resolve_commit, args.repo, args.pr, args.target, args.token, root, folder, args.verdict)
+        elif args.subcommand == "resolve-push":
+            payload = _for_one_pr(build_resolve_push, args.repo, args.pr, args.target, args.token, root, folder,
+                                         {reply: getattr(args, reply) for reply in REPLIES}, final=args.final)
         elif args.subcommand == "post-merge":
             payload, notices = build_post_merge(args.repo, args.pr, args.target, root, folder)
         else:

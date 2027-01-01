@@ -9,6 +9,10 @@ asks the operator. It is plugin-authored rather than the host's built-in securit
 prompt receives a diff staged against the PR's real base. On a story PR that base is the epic branch, and
 a diff against the default branch would re-review every merged sibling story as new code.
 
+The merger dispatches it too (`../../merger/references/conflict-resolution.md` §2, #289), over one merge commit's remerge diff: what
+resolving a conflict wrote. It borrows this prompt and nothing else of that procedure: it writes no record, and a finding
+undoes the resolution.
+
 The orchestrator fills the `<<...>>` placeholders before sending. **Do not include the PR body, the
 record's existing entries, prior passes' findings, review-loop history, or any conversation turns.** The
 pass is only independent if it is uncontaminated. The sub-agent is context-blind, cannot call
