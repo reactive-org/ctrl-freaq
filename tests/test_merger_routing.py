@@ -446,6 +446,14 @@ class ConflictResolutionTests(unittest.TestCase):
                          [("a.py", "mechanical"), ("b.py", "judgment")])
         self.assertEqual(set(re.findall(r"^- `([a-z]+)` —", _read(CLASS_PROMPT), re.M)), set(parse.RESOLUTION_KINDS))
 
+    def test_the_replies_are_kept_where_the_next_resolution_clears_them(self):
+        self.assertEqual(set(re.findall(r"<folder>/([a-z]+-reply\.md)", self.text)), set(merge_route.REPLY_FILES))
+
+    def test_the_class_prompt_says_what_a_removed_line_means(self):
+        flat = _flat(CLASS_PROMPT)
+        self.assertIn("A side's line that was kept shows as **unchanged context**", flat)
+        self.assertIn("or else **a side's line that was dropped**", flat)
+
     def test_an_unread_reply_is_asked_for_once_more(self):
         push = _section(self.flat, "## 3. Push", "## 4.")
         self.assertIn("Dispatch only those again", push)

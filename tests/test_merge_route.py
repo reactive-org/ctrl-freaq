@@ -1454,14 +1454,14 @@ class UpdateTests(MergerSandbox):
         """``update`` with the calls of ``target.name`` numbered in ``fails`` raising, or, for ``git fetch``, failing."""
         real, calls = getattr(target, name), []
 
-        def call(*args):
+        def call(*args, **kwargs):
             if name != "_git" or args[0][0] == "fetch":
                 calls.append(args)
                 if len(calls) - 1 in fails:
                     if name == "_git":
                         return mock.Mock(returncode=128, stdout="", stderr="connection dropped\n")
                     raise RuntimeError("connection dropped")
-            return real(*args)
+            return real(*args, **kwargs)
 
         with self.in_process(), mock.patch.object(target, name, call):
             return merge_route.build_update(REPO, 1, "main", self.token, str(self.root), self.scratch / "pr-1")
@@ -1614,6 +1614,45 @@ class ResolveStartTests(ConflictCase):
             self.assertEqual((answer["step"], answer["result"]), (None, "conflict"))
         self.assertEqual(self.route("resolve-start", self.pr)["reasons"], ["update-bound"])
         self.assertAsItWas()
+
+    def test_an_earlier_resolutions_replies_are_gone_before_the_next_is_judged(self):
+        self.conflict()
+        self.folder.mkdir(parents=True, exist_ok=True)
+        for name in merge_route.REPLY_FILES:
+            (self.folder / name).write_text(security_reply(["shared.txt"]), encoding="utf-8")
+        self.resolve_start(self.pr, self.BOTH)
+        self.assertEqual([name for name in merge_route.REPLY_FILES if (self.folder / name).exists()], [])
+
+    def test_a_conflicted_link_is_never_handed_to_a_sub_agent(self):
+        # An edit to its path would write to whatever it points at, which the PR's author chose.
+        outside = self.tmp / "outside.txt"
+        outside.write_text("mine\n", encoding="utf-8")
+
+        def link(root, to, push):
+            (Path(root) / "link").unlink(missing_ok=True)
+            (Path(root) / "link").symlink_to(to)
+            git(["add", "-A"], root)
+            git(["commit", "-q", "-m", "link"], root)
+            git(["push", "-q", "origin", push], root)
+
+        link(self.root, "docs", "HEAD:main")
+        self.pr = self.open_pr(1)
+        self.pr.plan = self.PLAN
+        link(self.worktree(self.pr), str(outside), self.pr.branch)
+        self.approve(self.pr)
+        self.head = self.remote(self.pr.branch)
+        link(self.root, "shared.txt", "HEAD:main")
+        self.prep()
+        answer = self.route("resolve-start", self.pr)
+        self.assertEqual((answer["outcome"], answer["reasons"]), ("eject", ["resolution-failed"]), msg=str(answer))
+        self.assertIn("a symbolic link or a submodule is not edited as a file: link", answer["details"]["resolution-failed"])
+        self.assertAsItWas()
+
+    def test_a_submodule_reads_as_a_link_whichever_side_holds_it(self):
+        listed = {"100644 %s 1\ta file.py" % HEAD, "160000 %s 2\tlib" % HEAD, "100644 %s 3\tlib" % OTHER,
+                  "120000 %s 3\ta link" % HEAD}
+        with mock.patch.object(workspace, "_nul_list", return_value=listed):
+            self.assertEqual(workspace.unmerged_links("."), ["a link", "lib"])
 
     def test_evidence_that_cannot_be_staged_undoes_the_merge(self):
         self.conflict()
@@ -1866,6 +1905,16 @@ class ResolvePushTests(ConflictCase):
             self.assertEqual((answer["result"], answer["after"]), ("pushed", merge))
             self.assertEqual(git(["rev-parse", "HEAD"], self.worktree(self.pr)), merge)
 
+    def test_a_push_stopped_before_it_landed_leaves_every_check_still_owed(self):
+        # The stopped call had already named this head in `checks.json`, with a check no rollup shows yet.
+        self.resolve_start(self.pr, self.BOTH)
+        self.resolve_commit(self.pr, self.BOTH)
+        checks = self.folder / "checks.json"
+        checks.write_text(json.dumps({"head": self.head, "names": [["CheckRun", None, "ci/slow"]]}), encoding="utf-8")
+        merge = self.resolve_push(self.pr, self.BOTH)["after"]
+        owed = merge_route._expected_checks(self.folder, str(self.worktree(self.pr)), merge)
+        self.assertEqual({name for _kind, _workflow, name in owed}, {"ci/build", "ci/slow"})
+
     def test_an_unread_reply_is_asked_for_once_more_then_taken_strictly(self):
         self.resolve_start(self.pr, self.BOTH)
         self.resolve_commit(self.pr, self.BOTH)
@@ -1986,6 +2035,36 @@ class JudgedTests(unittest.TestCase):
     def test_a_finding_counts_in_a_reply_that_is_otherwise_unread(self):
         found, unread, _asks = self.judged(security="## Findings\n1. a.py:2 — injection — high — x — y\n")
         self.assertEqual((len(found), unread), (1, ["security"]))
+
+
+class MergeStateTests(ConflictCase):
+    """GitHub's own word on a conflict, at a head that holds the target's tip (#289)."""
+
+    def check(self, *states):
+        real, reads = merge_route.read_pr, []
+
+        def read(*args, **kwargs):
+            pr = real(*args, **kwargs)
+            reads.append(states[min(len(reads), len(states) - 1)])
+            return dict(pr, mergeStateStatus=reads[-1])
+
+        self.pr.merge_state = "DIRTY"  # what the facts hold, read before the waits
+        with self.in_process(), mock.patch.object(merge_route, "read_pr", read):
+            return merge_route.build_check(REPO, 1, "main", self.token, str(self.root), self.folder)[0]
+
+    def test_a_dirty_left_from_before_the_push_is_waited_out(self):
+        self.conflict()
+        self.resolve(self.pr, self.BOTH)
+        self.assertEqual(self.check("DIRTY", "DIRTY", "DIRTY", "UNKNOWN")["outcome"], "merge")
+        self.assertEqual(self.check("DIRTY", "BLOCKED")["reasons"], ["blocked"])
+
+    def test_one_that_stays_dirty_ejects_and_one_that_cannot_be_read_leaves(self):
+        self.conflict()
+        self.resolve(self.pr, self.BOTH)
+        answer = self.check("DIRTY")
+        self.assertEqual((answer["outcome"], answer["reasons"], answer["details"]), ("eject", ["conflict"], {}))
+        with mock.patch.object(merge_route, "_settled_merge_state", side_effect=RuntimeError("no")):
+            self.assertEqual(self.check("DIRTY")["reasons"], ["gate-unread"])
 
 
 class ResolvedRecheckTests(MergerSandbox):

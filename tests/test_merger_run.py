@@ -694,6 +694,14 @@ class EpicTests(MergerRunCase):
         self.assertRoutes(self.route("check", self.second), "update")
         self.assertRoutes(self.update(self.second), "route", "merge")
 
+    def test_a_story_whose_resolution_fails_names_its_issue_for_the_resolver(self):
+        # GitHub records no closing issue on it, so the branch's own is the PR's.
+        self.conflicting()
+        self.resolve_start(self.first, {})
+        answer = self.resolve_commit(self.first, None, resolution_reply(["file1.txt"], "failed"))
+        self.assertRoutes(answer, "route", "eject", ["resolution-failed"])
+        self.assertEqual(answer["issues"], [101])
+
     def test_a_story_behind_one_that_was_set_aside_is_passed_over(self):
         self.conflicting()
         after = self.resolve(self.first, {"file1.txt": "theirs\nchange 1\n"}, kinds={"file1.txt": None})["after"]

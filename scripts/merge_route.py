@@ -162,7 +162,7 @@ _NO_INPUTS_DETAIL = ("the approval recorded no issue or plan, so it holds only a
 _GROUP_RE = re.compile(r"(?:^|[\s;])group:\s*(.+?)\s*(?:;| · | — |$)")
 
 _PR_FIELDS = ("number,title,url,state,isDraft,isCrossRepository,baseRefName,baseRefOid,headRefName,headRefOid,reviewDecision,"
-              "author,body,closingIssuesReferences,mergeCommit,mergedAt,statusCheckRollup")
+              "author,body,closingIssuesReferences,mergeCommit,mergedAt,mergeStateStatus,statusCheckRollup")
 
 # What a composed core raises when a read fails. A programming error is none of these and stays a crash.
 _READ_FAILURES = (SystemExit, OSError, RuntimeError, ValueError)
@@ -348,8 +348,12 @@ def _check_names(rollup):
     return {ci_failures._head_entry_key(entry) for entry in rollup or []}
 
 
-def _expected_checks(folder, worktree, head):
+def _expected_checks(folder, worktree, head, pushing=False):
     """The checks the head before ``head`` had, when ``head`` is the base update made on it, else an empty set.
+
+    ``pushing`` is a call about to push onto ``head``: a list that names ``head`` itself is then one that an earlier such call
+    wrote and was stopped before its push landed, and what it listed is still owed. To any other call that list is the
+    newer head's, and a check of this one must neither read nor remove it.
 
     They belong to the head and not to the run that made it: a run that died after its push leaves the next one the
     same half-registered checks. :func:`build_update` names the updated head, which is its merge commit's first
@@ -357,6 +361,8 @@ def _expected_checks(folder, worktree, head):
     try:
         kept = json.loads((folder / "checks.json").read_text(encoding="utf-8"))
         names = {tuple(name) for name in kept["names"]}
+        if pushing and kept["head"] == head:
+            return names
         return names if workspace._git_stdout(["rev-parse", head + "^1"], worktree) == kept["head"] else set()
     except (OSError, ValueError, KeyError, TypeError):
         return set()
@@ -391,6 +397,19 @@ def _late_checks(repo, number, root, expected, pr, facts):
         if not missing:
             break
     return late, missing
+
+
+def _settled_merge_state(repo, number, root, head):
+    """GitHub's merge state once it no longer reads ``DIRTY`` at ``head``, or ``DIRTY`` after a bounded wait.
+
+    GitHub works it out in the background, and a PR whose conflict was just resolved was ``DIRTY`` until that push. It is
+    asked only when ``head`` holds the target's tip, where ``git`` says that nothing conflicts."""
+    for _ in range(ci_rollup.EXPECT_CI_TRIES):
+        time.sleep(ci_rollup.EXPECT_CI_DELAY)
+        now = read_pr(repo, number, cwd=root)
+        if now["headRefOid"] != head or now["mergeStateStatus"] != "DIRTY":
+            return now["mergeStateStatus"]
+    return "DIRTY"
 
 
 # ---------------------------------------------------------------------------
@@ -1375,13 +1394,17 @@ def build_check(repo, number, target, token, root, folder, after_push=None, expe
         return _answer(number, "gone", **extra), read["notices"]
     _accept(folder, token, accepted_resolutions.intersection(entry["merge"] for entry in ledger))
     state = _count_unregistered(folder, token, head, read["missing"])
-    step, outcome, reasons = derive_route(
-        facts, pass_reason=read["pass_reason"], record=record, conversation=read["conversation"], flags=flags,
+    inputs = dict(
+        pass_reason=read["pass_reason"], record=record, conversation=read["conversation"], flags=flags,
         updates=state["updates"], unregistered=state["unregistered"], cache_green=read["cache_green"],
         tip_missing=read["tip_missing"], author_trusted=_author_trusted(facts, repo, number, root),
         late_checks=read["late"], local_gate=local_gate, recheck=recheck, accepted_waits=accepted_waits,
         conflict=conflict, asked=asked,
     )
+    step, outcome, reasons = derive_route(facts, **inputs)
+    if reasons == [("conflict", None)]:  # rule 7: only GitHub says so, of a head that holds the target's tip
+        facts["pr"]["mergeStateStatus"] = _read_twice(lambda: _settled_merge_state(repo, number, root, head), errors)[0]
+        step, outcome, reasons = derive_route(facts, **inputs)
     if outcome in ("merge", "ask"):
         # The facts above were read before the worktree's setup commands and every gate, which can take minutes, and the
         # merge call pins the head and never the base (SEC-3 on PR #299). So the PR's branch is read once more, last.
@@ -1426,7 +1449,7 @@ def _start_update(repo, number, target, token, root, folder):
     def before():
         # Fetched here first: a target that cannot be reached costs no count.
         _fetch(worktree, pr["headRefName"], target)
-        return _expected_checks(folder, worktree, pr["headRefOid"])
+        return _expected_checks(folder, worktree, pr["headRefOid"], pushing=True)
 
     expected, why = _read_twice(before, errors)
     if expected is None:
@@ -1510,6 +1533,10 @@ def build_update(repo, number, target, token, root, folder):
 # The three replies `resolve-push` reads, each a flag of its own: what judged the resolution, never what made it.
 REPLIES = ("class", "judgment", "security")
 
+# Where the session keeps each sub-agent's reply, in the PR's folder. `resolve-start` removes an earlier resolution's: one
+# that a dead sub-agent never replaced would otherwise be read as the judgment of code it never saw.
+REPLY_FILES = tuple("%s-reply.md" % name for name in ("resolution",) + REPLIES)
+
 
 def _resolve_answer(number, step, outcome=None, reasons=(), result=None, after=None, resolution=None, **extra):
     """A resolve call's answer: :func:`_answer`'s shape plus ``result`` (:data:`RESOLVE_RESULTS`, ``None`` beside a step),
@@ -1551,8 +1578,13 @@ def build_resolve_start(repo, number, target, token, root, folder):
     path, before, tip, files = (merge[key] for key in ("path", "before", "tip", "files"))
     kept = {"token": token, "before": before, "tip": tip, "files": files, "merge": None}
     _write_json(folder / "resolving.json", kept)
+    for name in REPLY_FILES:
+        (folder / name).unlink(missing_ok=True)
 
     def stage():
+        links = workspace.unmerged_links(path)
+        if links:
+            return links
         sides = dict(zip(("pr", "target"), carry_forward.conflict_sides(path, before, tip, files)))
         for side, text in sides.items():
             sides[side] = str(folder / ("conflict-%s.diff" % side))
@@ -1561,6 +1593,9 @@ def build_resolve_start(repo, number, target, token, root, folder):
         return sides
 
     sides, why = _read_twice(stage, folder / "unread.txt")
+    if isinstance(sides, list):
+        # An edit to a link's path writes to whatever the link points at, which the PR's author chose.
+        sides, why = None, "a symbolic link or a submodule is not edited as a file: %s" % ", ".join(sides)
     if sides is None:
         return _resolve_answer(number, *_failed_resolution(folder, kept, _undone(path, before, why)), **extra)
     return _resolve_answer(number, None, result="started", resolution={
@@ -1578,8 +1613,10 @@ def _resume(repo, number, target, token, root, folder, pushing):
         kept = json.loads((folder / "resolving.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         kept = None
-    pr, why = _read_twice(lambda: read_pr(repo, number, cwd=root), folder / "unread.txt")
-    extra = {} if pr is None else _pr_extra(pr, None)
+    errors, extra = folder / "unread.txt", {}
+    pr, why = _read_twice(lambda: read_pr(repo, number, cwd=root), errors)
+    if pr is not None:  # the default branch says which issue a story PR is for; unread, the closing issues alone are named
+        extra = _pr_extra(pr, _read_twice(lambda: read_default_branch(repo, root), errors)[0])
 
     def passed(said):
         return _resolve_answer(number, "pass-over", None, [("dirty-worktree", said)], **extra), kept, pr, None, extra
@@ -1752,7 +1789,7 @@ def build_resolve_push(repo, number, target, token, root, folder, replies, final
         return _resolve_answer(number, *_failed_resolution(folder, kept, _undone(path, before, why)), **extra)
 
     measured, why = _read_twice(
-        lambda: _measure(path, target, kept, folder) + (_expected_checks(folder, path, before),), folder / "unread.txt")
+        lambda: _measure(path, target, kept, folder) + (_expected_checks(folder, path, before, pushing=True),), folder / "unread.txt")
     resolution, why, expected = measured if measured is not None else (None, why, None)
     if resolution is None:
         return failed(why)

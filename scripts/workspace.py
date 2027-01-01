@@ -49,7 +49,7 @@ worktree's own working tree — every mismatch is a ``WORKSPACE_MISMATCH`` decis
 silent proceed. ``remove --work`` also emits ``WORKSPACE_MISMATCH`` (reason ``cwd_inside_target``)
 when invoked from inside the worktree it would remove.
 
-Import-only, for the merger's conflict resolution (#289): :func:`begin_conflict_merge`, :func:`commit_conflict_merge`
+Import-only, for the merger's conflict resolution (#289): :func:`begin_conflict_merge`, :func:`unmerged_links`, :func:`commit_conflict_merge`
 and :func:`undo_conflict_merge`, beside :func:`push_or_undo`, which ``sync-base`` uses too. None has a subcommand: each is one
 step of a sequence ``merge_route.py`` runs, with sub-agents between them. One rule holds for every step, ``sync-base``'s
 included: it moves HEAD only off the commit the merge started from, or off the merge this run made there. At any other HEAD
@@ -1616,6 +1616,13 @@ def _nul_list(argv, cwd):
 def _unmerged_paths(path):
     """The index's unmerged paths, by their exact names: a set."""
     return {entry.partition("\t")[2] for entry in _nul_list(["ls-files", "--unmerged", "-z"], path)}
+
+
+def unmerged_links(path):
+    """The unmerged paths that are a symbolic link or a submodule on any side, sorted. git leaves neither with conflict
+    markers, and neither is a file to edit."""
+    entries = (entry.partition("\t") for entry in _nul_list(["ls-files", "--unmerged", "-z"], path))
+    return sorted({name for meta, _tab, name in entries if meta.split()[0] in ("120000", "160000")})
 
 
 def _merge_head(path):
