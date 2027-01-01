@@ -564,6 +564,9 @@ class ConflictReadTests(_Sandbox):
                 text, _paths = carry_forward.remerge_diff(
                     self.dir, self._merge(tip, lambda: self.write("shared.txt", "both %s\n" % attribute)))
                 self.assertIn("+both %s" % attribute, text)
+                ours, theirs = carry_forward.conflict_sides(self.dir, _head, tip, ["shared.txt"])
+                self.assertIn("+pr side %s" % attribute, ours)
+                self.assertIn("+base side %s" % attribute, theirs)
 
     def test_remerge_diff_names_both_ends_of_a_move(self):
         self.write("moved.txt", "".join("content %d\n" % n for n in range(20)))

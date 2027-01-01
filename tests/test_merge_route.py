@@ -1989,7 +1989,34 @@ class EditDeleteTests(ConflictCase):
         self.assertEqual((answer["result"], answer["resolution"]["sensitive"]), ("pushed", ["gone.txt"]))
         self.assertEqual(carry_forward.remerge_diff(str(self.root), answer["after"])[1], ["shared.txt"])
         self.assertEqual(Path(answer["resolution"]["files_path"]).read_text(encoding="utf-8"), "gone.txt\nshared.txt\n")
-        self.assertEqual(self.route("check", self.pr)["reasons"], ["resolution-sensitive"])
+        # It has no conflict markers either, so no diff shows what was left out of it, whatever its class.
+        self.assertEqual(self.route("check", self.pr)["reasons"], ["resolution-sensitive", "resolution-not-mechanical"])
+
+
+class UnmarkedFileTests(ConflictCase):
+    """A lockfile, classed mechanical, whose resolution leaves out one of the target's two entries."""
+
+    def resolved(self, attributes, mine="a\nmine\n", result="a\nmine\ntheirs 1\n"):
+        self.push_to_main({".gitattributes": attributes, "x.lock": "a\n"})
+        self.pr = self.open_pr(1, {"x.lock": mine})
+        self.pr.plan = self.PLAN.replace("`gone.txt`", "`x.lock`")
+        self.approve(self.pr)
+        self.push_to_main({"x.lock": "a\ntheirs 1\ntheirs 2\n"})
+        self.prep()
+        answer = self.resolve(self.pr, {"x.lock": result}, kinds={"x.lock": "lockfile"})
+        self.assertEqual(answer["result"], "pushed", msg=str(answer))
+        return self.route("check", self.pr)
+
+    def test_a_file_git_does_not_merge_by_line_always_asks(self):
+        answer = self.resolved("*.lock -merge\n")
+        self.assertEqual((answer["outcome"], answer["reasons"]), ("ask", ["resolution-not-mechanical"]), msg=str(answer))
+        self.assertIn("x.lock: its diff holds no conflict markers", answer["details"]["resolution-not-mechanical"])
+
+    def test_a_marker_line_of_the_prs_own_is_not_gits(self):
+        self.assertEqual(self.resolved("*.lock -merge\n", mine="a\n<<<<<<< mine\n")["reasons"], ["resolution-not-mechanical"])
+
+    def test_a_marked_one_is_judged_by_its_class(self):
+        self.assertEqual(self.resolved("")["outcome"], "merge")
 
 
 class JudgedTests(unittest.TestCase):

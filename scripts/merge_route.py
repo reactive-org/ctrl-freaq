@@ -1737,11 +1737,18 @@ def _resolved_sensitive(path, files, revs):
     return named
 
 
-def _judged(replies, files):
+_UNMARKED_DETAIL = ("its diff holds no conflict markers, so what the other side had and the result leaves out does not show "
+                    "in it")
+
+
+def _judged(replies, files, unmarked=()):
     """``(findings, unread, asks)`` of the three judges' replies over the resolution's ``files``. ``findings`` is what the
     security pass found; ``unread`` the replies, by name, that do not plainly answer; ``asks`` the :data:`ASK_REASONS` the
     other two give, an unread one counting as the stricter answer. Every reader reports the lines it could not place, and one
-    of those may be the finding, so a reply holding any is unread. Pure."""
+    of those may be the finding, so a reply holding any is unread.
+
+    ``unmarked`` (``workspace.unmarked_files``) took judgment whatever its class: the class judge saw a diff that cannot show
+    what was left out of it. Pure."""
     security = parse.scan_security_findings(replies["security"])
     cover = parse.security_coverage("".join(name + "\n" for name in files), replies["security"])
     classes = parse.scan_resolution_class(replies["class"])
@@ -1765,8 +1772,9 @@ def _judged(replies, files):
     if "class" in unread:
         asks["resolution-not-mechanical"] = "whether the resolution is mechanical could not be read"
     else:
-        judged = ["%s: %s" % (name, entry["evidence"]) for name, entry in sorted(classes["verdicts"].items())
-                  if entry["class"] != "mechanical"]
+        judged = ["%s: %s" % (name, entry["evidence"] if entry["class"] != "mechanical" else _UNMARKED_DETAIL)
+                  for name, entry in sorted(classes["verdicts"].items())
+                  if entry["class"] != "mechanical" or name in unmarked]
         if judged:
             asks["resolution-not-mechanical"] = "; ".join(judged)
     return security["findings"], unread, asks
@@ -1789,11 +1797,14 @@ def build_resolve_push(repo, number, target, token, root, folder, replies, final
         return _resolve_answer(number, *_failed_resolution(folder, kept, _undone(path, before, why)), **extra)
 
     measured, why = _read_twice(
-        lambda: _measure(path, target, kept, folder) + (_expected_checks(folder, path, before, pushing=True),), folder / "unread.txt")
-    resolution, why, expected = measured if measured is not None else (None, why, None)
+        lambda: _measure(path, target, kept, folder) + (
+            _expected_checks(folder, path, before, pushing=True),
+            workspace.unmarked_files(path, merge, (before, tip), kept["files"])), folder / "unread.txt")
+    resolution, why, expected, unmarked = measured if measured is not None else (None, why, None, None)
     if resolution is None:
         return failed(why)
-    findings, unread, asks = _judged({name: _reply(file) for name, file in replies.items()}, resolution["files"])
+    findings, unread, asks = _judged({name: _reply(file) for name, file in replies.items()}, resolution["files"],
+                                     unmarked)
     if findings:
         return failed("the security review found: %s" % " | ".join(findings))
     if unread and not final:

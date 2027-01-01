@@ -453,6 +453,9 @@ class ConflictResolutionTests(unittest.TestCase):
         flat = _flat(CLASS_PROMPT)
         self.assertIn("A side's line that was kept shows as **unchanged context**", flat)
         self.assertIn("or else **a side's line that was dropped**", flat)
+        self.assertIn("a line of the other side that was left out does **not** show", flat)
+        self.assertIn("a file whose part of the diff removes no conflict marker", flat)
+        self.assertIn("the other side's change is only in `<<target_diff_path>>`", _flat(CONFLICT_PROMPT))
 
     def test_an_unread_reply_is_asked_for_once_more(self):
         push = _section(self.flat, "## 3. Push", "## 4.")

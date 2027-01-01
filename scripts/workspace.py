@@ -49,7 +49,8 @@ worktree's own working tree — every mismatch is a ``WORKSPACE_MISMATCH`` decis
 silent proceed. ``remove --work`` also emits ``WORKSPACE_MISMATCH`` (reason ``cwd_inside_target``)
 when invoked from inside the worktree it would remove.
 
-Import-only, for the merger's conflict resolution (#289): :func:`begin_conflict_merge`, :func:`unmerged_links`, :func:`commit_conflict_merge`
+Import-only, for the merger's conflict resolution (#289): :func:`begin_conflict_merge`, :func:`unmerged_links`, :func:`commit_conflict_merge`,
+:func:`unmarked_files`
 and :func:`undo_conflict_merge`, beside :func:`push_or_undo`, which ``sync-base`` uses too. None has a subcommand: each is one
 step of a sequence ``merge_route.py`` runs, with sub-agents between them. One rule holds for every step, ``sync-base``'s
 included: it moves HEAD only off the commit the merge started from, or off the merge this run made there. At any other HEAD
@@ -1676,10 +1677,16 @@ def _left_markers(path, parents, name):
     full = Path(path) / name
     if full.is_symlink() or not full.is_file():
         return False
+    return bool(_written_markers(path, parents, name, full.read_bytes()))
+
+
+def _written_markers(path, parents, name, data):
+    """The conflict marker lines of ``data``, a version of the file ``name``, that git wrote: the ones neither of ``parents``
+    holds. A parent's copy that is not UTF-8 text counts as holding none."""
     attribute = _git(["check-attr", "-z", "conflict-marker-size", "--", name], path).stdout.split("\0")[2:3]
     declared = int(attribute[0]) if attribute and re.match(r"^[1-9][0-9]{0,2}$", attribute[0]) else _CONFLICT_MARKER_SIZE
     size = min(declared, _CONFLICT_MARKER_SIZE)
-    left = _marker_lines(full.read_bytes(), size)
+    left = _marker_lines(data, size)
     for parent in parents if left else ():
         try:
             blob = _git(["cat-file", "blob", "%s:%s" % (parent, name)], path)
@@ -1687,7 +1694,18 @@ def _left_markers(path, parents, name):
             continue
         if blob.returncode == 0:
             left -= _marker_lines(blob.stdout.encode("utf-8"), size)
-    return bool(left)
+    return left
+
+
+def unmarked_files(path, merge, parents, files):
+    """Those of ``files``, conflicted when ``merge`` was made of ``parents``, in which git wrote no conflict marker, sorted: one
+    an attribute keeps from a line merge (``-merge``, ``binary``), and one a side deleted. git leaves one side's version
+    there, so what the other side had and the resolution left out does not show in the merge's remerge diff."""
+    def removed(name):
+        text, _paths = carry_forward.remerge_diff(path, merge, name)
+        return "\n".join(line[1:] for line in text.split("\n") if line.startswith("-")).encode("utf-8")
+
+    return sorted(name for name in files if not _written_markers(path, parents, name, removed(name)))
 
 
 def _some(paths):

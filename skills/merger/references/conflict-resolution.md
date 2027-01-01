@@ -85,7 +85,7 @@ why it asks, from the last `check`'s `reasons` and `details`, in plain words:
 |---|---|
 | `resolution-sensitive` | The resolution changed a file the repo declares sensitive. **Merge it** also stands in for that file's own review thread, which the change reopened, for this fix only and until the file changes again. |
 | `resolution-raised` | The resolution reaches further than the PR's plan accounted for: the detail says where. |
-| `resolution-not-mechanical` | Resolving it took judgment, not just joining two lists. |
+| `resolution-not-mechanical` | Resolving it took judgment, not just joining two lists, or its diff cannot show that it did not: the detail says which. Then say in the brief that the diff does not show what was left out. |
 
 Print after the brief, per resolution in `recheck.resolutions` whose `accepted` is false: its files, a link to its merge commit
 (`https://github.com/<owner/repo>/commit/<merge>`), and for a sensitive file that file's part of the diff at `diff_path`, in

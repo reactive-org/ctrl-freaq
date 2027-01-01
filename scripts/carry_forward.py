@@ -576,9 +576,9 @@ _REMERGE_DIFF = ["-c", "merge.conflictStyle=diff3", "show", "--remerge-diff", "-
                  "--no-textconv", "--text", "--no-renames", "--no-show-signature", "--ignore-submodules=none"]
 
 
-def remerge_diff(git_dir, merge):
+def remerge_diff(git_dir, merge, name=None):
     """``(text, paths)``: the merge commit's remerge diff and the sorted paths it names, both empty when the commit is
-    exactly git's own merge.
+    exactly git's own merge. With ``name``, that one file's part alone.
 
     ``paths`` leaves out a file whose edit/delete conflict was settled by keeping the file as git left it: the remerge has
     that content too. A caller that wants every resolved file adds the conflict's own list. Raises :class:`_GitFailure` on
@@ -587,8 +587,9 @@ def remerge_diff(git_dir, merge):
     try:
         if len(_parents(git_dir, merge)) != 2:
             raise _GitFailure("%s is not a two-parent merge" % merge)
-        text = _git(git_dir, _REMERGE_DIFF + [merge, "--"])
-        names = _git(git_dir, _REMERGE_DIFF + ["--name-only", "-z", merge, "--"])
+        only = [] if name is None else [name]
+        text = _git(git_dir, ["--literal-pathspecs"] + _REMERGE_DIFF + [merge, "--"] + only)
+        names = _git(git_dir, ["--literal-pathspecs"] + _REMERGE_DIFF + ["--name-only", "-z", merge, "--"] + only)
     except UnicodeDecodeError as exc:
         raise _GitFailure("the remerge diff is not UTF-8: %s" % exc) from exc
     return text, sorted({path for path in names.split("\0") if path})
@@ -600,7 +601,7 @@ def conflict_sides(git_dir, head, tip, files):
     try:
         merge_base = _git(git_dir, ["merge-base", head, tip]).strip()
         return tuple(_git(git_dir, ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv",
-                                    "--no-renames", "--ignore-submodules=none", merge_base, side, "--", *files])
+                                    "--text", "--no-renames", "--ignore-submodules=none", merge_base, side, "--", *files])
                      for side in (head, tip))
     except UnicodeDecodeError as exc:
         raise _GitFailure("a conflicted file's diff is not UTF-8: %s" % exc) from exc
