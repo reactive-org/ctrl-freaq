@@ -784,22 +784,30 @@ merges anything.
   story the epic plan puts before it, which outranks the approval time; a story whose predecessor will not merge in the
   run is passed over. A PR the operator names may merge ahead of such a story once the card has named it. Before anything merges the prep also predicts
   text conflicts, each PR's with the target and then with the PRs merged ahead of it, without touching a checkout (#291).
-  It then tries one or two other orders, not every one, and suggests one that is predicted to merge more PRs, never putting a story ahead of one it waits
+  It then tries one or two other orders, not every one, and suggests one that is predicted to merge more PRs with no conflict to resolve, never putting a story ahead of one it waits
   for and never when the operator named the PRs. The card shows both orders with their predictions, and the suggested one
   applies only on the operator's answer; the queue's own order, earliest approval first, stays the default. The prediction
   is advice: every merge is still decided by the checks below. One consent card shows the order, the PRs it
-  will pass over and any approval that recorded no issue or plan, before anything merges; no card follows for a
-  standard or a story PR. Then, one PR at a time, `scripts/merge_route.py` answers the next step and the session runs it:
+  will pass over and any approval that recorded no issue or plan, before anything merges; for a
+  standard or a story PR one card can follow, only about a conflict whose resolution needs the operator's judgment (below). Then, one PR at a time, `scripts/merge_route.py` answers the next step and the session runs it:
   bring a moved base into the PR's branch in its own worktree, wait for CI on the combined head (or run the repo's
   declared checks where there is none), and merge pinned to the head that was checked. It merges unasked only a PR
   whose approval still covers it, with every live gate re-read at that head. When the target changed files of the PR's own
   and nothing else ended the approval, it still covers the PR on a narrow re-check (#288): a script finds the PR's own
   change line for line the one approved in every file, and none of the test files its plan names changed by the target. CI
-  on the combined head, or the declared checks where there is none, is all that tests the two together. An epic-integration PR's base is never
+  on the combined head, or the declared checks where there is none, is all that tests the two together. **A conflict with the target that appears after the approval is resolved there** (#289): one
+  sub-agent, never a session, settles the conflicted files in the PR's worktree, and nothing else may change. What it
+  wrote, the merge commit's remerge diff, is then judged on its own before it is pushed: whether it was mechanical (a lockfile, an
+  import list, a changelog), how far it reaches, and its security. The PR merges unasked once CI is green on the result, unless
+  the resolution touches a declared sensitive file, raises the review level or is not mechanical. Such a PR is set aside, and
+  the operator is asked about it after the last PR in the queue: merge it, or leave it. A security finding, or a resolution
+  that fails, undoes it and sends the PR back. None is tried where the result could not merge anyway: no readable plan, a
+  change by the target to a file its test plan names or to a document it was judged against, a design check owed, or a
+  whole-file review thread the change would reopen, a sensitive file's own excepted. An epic-integration PR's base is never
   brought in, and it merges only on the operator's answer to its own card.
   A PR the run cannot act on for a reason another evaluation would not fix (no usable worktree, a fork's branch,
   another person's review still owed, nothing to check it with, a story that has to merge first) is **passed over** and keeps its approval. A PR
-  whose approval no longer covers it (a failed re-check included), that fails a live gate or its checks, that conflicts, whose base cannot be brought
+  whose approval no longer covers it (a failed re-check included), that fails a live gate or its checks, whose conflict is not or cannot be resolved, whose base cannot be brought
   in, that GitHub refuses to merge, or that the operator takes out **leaves the queue**: its record is voided, a review
   comment says why and names the next command, and one the resolver must fix (red checks, a conflict, an epic branch the
   base moved past) goes back to draft. A PR closed or moved to another branch during the run, an epic-integration PR the
@@ -848,8 +856,8 @@ an artifact written by a v1 skill is consumed correctly by its v2 counterpart, a
 
 - **§8.1 `main` is write-protected.** No skill commits to a checkout other than its own
   session's workspace, with one named exception (#287): the merger, which runs from the project root, commits and
-  pushes one kind of commit in a queued PR's existing worktree — `workspace.py sync-base`'s merge of the target
-  branch, never forced, and refused when that worktree is dirty, unpushed or not at the PR's head. A queue cannot
+  pushes one kind of commit in a queued PR's existing worktree — a merge of the target
+  branch, clean or with its conflicts resolved by a sub-agent and judged before the push (#289), never forced, and refused when that worktree is dirty, unpushed or not at the PR's head. A queue cannot
   run inside every PR's worktree at once. The landing tools treat the checkout they were started in as read-only;
   every change reaches `main` through a PR.
 - **§8.2 Everything lands via PR; landing is operator-gated.** All tracked-file changes a skill

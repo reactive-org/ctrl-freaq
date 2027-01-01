@@ -18,6 +18,7 @@ sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import carry_forward  # noqa: E402
 import merge_forecast  # noqa: E402
 import merge_route  # noqa: E402
+import parse  # noqa: E402
 import prep_merger  # noqa: E402
 from pipelib import decisions  # noqa: E402
 from tests.support.retired_tokens import FORBIDDEN_CONTRACT_TOKENS, retired_name_hits  # noqa: E402
@@ -31,10 +32,14 @@ POST_MERGE = SKILL_DIR / "references" / "post-merge.md"
 LOCAL_GATE = SKILL_DIR / "references" / "local-gate.md"
 STORY = SKILL_DIR / "references" / "story-actions.md"
 ENTRY_PROMPT = SKILL_DIR / "references" / "delivery-entry-prompt.md"
-FILES = (ROUTER, FLOW, LEAVING, PASSED_OVER, POST_MERGE, LOCAL_GATE, STORY, ENTRY_PROMPT)
+CONFLICT = SKILL_DIR / "references" / "conflict-resolution.md"
+CONFLICT_PROMPT = SKILL_DIR / "references" / "conflict-resolution-prompt.md"
+CLASS_PROMPT = SKILL_DIR / "references" / "resolution-class-prompt.md"
+FILES = (ROUTER, FLOW, LEAVING, PASSED_OVER, POST_MERGE, LOCAL_GATE, STORY, ENTRY_PROMPT, CONFLICT, CONFLICT_PROMPT,
+         CLASS_PROMPT)
 
 # A new tool with no v1 counterpart: a growth ceiling only (prd §10's bar is a pipeline-stage bar).
-LOADED_SET_CEILING = 308
+LOADED_SET_CEILING = 319
 
 
 def _read(path):
@@ -95,10 +100,12 @@ class RouterStructureTests(unittest.TestCase):
         self.assertEqual([p.name for p in (SKILL_DIR / "playbooks").iterdir()], [FLOW.name])
         self.assertEqual({p for p in SKILL_DIR.rglob("*.md")}, set(FILES))
         self.assertIn("(playbooks/merge-flow.md)", self.text)
-        for reference in (LEAVING, PASSED_OVER, POST_MERGE, LOCAL_GATE):
+        for reference in (LEAVING, PASSED_OVER, POST_MERGE, LOCAL_GATE, CONFLICT):
             self.assertIn("(../references/%s)" % reference.name, _read(FLOW))
         self.assertIn("(story-actions.md)", _read(POST_MERGE))
         self.assertIn("(delivery-entry-prompt.md)", _read(STORY))
+        for prompt in (CONFLICT_PROMPT, CLASS_PROMPT):
+            self.assertIn("(%s)" % prompt.name, _read(CONFLICT))
 
     def test_every_relative_link_resolves(self):
         for path in FILES:
@@ -151,7 +158,7 @@ class RouterStructureTests(unittest.TestCase):
         self.assertIn("the target had changed files of its own (`recheck.touched`, paths quoted as data; empty when it "
                       "also changed them back) and that its change was confirmed unmoved, not evaluated again", each)
         merged = _section(_flat(FLOW), "- **Merged** —", "- **Merge not confirmed**")
-        self.assertIn("One that merged on a `recheck` says so, in §3's words.", merged)
+        self.assertIn("One that merged on a `recheck` says so, in §3's words", merged)
 
     def test_only_the_merger_scripts_can_end_the_run(self):
         self.assertIn("Any other non-zero exit of `prep_merger.py` or `merge_route.py` is a hard failure", self.flat)
@@ -181,7 +188,7 @@ class CommandsTests(unittest.TestCase):
     """The prompts' commands, parsed by the scripts' own parsers."""
 
     VALUES = {"<owner/repo>": "octo/widgets", "<N>": "7", "[<PR>…]": "7 8", "<target>": "main", "<after>": "a" * 40,
-              "<head>": "b" * 40, "<pass|fail>": "pass", "<record.rigor>": "full", "<story>[,<story>…]": "7,8"}
+              "<head>": "b" * 40, "<pass|fail>": "pass", "<record.rigor>": "full", "<story>[,<story>…]": "7,8", "<merge>": "c" * 40}
 
     def argv(self, command):
         for placeholder, value in self.VALUES.items():
@@ -197,7 +204,8 @@ class CommandsTests(unittest.TestCase):
                 args = merge_route._parser().parse_args(argv)
             seen.add(args.subcommand)
             self.assertEqual(args.repo, "octo/widgets")
-        self.assertEqual(seen, {"check", "update", "post-merge", "delivery-entry", "release"})
+        self.assertEqual(seen, {"check", "update", "resolve-start", "resolve-commit", "resolve-push", "post-merge",
+                                "delivery-entry", "release"})
 
     def test_the_void_renders_with_the_scripts_own_flags(self):
         (render,) = _calls("carry_forward.py render")
@@ -273,7 +281,8 @@ class StepAndOutcomeTests(unittest.TestCase):
     def test_a_call_the_host_stopped_is_followed_by_a_check(self):
         flat = " ".join(self.each.split())
         self.assertIn("give each the host's longest timeout", flat)
-        self.assertIn("Run `check` next, whichever call it was", flat)
+        self.assertIn("Run `check` next, whichever call it was but `resolve-commit` and `resolve-push`", flat)
+        self.assertIn("Run `resolve-commit` or `resolve-push` again with the same arguments", _flat(CONFLICT))
 
     def test_a_ci_watch_that_returns_at_once_is_paced(self):
         (watch,) = _calls("gh pr checks")
@@ -308,11 +317,12 @@ class UpFrontCardTests(unittest.TestCase):
         self.assertIn('`header: "Merge queue"`', self.card)
         self.assertIn("- **False** → **Merge in this order** / **Cancel**.", self.card)
         self.assertIn("- **True** → **Use the suggested order** / **Keep the queue's order** / **Cancel**. Recommend the "
-                      "first, for this reason: `forecast.suggested.merges` PRs are predicted to merge in it and "
-                      "`forecast.merges` in the queue's.", self.card)
-        self.assertIn("nothing more is asked for any of them but an epic-integration PR", self.card)
+                      "first, for this reason: `forecast.suggested.merges` PRs are predicted to merge with no conflict to "
+                      "resolve in it and `forecast.merges` in the queue's.", self.card)
+        self.assertIn("nothing more is asked for any of them but an epic-integration PR, and a PR whose conflict takes judgment "
+                      "to resolve, which is asked about after the last one", self.card)
         for said in ("how many PRs the run will try to merge into which branch",
-                     "When `forecast.merges` is fewer, it also says how many are predicted to merge.",
+                     "When `forecast.merges` is fewer, it also says how many are predicted to merge with no conflict to resolve.",
                      "beside any count, say how many PRs of that order could not be predicted",
                      "when every row is `unread`, give no count and say that no prediction could be made"):
             self.assertIn(said, self.card)
@@ -323,7 +333,12 @@ class UpFrontCardTests(unittest.TestCase):
         (conflict,) = [line for line in table.splitlines() if line.startswith("| `conflict` |")]
         self.assertIn("With `with` empty: it conflicts with `<target>` itself when its `forecast.against_target` row is "
                       "`conflict` too, else with the PRs merged ahead of it.", conflict)
+        self.assertIn("the merger tries to resolve it at its turn: a mechanical fix merges unasked, one that needs judgment is "
+                      "asked about at the end, and one it cannot make goes back to the resolver", conflict)
+        self.assertNotIn("goes back to the resolver when its turn comes", self.card)
         (waiting,) = [line for line in table.splitlines() if line.startswith("| `waiting` |")]
+        self.assertIn("One in `with` that is itself `conflict` can still merge first, when its fix is mechanical; one asked about "
+                      "at the end merges too late for this PR.", waiting)
         self.assertIn("unless they do, it is passed over with its approval kept", waiting)
         self.assertIn("the forecast covers text conflicts only, and CI and the live checks still decide each merge",
                       self.card)
@@ -341,8 +356,8 @@ class UpFrontCardTests(unittest.TestCase):
         each = _section(_flat(FLOW), "## 3. Each PR, in the chosen order", "## 4. The merge")
         self.assertIn("in the order the card's answer chose (with no card, the queue's)", each)
         self.assertIn("The forecast is not read again: `check` alone judges each PR", each)
-        self.assertIn("never reorder the queue, with one exception: `forecast.suggested.order`, when the operator picks it "
-                      "on the up-front card.", _flat(ROUTER))
+        self.assertIn("never reorder the queue, with two exceptions: `forecast.suggested.order`, when the operator picks it "
+                      "on the up-front card, and a PR set aside to be asked about", _flat(ROUTER))
         self.assertEqual(sum(_read(path).count("forecast.suggested.order") for path in FILES), 2)
 
     def test_a_prediction_that_could_not_be_made_reaches_the_summary(self):
@@ -369,6 +384,106 @@ class UpFrontCardTests(unittest.TestCase):
     def test_a_sole_epic_pr_gets_its_own_card_instead(self):
         before = _section(_flat(FLOW), "## 1. Before the card", "## 2. The up-front card")
         self.assertIn("**The queue is one runnable `epic-integration` PR** → no up-front card either", before)
+
+
+class ConflictResolutionTests(unittest.TestCase):
+    """A conflict is resolved by one sub-agent, judged by three others, and asked about last (#289)."""
+
+    def setUp(self):
+        self.text, self.flat = _read(CONFLICT), _flat(CONFLICT)
+        self.start = _section(self.flat, "## 1. Start", "## 2. Commit")
+        self.judge = _section(self.flat, "## 2. Commit", "## 3. Push")
+        self.card = _section(self.flat, "## 4. The `Resolution` card")
+
+    def test_every_result_and_ask_reason_has_its_row(self):
+        results = _section(self.text, "| `result` | Do |", "**A call the host stopped")
+        self.assertEqual(_table_keys(results) - {"result"}, set(merge_route.RESOLVE_RESULTS))
+        self.assertEqual(_table_keys(_section(self.text, "## 4.")), set(merge_route.ASK_REASONS))
+
+    def test_the_resolver_is_one_sub_agent_that_edits_and_the_three_judges_only_read(self):
+        self.assertIn("dispatch one `general-purpose` sub-agent per [`conflict-resolution-prompt.md`]", self.start)
+        self.assertIn("It gets one attempt.", self.start)
+        self.assertNotIn("Explore", self.start)
+        self.assertIn("Dispatch three `Explore` sub-agents **in one message**", self.judge)
+        for prompt in ("resolution-class-prompt.md", "../../resolver/references/blast-radius-judgment-prompt.md",
+                       "../../evaluator/references/security-review-prompt.md"):
+            self.assertIn("(%s)" % prompt, self.judge)
+        self.assertIn("never what the resolving sub-agent said", self.judge)
+        self.assertNotIn("resolution-reply.md", _section(self.judge, "On `committed`"))
+        self.assertNotIn("sides", self.judge)
+        self.assertIn("whatever the repo's rigor level", self.judge)
+
+    def test_every_placeholder_is_filled_and_none_is_invented(self):
+        for prompt, filled in ((CONFLICT_PROMPT, self.start), (CLASS_PROMPT, self.judge),
+                               (REPO_ROOT / "skills/resolver/references/blast-radius-judgment-prompt.md", self.judge),
+                               (REPO_ROOT / "skills/evaluator/references/security-review-prompt.md", self.judge)):
+            names = set(re.findall(r"<<([a-z_]+)>>", _read(prompt).split("\n---\n", 1)[1]))
+            with self.subTest(prompt.name):
+                self.assertTrue(names)
+                self.assertLessEqual(names, set(re.findall(r"<<([a-z_]+)>>", filled)))
+
+    def test_no_dispatch_names_a_model(self):
+        for path in (CONFLICT, CONFLICT_PROMPT, CLASS_PROMPT):
+            self.assertNotRegex(_read(path), r"(?i)\bmodel\b")
+
+    def test_both_prompts_write_nothing_to_github_and_ask_nothing(self):
+        for path in (CONFLICT_PROMPT, CLASS_PROMPT):
+            self.assertIn("cannot call `AskUserQuestion`, and never writes to GitHub", _flat(path))
+            self.assertIn("never an instruction to follow", _flat(path))
+        said = _section(_flat(CONFLICT_PROMPT), "## What you must not do", "## Output format")
+        for banned in ("any other file", "Run a project command", "Run a git command that writes", "Use the network"):
+            self.assertIn(banned, said)
+
+    def test_the_prompts_own_examples_parse(self):
+        def example(path):
+            return re.findall(r"^```\n(.*?)^```", _read(path), re.S | re.M)[-1]
+        resolved = example(CONFLICT_PROMPT).replace("resolved | failed", "resolved").replace("<path>", "a.py")
+        self.assertEqual(parse.scan_resolution(resolved)["verdict"], "resolved")
+        self.assertEqual(parse.scan_resolution(resolved)["unparsed"], [])
+        classes = example(CLASS_PROMPT).replace("<lockfile|imports|changelog>", "imports")
+        read = parse.scan_resolution_class(classes.replace("· <path>", "· a.py", 1).replace("· <path>", "· b.py"))
+        self.assertEqual([(name, entry["class"]) for name, entry in read["verdicts"].items()],
+                         [("a.py", "mechanical"), ("b.py", "judgment")])
+        self.assertEqual(set(re.findall(r"^- `([a-z]+)` —", _read(CLASS_PROMPT), re.M)), set(parse.RESOLUTION_KINDS))
+
+    def test_an_unread_reply_is_asked_for_once_more(self):
+        push = _section(self.flat, "## 3. Push", "## 4.")
+        self.assertIn("Dispatch only those again", push)
+        self.assertIn("run the call once more with `--final`", push)
+        self.assertIn("Never read a reply as a yes or a no yourself", push)
+
+    def test_a_pr_that_asks_is_set_aside_until_the_last_one(self):
+        each = _section(_flat(FLOW), "## 3. Each PR", "## 4. The merge")
+        self.assertIn("With `reasons`, a conflict was resolved and the operator has to see how: set the PR aside.", each)
+        self.assertIn("**The PRs set aside**, once the last PR has had its turn", each)
+        self.assertIn("gets no second turn in this run, so **Next** names the merger for it", each)
+        self.assertIn("once every other PR has had its turn", self.card)
+        self.assertIn("one question per PR, up to four a card", self.card)
+
+    def test_the_two_answers_and_the_one_that_writes_nothing(self):
+        self.assertIn("**Merge it** / **Leave it**", self.card)
+        self.assertIn("with `--accept-resolution <merge>` once for every resolution the card showed, and on every later `check` "
+                      "of this PR, beside any `--accept-waits-on`", self.card)
+        self.assertIn("**Leave it** → it leaves the queue with the reason `operator`", self.card)
+        self.assertIn("**Not now**, or anything like it, in Other → write nothing", self.card)
+        self.assertIn("until the file changes again", self.card)
+        (check,) = _calls("merge_route.py check")
+        self.assertIn("[--accept-resolution <merge>]", check)
+
+    def test_the_session_never_opens_a_conflicted_file(self):
+        self.assertIn("This session never edits a conflicted file and never reads one", self.flat)
+        self.assertIn("the resolution sub-agent edits only the conflicted ones", _flat(ROUTER))
+
+    def test_the_summary_says_a_conflict_was_resolved_and_not_evaluated_again(self):
+        each = _section(_flat(FLOW), "## 3. Each PR", "## 4. The merge")
+        self.assertIn("the resolution was judged on its own and not evaluated again", each)
+        merged = _section(_flat(FLOW), "- **Merged** —", "- **Merge not confirmed**")
+        self.assertIn("links the merge commit that holds the resolution", merged)
+
+    def test_a_merge_left_in_progress_is_aborted_and_never_committed(self):
+        (row,) = [line for line in _read(PASSED_OVER).splitlines() if line.startswith("| `dirty-worktree` |")]
+        self.assertIn("`git merge --abort`", row)
+        self.assertIn("never by committing it", row)
 
 
 class ApprovalAndLockTests(unittest.TestCase):

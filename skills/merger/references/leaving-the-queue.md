@@ -72,7 +72,8 @@ evaluated.
 |---|---|---|
 | `ci-red` | a CI check failed on the head that would merge, after the target was brought in | a green check. An operator who trusted a local gate over this check approved the PR, but the queue merges only on green CI: if the check itself is wrong, fix or remove it, or merge the PR by hand |
 | `local-gate-red` | the declared checks failed on that head | the failing command, named with its log's last lines |
-| `conflict` | the target's changes conflict with this PR's | resolving them on the branch. The detail lists the files when bringing the target in found the conflict; with no detail, say GitHub reports a conflict and names no files |
+| `conflict` | the target's changes conflict with this PR's, and the queue did not try to resolve it | resolving them on the branch. The detail lists the files and says why no resolution made here could have merged; with no detail, say GitHub reports a conflict and names no files |
+| `resolution-failed` | the target's changes conflict with this PR's, and resolving that here failed: nothing was pushed, and the branch is as it was | resolving them on the branch. The detail names the files and the cause: what the sub-agent could not settle, a file it should not have touched, a hook that refused the commit, or a security finding, which the new resolution must not repeat |
 | `base-moved` | the target moved past an epic-integration PR | the resolver's epic run, which brings the epic branch up to date |
 
 **After a `leave`** the next command is `/ctrl-freaq:evaluator #<N>`, once what the table names is cleared. For
@@ -103,7 +104,8 @@ evaluated.
 | `inputs-changed` | the issue or plan changed after the approval — or, when the detail says so, the approval recorded none and the target has moved | nothing first |
 | `no-inputs` | the PR closes no issue that could be read, so nothing shows that what it was approved against still stands | nothing first |
 | `history-unreadable` | git could not read the commits between the approved head and this one, twice, so nothing shows what changed | nothing first |
-| `not-on-chain` / `not-a-merge` / `parent-not-on-base` / `resolved-conflict` | the commits since the approval are not all clean merges of the target | nothing first |
+| `not-on-chain` / `not-a-merge` / `parent-not-on-base` | the commits since the approval are not all merges of the target | nothing first |
+| `resolved-conflict` | a merge of the target since the approval had its conflict resolved by someone other than this queue, or this queue's record of judging it is lost. Beside other reasons it can be a resolution this queue judged: those reasons are what sent the PR back | nothing first |
 | `recheck-failed` | the target changed files this PR changes, and comparing the two did not clear it: this PR's own change is no longer the one approved, the target changed its tests, or its plan is missing could not be read in full, or names a test by a pattern, a bare file name or a test id instead of its path, so nothing says which files are its tests. The detail says which, and names the files | nothing first |
 | `base-touches-grounding-doc` | the target's changes touch a document this PR was judged against | nothing first |
 | `base-touches-pr-file` beside others | the target's changes also touch a file this PR changes. Alone it is compared, not listed (`recheck-failed`) | nothing first |

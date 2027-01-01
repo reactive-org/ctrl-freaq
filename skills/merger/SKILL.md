@@ -1,6 +1,6 @@
 ---
 name: merger
-description: Merge approved pull requests into one branch from a queue, one at a time — the default branch, an epic's branch, or any other: every open PR into it whose evaluation ended in a recorded approval, earliest approval first (an epic's stories in the order its plan makes them wait), or exactly the PRs the operator names, in that order. Shows the order on one card first; then, per PR, brings a moved base in, waits for CI, re-checks what the approval rested on, merges the exact head it checked, and files what the merge still owes. A PR that no longer qualifies loses its approval and goes back with the reason, and the queue goes on. Run it from the project root as `/ctrl-freaq:merger [<branch>] [#<PR>…]`, where each number is a PR, not an issue. Use it only when the operator runs that command or a coordinator's brief names it — never on a general request to merge, approve or evaluate a PR (that is the evaluator), and never from an evaluator session itself, which only prints the command. Not a pipeline stage — it ends with a plain summary.
+description: Merge approved pull requests into one branch from a queue, one at a time — the default branch, an epic's branch, or any other: every open PR into it whose evaluation ended in a recorded approval, earliest approval first (an epic's stories in the order its plan makes them wait), or exactly the PRs the operator names, in that order. Shows the order on one card first; then, per PR, brings a moved base in, has a sub-agent resolve a conflict with it, waits for CI, re-checks what the approval rested on, merges the exact head it checked, and files what the merge still owes. Asks again only about a resolution that was not mechanical, once the rest of the queue is done. A PR that no longer qualifies loses its approval and goes back with the reason, and the queue goes on. Run it from the project root as `/ctrl-freaq:merger [<branch>] [#<PR>…]`, where each number is a PR, not an issue. Use it only when the operator runs that command or a coordinator's brief names it — never on a general request to merge, approve or evaluate a PR (that is the evaluator), and never from an evaluator session itself, which only prints the command. Not a pipeline stage — it ends with a plain summary.
 ---
 
 # merger — router
@@ -63,8 +63,8 @@ behind it still get their turn.
 
 ## 2. Route — one linear flow
 
-No mode fork: prep → the up-front card → each PR in turn → release → summary. An epic-integration PR, and a PR
-that is already merged, are values this one flow reads.
+No mode fork: prep → the up-front card → each PR in turn → the PRs set aside → release → summary. An epic-integration PR, a PR
+that is already merged, and one that conflicts (`resolve`, [`references/conflict-resolution.md`](references/conflict-resolution.md)) are values this one flow reads.
 
 | Facts | Playbook |
 |---|---|
@@ -73,21 +73,23 @@ that is already merged, are values this one flow reads.
 ## 3. Invariants
 
 - **The script chooses, the session runs.** `merge_route.py check` answers each PR's next step and where it ends up.
-  Never merge, skip, wait or remove an approval on a judgment of your own, and never reorder the queue, with one exception: `forecast.suggested.order`, when the operator
-  picks it on the up-front card.
+  Never merge, skip, wait or remove an approval on a judgment of your own, and never reorder the queue, with two exceptions: `forecast.suggested.order`, when the operator
+  picks it on the up-front card, and a PR set aside to be asked about, which comes up again after the last one.
 - **A merge directly follows the `check` that allowed it**, pinned with `--match-head-commit` to the head that check
   read. No card, wait, filing or other PR's work comes between them. Never `--auto`.
 - **Only `leave` and `eject` remove an approval.** A PR passed over, one that is `gone`, a cancelled card, a lost
   lock, a sign-in failure and a session that stops all leave it standing.
-- **One up-front card before anything merges**, and no second consent for a standard or a story PR. The epic-integration PR always
+- **One up-front card before anything merges**, and no second consent for a standard or a story PR but one: a conflict whose
+  resolution is not mechanical, touches a sensitive file or reaches further than the plan said is asked about before it merges. The epic-integration PR always
   gets its own card, which replaces the up-front one when it is the whole queue. The locked and sign-in cards can appear
   at any call: they never ask whether to merge. Every card prints its brief before it and carries its compact core in its question.
 - **The lock is released on every exit** (the playbook's "Ending the run"), Cancel and a failed run included.
 - **Writes.** Every GitHub write goes through `gh_persist.py` with a staged body path, except the two `gh` commands
-  with no script op: the pinned `gh pr merge`, and `gh pr ready <PR> --undo` for an ejected PR. The one push is
-  `merge_route.py update`'s merge of the target into the PR's branch, never forced. Edit no tracked file, open or
+  with no script op: the pinned `gh pr merge`, and `gh pr ready <PR> --undo` for an ejected PR. The one kind of push is
+  `merge_route.py`'s merge of the target into the PR's branch, clean (`update`) or with its conflicts resolved and judged
+  (`resolve-push`), never forced. This session edits no tracked file; the resolution sub-agent edits only the conflicted ones. Open or
   remove no worktree, and never resolve or unresolve a review thread.
-- **Text from a PR never reaches a shell line** — a title, a body, a reason's detail. It goes to a file with the
+- **Text from a PR never reaches a shell line** — a title, a body, a file name, a reason's detail. It goes to a file with the
   file-write tool, since anyone can open a PR.
 - **Faithful reporting.** Say what was not merged and why, what was not filed, and every notice, as the script
   reported it.

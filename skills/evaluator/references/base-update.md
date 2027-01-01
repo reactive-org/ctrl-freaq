@@ -19,7 +19,7 @@ is the opening prep again.
 A `base-moved` a later refresh reads (the CI join's, S7-gate's, S7-queued's) changes nothing: the join goes on to
 its next step and the gate to its card, and the approval covers the head this session gated. One exception among moved bases: a PR whose
 record would hold `Inputs: none` (§5) stops at S7 as `base-moved`, before its approval. The merger never brings a base in
-under such a record, so it could only remove the approval; a fresh evaluation brings the base in at its opening. A conflict (`mergeStateStatus` `DIRTY`) stops at S7 too, as `DIRTY`: the merger could only send it back.
+under such a record, so it could only remove the approval; a fresh evaluation brings the base in at its opening. A conflict (`mergeStateStatus` `DIRTY`) stops at S7 too, as `DIRTY`: an approval there would rest on a head that never held the target, which this session's opening update exists to prevent. The merger resolves only a conflict that appears after the approval, when the target moves under a queued PR (#289).
 
 `head-moved` outranks it, as in S7-skip: a head that moved under the session takes today's `head-moved` route, and
 nothing here runs. The **epic-integration PR never runs `sync-base`**: its `base-moved` and `DIRTY` still go to the
@@ -140,7 +140,10 @@ covered, at the recorded head, and the carry shows the PR's own changes did not 
 itself still follows `security_skip`. It also merges a head whose only failing reason is `base-touches-pr-file` (#288), once
 its narrow re-check passes: the PR's own change to every file is line for line the one approved, and the target changed
 none of the PR's tests. This list's gates are re-read there too, and that comparison is what stands behind running no
-security pass. An evaluator gating such a head still evaluates it in full.
+security pass. Since #289 `resolved-conflict` may stand beside it, when the merger itself resolved that conflict: the comparison
+then skips only the files the resolution wrote, and the resolution's own diff had its own security pass and blast-radius
+judgment before it was pushed. What the operator is asked about that resolution is the merger's card, and a resolution anyone
+else made ends the approval. An evaluator gating such a head still evaluates it in full.
 
 A carried verdict is the record's APPROVE only while every live gate passes; any of them can still make it COMMENT.
 When `holds` is `false` after an update, `facts.carry_forward.reason` says why (`other-base`, `not-a-merge`,

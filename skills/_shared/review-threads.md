@@ -294,6 +294,14 @@ whose one job is deciding chain heads (§7 "Idempotence"); a gate also treats a 
 sets both fields, `superseded_by` only from a trusted pipeline root's stamp and `replaced` only against
 trusted comments, so an outside account can neither un-gate a thread by naming it nor re-gate a named batch.
 
+**The merger's one exception** (#289). When the merger resolves a conflict in a file the repo declares sensitive, that change
+reopens the file's own whole-file thread. At the heads that hold that resolution the merger does not count such a thread, nor the
+flag that would replace it: it asks the operator about the resolution on its own card, and nothing merges until they
+answer (`merge_route.asked_about`, `merger/references/conflict-resolution.md` §4; the operator's decision on 2026-12-31). It covers a
+`superseded` pipeline `file` thread whose every key is `sensitive:` and whose every file either has not changed since the approved head or
+is as that resolution left it. Any later change to the file ends it. The thread's own state is never rewritten, and the
+exception excuses no thread at an approval: an evaluator gating the same head reads it `superseded`.
+
 **Retired threads** (#206, R1.11). A pipeline thread whose `F` a marked review stamp's ` · retires` names (§2) is
 **`retired`** (`threads[].retired` = `{review, head}`, the stamping review's URL and stamp head, else `null`) and gates
 nothing: it waits on no one, the review walk leaves it out under its own `left_out` key, and the evaluator does not

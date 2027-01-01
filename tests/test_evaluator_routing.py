@@ -957,7 +957,7 @@ class MergeGuardTests(unittest.TestCase):
 
 class QueuedApprovalTests(unittest.TestCase):
     """#287, and #290 for every branch: the session ends at the posted verdict with the merger's command, and stops
-    before approving what the merger could only send back."""
+    before approving what an approval may not queue."""
 
     SPINE = PLAYBOOKS_DIR / "evaluate-spine.md"
     REFS = SKILL_DIR / "references"
@@ -969,6 +969,14 @@ class QueuedApprovalTests(unittest.TestCase):
 
     def setUp(self):
         self.spine = self._flat(self.SPINE)
+
+    def test_a_conflict_stops_the_evaluator_for_what_its_approval_would_rest_on(self):
+        # Since #289 the merger resolves a conflict that appears after the approval, so "it could only send it back" is untrue.
+        update = self._flat(self.REFS / "base-update.md")
+        self.assertIn("an approval there would rest on a head that never held the target", update)
+        self.assertIn("`resolved-conflict` may stand beside it, when the merger itself resolved that conflict", update)
+        for path in (self.SPINE, self.REFS / "base-update.md", self.REFS / "handoff-renderings.md", self.SHARED / "verdict-record.md"):
+            self.assertNotIn("merger could only send", self._flat(path), path.name)
 
     def test_s7_ends_at_the_posted_verdict_on_every_pr(self):
         policy = self.spine[self.spine.index("## S7 — Merge-approval gate"):self.spine.index("**S7-gate**")]
@@ -987,7 +995,7 @@ class QueuedApprovalTests(unittest.TestCase):
         self.assertIn("under either policy", queued)
         order = [queued.index(token) for token in (
             '`--refresh --gated-head <gated head> --gated-base-file "<facts.carry_forward.base_path>"`', "1. **Unread:** a refresh that failed", "2. **Not open:**",
-            "3. **Draft, or pointed at another branch:** `facts.pr.isDraft`", "4. **What the merger could only send back**", "5. **Unsettled evidence:**",
+            "3. **Draft, or pointed at another branch:** `facts.pr.isDraft`", "4. **What an approval may not queue**", "5. **Unsettled evidence:**",
             "`thread.confirmed` is not `true`", "a `/code-review` run that found issues",
             "6. **A request for changes nobody was asked about:**", "7. **None of these:**", "Then write the verdict record", "then S7-post")]
         self.assertEqual(order, sorted(order))
