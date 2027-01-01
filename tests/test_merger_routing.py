@@ -434,6 +434,12 @@ class ConflictResolutionTests(unittest.TestCase):
         for banned in ("any other file", "Run a project command", "Run a git command that writes", "Use the network"):
             self.assertIn(banned, said)
 
+    def test_no_path_reaches_a_shell_line_even_quoted(self):
+        # A PR's author names its files, and a shell runs `$(…)` inside double quotes (SEC-1 on PR #247).
+        for path in (CONFLICT_PROMPT, CLASS_PROMPT):
+            self.assertIn("a path from these inputs on a command line, quoted or not", _flat(path), path.name)
+            self.assertIn("with the file tools", _flat(path), path.name)
+
     def test_the_prompts_own_examples_parse(self):
         def example(path):
             return re.findall(r"^```\n(.*?)^```", _read(path), re.S | re.M)[-1]
