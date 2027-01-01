@@ -11,7 +11,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import design_record  # noqa: E402
-from tests.support.mergersandbox import RED, MergerSandbox, epic_plan, git  # noqa: E402
+import review_threads  # noqa: E402
+from tests.support.mergersandbox import (  # noqa: E402
+    RAISE, RED, VIEWER, MergerSandbox, epic_plan, git, resolution_reply, security_reply)
 
 
 class MergerRunCase(MergerSandbox):
@@ -148,7 +150,7 @@ class RuleTwoTests(MergerRunCase):
         answer = self.checked(pr, {"long.txt": self.text({29: "theirs"})})
         self.assertRoutes(answer, "route", "merge")
         self.assertEqual(answer["recheck"], {"passed": True, "touched": ["long.txt"], "moved": [], "tests": [],
-                                             "plan": True})
+                                             "plan": True, "unmeasured": [], "resolutions": []})
         # The target moves again: the change is compared again at the next head.
         self.push_to_main({"long.txt": self.text({22: "theirs again", 29: "theirs"})})
         self.assertRoutes(self.route("check", pr), "update")
@@ -228,6 +230,184 @@ class RuleTwoTests(MergerRunCase):
         self.assertRoutes(self.update(second), "route", "merge")
 
 
+class RuleThreeCase(MergerRunCase):
+    """The target conflicts with an approved PR (#289), and a PR behind it touches nothing of either."""
+
+    PLAN = "## Changes (file-level)\n- `shared.txt`\n## Test plan\n- `other_test.txt`\n"
+    BOTH = {"shared.txt": "one\nmine\ntheirs\nthree\n"}
+
+    def queue(self, plan=PLAN, sensitive=False, theirs=None, before_approval=None, **approval):
+        """PR 1, which conflicts once the target took its own change, and PR 2 behind it; the run's prep."""
+        if sensitive:
+            self.push_to_main({"CLAUDE.md": "<!-- pr-evaluator-sensitive-paths -->\n- `shared.txt`\n"
+                                            "<!-- /pr-evaluator-sensitive-paths -->\n"})
+        self.pr, self.behind = self.open_pr(1, {"shared.txt": "one\nmine\nthree\n"}), self.open_pr(2)
+        self.pr.plan = plan
+        if before_approval:
+            before_approval()
+        self.approve(self.pr, "2026-12-20T10:00:00Z", **approval)
+        self.approve(self.behind, "2026-12-20T11:00:00Z")
+        self.head = self.remote(self.pr.branch)
+        self.push_to_main(dict({"shared.txt": "one\ntheirs\nthree\n"}, **(theirs or {})))
+        self.prep()
+
+    def resolved(self, files=None, **judged):
+        """The next check once the conflict was resolved and pushed."""
+        self.assertRoutes(self.route("check", self.pr), "resolve")
+        pushed = self.resolve(self.pr, files or self.BOTH, **judged)
+        self.assertEqual(pushed["result"], "pushed", msg=str(pushed))
+        self.assertEqual(pushed["after"], self.remote(self.pr.branch))
+        return self.route("check", self.pr, "--after-push", pushed["after"], "--expect-ci")
+
+    def assertMerges(self, pr, answer):
+        self.assertRoutes(answer, "route", "merge")
+        self.merge(pr)
+
+    def assertBehindStillMerges(self):
+        self.assertRoutes(self.route("check", self.behind), "update")
+        self.assertMerges(self.behind, self.update(self.behind))
+
+    def assertAsItWas(self):
+        path = self.worktree(self.pr)
+        self.assertEqual((git(["rev-parse", "HEAD"], path), git(["status", "--porcelain"], path)), (self.head, ""))
+        self.assertEqual(self.remote(self.pr.branch), self.head)
+
+
+class RuleThreeTests(RuleThreeCase):
+    def test_a_mechanical_resolution_merges_unasked_once_ci_is_green(self):
+        self.queue()
+        self.assertRoutes(self.route("check", self.pr), "resolve")
+        pushed = self.resolve(self.pr, self.BOTH)
+        self.pr.rollup = [{"name": "ci/build", "status": "IN_PROGRESS", "conclusion": None}]
+        self.assertRoutes(self.route("check", self.pr, "--after-push", pushed["after"], "--expect-ci"), "wait-ci")
+        self.pr.rollup = self.behind.rollup
+        answer = self.route("check", self.pr, "--after-push", pushed["after"], "--expect-ci")
+        self.assertMerges(self.pr, answer)
+        (resolution,) = answer["recheck"]["resolutions"]
+        self.assertEqual((resolution["merge"], resolution["files"], resolution["ask"]), (pushed["after"], ["shared.txt"], {}))
+        self.assertEqual(git(["show", "refs/heads/main:shared.txt"], self.origin.path), self.BOTH["shared.txt"].strip())
+        self.assertBehindStillMerges()
+
+    def test_red_combined_ci_after_a_resolution_ejects(self):
+        self.queue()
+        self.pr.rollup = RED
+        answer = self.resolved()
+        self.assertRoutes(answer, "route", "eject", ["ci-red"])
+        self.assertEqual(answer["record"]["comment_id"], 1000)
+        self.assertBehindStillMerges()
+
+    def test_a_failed_verdict_a_stray_edit_and_a_finding_each_eject_with_nothing_changed(self):
+        self.queue()
+        self.resolve_start(self.pr, {})
+        failed = self.resolve_commit(self.pr, None, resolution_reply(["shared.txt"], "failed"))
+        self.assertRoutes(failed, "route", "eject", ["resolution-failed"])
+        self.assertAsItWas()
+        self.resolve_start(self.pr, dict(self.BOTH, **{"docs/prd.md": "# Mine\n"}))
+        self.assertRoutes(self.resolve_commit(self.pr, self.BOTH), "route", "eject", ["resolution-failed"])
+        self.assertAsItWas()
+        found = self.resolve(self.pr, self.BOTH, security=security_reply(self.BOTH, "shared.txt:2 — injection — high — x — y"))
+        self.assertRoutes(found, "route", "eject", ["resolution-failed"])
+        self.assertAsItWas()
+        self.assertBehindStillMerges()
+
+    def test_a_resolution_made_by_hand_leaves(self):
+        self.queue()
+        path = self.worktree(self.pr)
+        git(["fetch", "-q", "origin"], path)
+        with self.assertRaises(RuntimeError):
+            git(["merge", "-q", "--no-ff", "--no-edit", "origin/main"], path)
+        self.commit(path, self.BOTH)
+        git(["push", "-q", "origin", self.pr.branch], path)
+        self.assertRoutes(self.route("check", self.pr), "route", "leave", ["resolved-conflict", "base-touches-pr-file"])
+
+    def test_a_run_stopped_after_its_push_is_finished_by_the_next(self):
+        self.queue()
+        self.resolve(self.pr, self.BOTH)
+        self.route("release", None)
+        self.prep()
+        self.assertMerges(self.pr, self.route("check", self.pr))
+
+    def test_an_approval_that_recorded_no_inputs_leaves_with_nothing_pushed(self):
+        self.queue(inputs="none")
+        self.assertRoutes(self.route("check", self.pr), "route", "leave", ["same-head", "inputs-changed"])
+        self.assertAsItWas()
+
+    def test_a_head_that_also_owes_a_design_check_goes_back_with_nothing_pushed(self):
+        record = ("<!-- ux-design:v1 -->\n**Design record** — #101 Widgets — recorded 2026-12-01T09:00:00Z\n\n"
+                  "Prototype: prototypes/widgets/\n\n## States\n- `empty` — a prompt invites the first one — capture: "
+                  "![empty](https://github.com/user-attachments/assets/a1)\n\nApproval: approved 2026-12-01\n")
+        plan = self.PLAN + ("## UI decisions\n- Design target: https://github.com/octo/widgets/issues/101"
+                            "#issuecomment-10101 · fingerprint %s · approved 2026-12-01\n" % design_record.fingerprint(record))
+        self.queue(plan, before_approval=lambda: setattr(self.pr, "issue_comments", [record]))
+        answer = self.route("check", self.pr)
+        self.assertRoutes(answer, "route", "eject", ["conflict"])
+        self.assertIn("design check", answer["details"]["conflict"])
+        self.assertAsItWas()
+
+    def test_a_new_review_flag_on_the_resolved_head_leaves(self):
+        # A judgment the approval carried, at the very line the resolution rewrote.
+        self.queue(blocks={"blast-radius-judgment": RAISE})
+        self.assertRoutes(self.resolved(), "route", "leave", ["new-flags"])
+
+
+class ResolutionAskTests(RuleThreeCase):
+    """A resolution the operator is asked about, once the rest of the queue is done."""
+
+    def ask(self, reason, **judged):
+        answer = self.resolved(**judged)
+        self.assertRoutes(answer, "route", "ask", [reason])
+        self.assertIsNotNone(answer["merge"])
+        # The PR behind it takes its turn, which moves the target, and then the operator says Merge it.
+        self.assertBehindStillMerges()
+        accepted = ("--accept-resolution", answer["recheck"]["resolutions"][0]["merge"])
+        self.assertRoutes(self.route("check", self.pr, *accepted), "update")
+        after = self.route("update", self.pr)["after"]
+        return answer, lambda *more: self.route("check", self.pr, "--after-push", after, *accepted, *more)
+
+    def test_a_raised_level_asks_and_merges_on_the_answer(self):
+        self.queue()
+        _answer, again = self.ask("resolution-raised", judgment=RAISE)
+        self.assertMerges(self.pr, again())
+
+    def test_a_resolution_that_took_judgment_asks_and_merges_on_the_answer(self):
+        self.queue()
+        _answer, again = self.ask("resolution-not-mechanical", kinds={"shared.txt": None})
+        self.assertMerges(self.pr, again())
+
+    def accept_thread(self):
+        """The whole-file thread on the sensitive file, resolved by this account at the head the approval is for."""
+        head = self.remote(self.pr.branch)
+        root = {"author": {"login": VIEWER}, "authorAssociation": "MEMBER", "createdAt": "2026-12-20T09:00:00Z",
+                "body": review_threads.stamp_root(1, head, "shared.txt", "file", None, None, ["sensitive:shared.txt"], "Look."),
+                "url": "https://github.com/octo/widgets/pull/1#discussion_r1", "state": "SUBMITTED", "originalCommit": {"oid": head}}
+        self.pr.threads = [{"id": "T1", "isResolved": True, "resolvedBy": {"login": VIEWER}, "path": "shared.txt",
+                            "subjectType": "FILE", "line": None, "startLine": None, "originalLine": None,
+                            "originalStartLine": None, "root": {"nodes": [root]}, "recent": {"totalCount": 1, "nodes": [root]}}]
+
+    def test_a_sensitive_file_asks_merges_on_the_answer_and_leaves_once_the_target_changes_it_again(self):
+        self.queue(sensitive=True, before_approval=self.accept_thread, full_rules=True)
+        answer, again = self.ask("resolution-sensitive")
+        self.assertEqual(answer["asked"], {"threads": ["https://github.com/octo/widgets/pull/1#discussion_r1"],
+                                           "keys": ["sensitive:shared.txt"]})
+        self.assertRoutes(again(), "route", "merge")
+        self.push_to_main({"shared.txt": "one\ntheirs\nthree\nfour\n"})
+        accepted = ("--accept-resolution", answer["recheck"]["resolutions"][0]["merge"])
+        self.assertRoutes(self.route("check", self.pr, *accepted), "update")
+        after = self.route("update", self.pr)["after"]
+        self.assertRoutes(self.route("check", self.pr, "--after-push", after, *accepted), "route", "leave",
+                          ["threads", "new-flags"])
+
+    def test_a_second_conflict_is_asked_about_on_its_own(self):
+        self.queue()
+        first = self.resolved(judgment=RAISE)["recheck"]["resolutions"][0]["merge"]
+        self.push_to_main({"shared.txt": "one\ntheirs again\nthree\n"})
+        self.assertRoutes(self.route("check", self.pr, "--accept-resolution", first), "resolve")
+        second = self.resolve(self.pr, {"shared.txt": "one\nmine\ntheirs again\nthree\n"}, judgment=RAISE)["after"]
+        self.assertRoutes(self.route("check", self.pr, "--accept-resolution", first), "route", "ask", ["resolution-raised"])
+        self.assertRoutes(self.route("check", self.pr, "--accept-resolution", first, "--accept-resolution", second),
+                          "route", "merge")
+
+
 class EjectTests(MergerRunCase):
     def test_red_combined_ci_ejects_and_the_pr_behind_it_still_merges(self):
         first, second = self.open_pr(1), self.open_pr(2)
@@ -249,10 +429,9 @@ class EjectTests(MergerRunCase):
         self.push_to_main({"shared.txt": "one\ntheirs\nthree\n"})
         head = self.remote(pr.branch)
         self.prep()
-        self.assertRoutes(self.route("check", pr), "update")
-        answer = self.route("update", pr)
+        answer = self.route("check", pr)  # it has no plan, so no resolution of it could merge
         self.assertRoutes(answer, "route", "eject", ["conflict"])
-        self.assertEqual((answer["result"], answer["details"]), ("conflict", {"conflict": "shared.txt"}))
+        self.assertIn("shared.txt; not resolved by the queue: no plan", answer["details"]["conflict"])
         self.assertEqual(git(["rev-parse", "HEAD"], self.worktree(pr)), head)
         self.assertEqual(git(["status", "--porcelain"], self.worktree(pr)), "")
         self.assertEqual(self.remote(pr.branch), head)
@@ -480,8 +659,7 @@ class EpicTests(MergerRunCase):
         git(["checkout", "-q", "main"], self.root)
         rows = self.prep("--target", self.epic.branch)["forecast"]["in_order"]
         self.assertEqual([(row["number"], row["state"], row["with"]) for row in rows], [(1, "conflict", []), (2, "waiting", [1])])
-        self.assertRoutes(self.route("check", self.first), "update")
-        self.assertRoutes(self.route("update", self.first), "route", "eject", ["conflict"])
+        self.assertRoutes(self.route("check", self.first), "route", "eject", ["conflict"])
         answer = self.route("check", self.second)
         self.assertRoutes(answer, "pass-over", None, ["waits-on"])
         self.assertEqual(answer["record"]["comment_id"], 2000)
@@ -493,6 +671,36 @@ class EpicTests(MergerRunCase):
         self.assertRoutes(self.route("check", self.second, "--after-push", answer["after"], "--expect-ci",
                                      "--accept-waits-on", "101"), "route", "merge")
         self.merge(self.second)
+
+    def conflicting(self):
+        """Story 101 conflicts with its epic, and 102 waits for it; the forecast's rows."""
+        self.first.plan = "## Changes (file-level)\n- `file1.txt`\n## Test plan\n- `other_test.txt`\n"
+        self.approve(self.first, "2026-12-20T11:30:00Z")
+        git(["fetch", "-q", "origin"], self.root)
+        git(["checkout", "-q", "--detach", "origin/" + self.epic.branch], self.root)
+        self.commit(self.root, {"file1.txt": "theirs\n"})
+        git(["push", "-q", "origin", "HEAD:refs/heads/" + self.epic.branch], self.root)
+        git(["checkout", "-q", "main"], self.root)
+        rows = self.prep("--target", self.epic.branch)["forecast"]["in_order"]
+        self.assertEqual([(row["number"], row["state"]) for row in rows], [(1, "conflict"), (2, "waiting")])
+        self.assertRoutes(self.route("check", self.first), "resolve")
+
+    def test_a_story_behind_a_conflict_that_was_resolved_unasked_merges_in_the_same_run(self):
+        self.conflicting()
+        after = self.resolve(self.first, {"file1.txt": "theirs\nchange 1\n"})["after"]
+        self.assertRoutes(self.route("check", self.first, "--after-push", after), "route", "merge")
+        self.merge(self.first)
+        self.finish(self.first)
+        self.assertRoutes(self.route("check", self.second), "update")
+        self.assertRoutes(self.update(self.second), "route", "merge")
+
+    def test_a_story_behind_one_that_was_set_aside_is_passed_over(self):
+        self.conflicting()
+        after = self.resolve(self.first, {"file1.txt": "theirs\nchange 1\n"}, kinds={"file1.txt": None})["after"]
+        self.assertRoutes(self.route("check", self.first, "--after-push", after), "route", "ask", ["resolution-not-mechanical"])
+        answer = self.route("check", self.second)
+        self.assertRoutes(answer, "pass-over", None, ["waits-on"])
+        self.assertEqual(answer["record"]["comment_id"], 2000)
 
     def test_an_open_blocker_of_the_story_leaves(self):
         self.prep("--target", self.epic.branch)

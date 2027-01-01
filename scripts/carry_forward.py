@@ -594,6 +594,18 @@ def remerge_diff(git_dir, merge):
     return text, sorted({path for path in names.split("\0") if path})
 
 
+def conflict_sides(git_dir, head, tip, files):
+    """``(text, text)``: what ``head`` and what ``tip`` changed in ``files`` since their merge base, each a diff. A diff that is
+    not UTF-8 raises :class:`_GitFailure`."""
+    try:
+        merge_base = _git(git_dir, ["merge-base", head, tip]).strip()
+        return tuple(_git(git_dir, ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv",
+                                    "--no-renames", "--ignore-submodules=none", merge_base, side, "--", *files])
+                     for side in (head, tip))
+    except UnicodeDecodeError as exc:
+        raise _GitFailure("a conflicted file's diff is not UTF-8: %s" % exc) from exc
+
+
 def _tree(git_dir, sha):
     return _git(git_dir, ["rev-parse", "--verify", "%s^{tree}" % sha]).strip()
 

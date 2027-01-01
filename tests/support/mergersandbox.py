@@ -47,6 +47,27 @@ def issue_node(number, repo=REPO):
     return {"number": number, "url": "https://github.com/%s/issues/%d" % (repo, number)}
 
 
+def resolution_reply(files, verdict="resolved"):
+    """The resolving sub-agent's reply."""
+    return "## Resolution\nverdict: %s\n%s" % (verdict, "".join("- `%s` — both kept\n" % name for name in files))
+
+
+def class_reply(kinds):
+    """The class sub-agent's reply: each file's mechanical kind, or ``None`` for one that took judgment."""
+    return "## Class\n" + "".join("- mechanical · %s — %s: two lists joined\n" % item if item[1] else
+                                  "- judgment · %s — one side was dropped\n" % item[0] for item in kinds.items())
+
+
+def security_reply(files, *findings):
+    """The security sub-agent's reply, having read ``files``."""
+    return "## Findings\n%s\nCovered:\n%s" % ("".join("%d. %s\n" % item for item in enumerate(findings, 1)),
+                                             "".join("- %s\n" % name for name in files))
+
+
+HOLD = "## Judgment\nverdict: hold\n"
+RAISE = "## Judgment\nverdict: raise\n- seam · shared.txt:2 — the retry order\n"
+
+
 class PR:
     """One pull request's GitHub-side state; its head is whatever the origin's branch points at."""
 
@@ -376,3 +397,35 @@ class MergerSandbox(unittest.TestCase):
 
     def route(self, subcommand, pr, *args):
         return self.envelope(self.route_result(subcommand, pr, *args))
+
+    # -- a conflict's resolution ---------------------------------------------------------------------------------
+
+    def reply(self, name, text):
+        path = self.tmp / ("reply-%s.md" % name)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def resolve_start(self, pr, files):
+        """``resolve-start``, then ``files`` written as the resolving sub-agent would."""
+        answer = self.route("resolve-start", pr)
+        self.assertEqual(answer["result"], "started", msg=str(answer))
+        self.write(self.worktree(pr), files)
+        return answer
+
+    def resolve_commit(self, pr, files, verdict=None):
+        return self.route("resolve-commit", pr, "--verdict",
+                          self.reply("verdict", resolution_reply(files) if verdict is None else verdict))
+
+    def resolve_push(self, pr, files, *flags, kinds=None, judgment=HOLD, security=None):
+        """``resolve-push`` on the three judges' replies: by default every file mechanical, a hold, and no finding."""
+        return self.route("resolve-push", pr, *flags,
+                          "--class", self.reply("class", class_reply(kinds or dict.fromkeys(files, "imports"))),
+                          "--judgment", self.reply("judgment", judgment),
+                          "--security", self.reply("security", security_reply(files) if security is None else security))
+
+    def resolve(self, pr, files, **judged):
+        """The whole sub-flow over ``files`` (name -> resolved text); ``resolve-push``'s answer."""
+        self.resolve_start(pr, files)
+        committed = self.resolve_commit(pr, files)
+        self.assertEqual(committed["result"], "committed", msg=str(committed))
+        return self.resolve_push(pr, files, **judged)

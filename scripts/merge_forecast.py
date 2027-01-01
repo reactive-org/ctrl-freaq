@@ -7,6 +7,9 @@ against that. ``prep_merger.py`` reports the result as its ``forecast`` fact, fo
 **It is advice.** ``merge_route.py check`` decides every merge from what it reads at that moment and never reads this. A
 read that fails is an ``unread`` state and a ``CONFLICT_FORECAST_UNREAD`` notice, never an exception or a decision.
 
+**A conflict counts as not merging**, though the merger may resolve it at the PR's turn (#289): no script can tell
+beforehand whether a conflict will be resolved, so an order is suggested for the PRs it merges with no conflict at all.
+
 **What moves the simulated target** is only a PR predicted to merge, since one that conflicts, goes back or waits leaves
 the real target as it was too. The simulated commit has the parents the recorded strategy gives it: after a squash or a
 rebase the PR's own history is not in the target, so a PR stacked on it can conflict where a merge commit would not.
