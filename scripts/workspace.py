@@ -52,9 +52,10 @@ when invoked from inside the worktree it would remove.
 Import-only, for the merger's conflict resolution (#289): :func:`begin_conflict_merge`, :func:`unmerged_links`, :func:`commit_conflict_merge`,
 :func:`unmarked_files`
 and :func:`undo_conflict_merge`, beside :func:`push_or_undo`, which ``sync-base`` uses too. None has a subcommand: each is one
-step of a sequence ``merge_route.py`` runs, with sub-agents between them. One rule holds for every step, ``sync-base``'s
-included: it moves HEAD only off the commit the merge started from, or off the merge this run made there. At any other HEAD
-someone has committed, and the step leaves the worktree alone and says so.
+step of a sequence ``merge_route.py`` runs, with sub-agents between them. One rule holds for every step, and for the undo in
+:func:`push_or_undo`: it moves HEAD only off the commit the merge started from, or off the merge this run made there. At any
+other HEAD someone has committed, and the step leaves the worktree alone and says so. ``sync-base`` itself pushes the HEAD it
+reads right after its merge, whatever a hook put there.
 
 Path conventions (architecture.md §6)
 --------------------------------------
@@ -1513,6 +1514,7 @@ def push_or_undo(path, branch, before, merged):
         return {"pushed": False, "push_error": error}
     reset = _git(["reset", "--keep", before], path)
     if reset.returncode != 0:
+        sys.stderr.write(error + "\n")
         _hard_fail(reset)
     return {"pushed": False, "push_error": error}
 
@@ -1789,7 +1791,10 @@ def commit_conflict_merge(path, before, tip, files, message):
         return {"merge": None, "error": error + "; the worktree's HEAD could not be read, and it was left alone"}
     if not ours:
         return {"merge": None, "error": error + "; the worktree was left at %s" % head[:7]}
-    untracked = undo_conflict_merge(path, before)
+    try:
+        untracked = undo_conflict_merge(path, before)
+    except (RuntimeError, OSError) as exc:  # the cause is known already, and a failed clean-up must not replace it
+        return {"merge": None, "error": "%s; %s" % (error, exc)}
     return {"merge": None, "error": error + ("; untracked files left: %s" % _some(untracked) if untracked else "")}
 
 
@@ -1800,11 +1805,11 @@ def undo_conflict_merge(path, before):
     **The one hard reset of a worktree someone may be working in.** ``merge --abort`` refuses
     when a file the merge itself updated was edited again, which would leave the worktree half-merged. It is safe only on
     what the caller has shown: :func:`begin_conflict_merge` found the worktree clean at ``before``, and HEAD is still there
-    or at the merge this run committed. At any other HEAD a person's commit would be dropped, so never call it there. A
-    failed reset is a hard exit. A name that is not UTF-8 is listed with git's own escapes."""
+    or at the merge this run committed. At any other HEAD a person's commit would be dropped, so never call it there; tracked
+    edits nobody committed are dropped wherever it runs. A failed reset raises ``RuntimeError``. A name that is not UTF-8 is listed with git's own escapes."""
     reset = _git(["reset", "--hard", before], path)
     if reset.returncode != 0:
-        _hard_fail(reset)
+        raise RuntimeError("the worktree could not be put back at %s: %s" % (before[:7], reset.stderr.strip()))
     others = ["ls-files", "--others", "--exclude-standard"]
     try:
         return sorted(_nul_list(others + ["-z"], path))

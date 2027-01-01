@@ -1822,7 +1822,7 @@ class ResolveResumeTests(ConflictCase):
         git(["commit", "-q", "-m", "a person's own resolution"], self.worktree(self.pr))
         theirs = git(["rev-parse", "HEAD"], self.worktree(self.pr))
         for call in self.calls():
-            self.assertLeftAlone(call(), "someone committed")
+            self.assertLeftAlone(call(), "a commit this run did not record")
             self.assertEqual(git(["rev-parse", "HEAD"], self.worktree(self.pr)), theirs)
 
     def test_a_commit_or_an_edit_on_top_of_the_resolution_is_left_alone(self):
@@ -1830,7 +1830,7 @@ class ResolveResumeTests(ConflictCase):
         self.write(self.worktree(self.pr), {"note.txt": "mine\n"})
         self.assertLeftAlone(self.resolve_push(self.pr, self.BOTH), "changed after the resolution")
         top = self.commit(self.worktree(self.pr), {"note.txt": "mine\n"})
-        self.assertLeftAlone(self.resolve_push(self.pr, self.BOTH), "someone committed")
+        self.assertLeftAlone(self.resolve_push(self.pr, self.BOTH), "a commit this run did not record")
         self.assertEqual(git(["rev-parse", "HEAD"], self.worktree(self.pr)), top)
 
     def test_a_pr_that_closed_moved_or_was_retargeted_is_undone_and_read_again(self):
@@ -1970,6 +1970,65 @@ class ResolvePushTests(ConflictCase):
         answer = self.route("check", self.pr)
         self.assertEqual((answer["outcome"], answer["reasons"]), ("leave", ["resolved-conflict", "base-touches-pr-file"]))
         self.assertIn(self.remote(self.pr.branch)[:7], answer["details"]["resolved-conflict"])
+
+
+class ResolveFailureTests(ConflictCase):
+    """git fails where a resolve call cleans up: the PR loses its turn or its approval, and never the whole run."""
+
+    def setUp(self):
+        super().setUp()
+        self.conflict()
+        self.resolve_start(self.pr, self.BOTH)
+
+    def call(self, build, *args, fail="reset"):
+        real = workspace._git
+
+        def git_call(argv, cwd):
+            if argv[0] == fail:
+                return mock.Mock(returncode=128, stdout="", stderr="cannot %s here\n" % fail)
+            return real(argv, cwd)
+
+        with self.in_process(), mock.patch.object(workspace, "_git", git_call):
+            return merge_route._for_one_pr(build, REPO, 1, "main", self.token, str(self.root), self.folder, *args)
+
+    def replies(self, security):
+        return {"class": str(self.reply("class", class_reply({"shared.txt": "imports"}))),
+                "judgment": str(self.reply("judgment", HOLD)), "security": str(self.reply("security", security))}
+
+    def test_a_failed_undo_never_hides_what_failed_the_resolution(self):
+        answer = self.call(merge_route.build_resolve_commit, str(self.reply("verdict", resolution_reply(["shared.txt"], "failed"))))
+        self.assertEqual((answer["outcome"], answer["reasons"]), ("eject", ["resolution-failed"]))
+        for said in ("could not resolve it", "could not be put back", "cannot reset here"):
+            self.assertIn(said, answer["details"]["resolution-failed"])
+
+    def test_a_finding_still_ejects_and_a_refused_push_still_leaves(self):
+        self.resolve_commit(self.pr, self.BOTH)
+        kept = (self.folder / "resolving.json").read_text(encoding="utf-8")
+        found = security_reply(["shared.txt"], "shared.txt:2 — injection — high — x — y")
+        answer = self.call(merge_route.build_resolve_push, self.replies(found))
+        self.assertEqual((answer["outcome"], answer["reasons"]), ("eject", ["resolution-failed"]))
+        self.assertIn("injection", answer["details"]["resolution-failed"])
+        (self.folder / "resolving.json").write_text(kept, encoding="utf-8")
+        hook = self.origin.path / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho no pushes today >&2\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        answer = self.call(merge_route.build_resolve_push, self.replies(security_reply(["shared.txt"])))
+        self.assertEqual((answer["outcome"], answer["reasons"]), ("leave", ["update-refused"]))
+        for said in ("no pushes today", "cannot reset here"):
+            self.assertIn(said, answer["details"]["update-refused"])
+        self.assertFalse((self.folder / "checks.json").exists())
+
+    def test_a_worktree_that_cannot_be_read_passes_the_pr_over_untouched(self):
+        answer = self.call(merge_route.build_resolve_commit, "x", fail="worktree")
+        self.assertLeftAlone(answer, "cannot worktree here")
+        self.assertEqual(self.resolving()["merge"], None)
+        self.assertEqual(self.resolve_commit(self.pr, self.BOTH)["result"], "committed")
+
+    def test_a_usage_error_still_exits(self):
+        with redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit) as exit_:
+            merge_route._for_one_pr(lambda *_args: (sys.stderr.write("wrong"), sys.exit(2)), REPO, 1)
+        self.assertEqual((exit_.exception.code, said.getvalue()), (2, "wrong"))
 
 
 class EditDeleteTests(ConflictCase):

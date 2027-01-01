@@ -1549,13 +1549,18 @@ def _resolve_answer(number, step, outcome=None, reasons=(), result=None, after=N
 
 def _undone(path, before, why):
     """Undo the resolution at ``path`` and return ``why``, with the untracked files the undo left named. Only with HEAD shown
-    to be ``before`` or this run's own merge commit (``workspace.undo_conflict_merge``)."""
-    left = workspace.undo_conflict_merge(path, before)
+    to be ``before`` or this run's own merge commit (``workspace.undo_conflict_merge``). A failed undo is added to ``why`` and
+    never replaces it."""
+    try:
+        left = workspace.undo_conflict_merge(path, before)
+    except (RuntimeError, OSError) as exc:
+        return "%s; %s" % (why, exc)
     return why + ("; untracked files left in the worktree: %s" % ", ".join(left) if left else "")
 
 
 def _failed_resolution(folder, kept, why):
-    """The ``(step, outcome, reasons)`` of a resolution that came to nothing, whose worktree is already back at its head."""
+    """The ``(step, outcome, reasons)`` of a resolution that came to nothing. Its worktree is already back at its head,
+    or ``why`` says that it could not be put back."""
     (folder / "resolving.json").unlink(missing_ok=True)
     return "route", "eject", [("resolution-failed", "%s: %s" % (", ".join(kept["files"]), why))]
 
@@ -1604,11 +1609,12 @@ def build_resolve_start(repo, number, target, token, root, folder):
 
 def _resume(repo, number, target, token, root, folder, pushing):
     """``(answer | None, kept, pr, path, extra)``: what ``resolve-commit`` and ``resolve-push`` test before they touch
-    anything, against ``resolving.json`` and never against what the worktree says of itself.
+    anything, against ``resolving.json`` and never against what the worktree says of itself. Only commits are protected: with
+    HEAD still where the merge began and that merge gone, the worktree is reset, and edits nobody committed are lost.
 
     They never go through :func:`_open`, whose worktree test reads a merge in progress as ``dirty-worktree``. Whatever does
     not show that the worktree holds this run's own resolution is passed over with nothing touched: a commit there may be a
-    person's, made while the sub-agents ran, and the undo would take it off their branch."""
+    person's (or this run's own, from a call stopped before it recorded it), made while the sub-agents ran, and the undo would take it off their branch."""
     try:
         kept = json.loads((folder / "resolving.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1636,7 +1642,8 @@ def _resume(repo, number, target, token, root, folder, pushing):
         (folder / "resolving.json").unlink(missing_ok=True)
         return _resolve_answer(number, None, result="pushed", after=merge, **extra), kept, pr, path, extra
     if head not in (kept["before"], merge):
-        return passed("someone committed in the worktree while the conflict was being resolved")
+        return passed("the worktree is at %s, a commit this run did not record: a person's, or its own merge from a call that was "
+                      "stopped" % head[:7])
     if head == merge and workspace._is_dirty(path):
         return passed("the worktree changed after the resolution was committed")
     if _gone(pr, target) or pr["headRefOid"] != kept["before"]:
@@ -1818,13 +1825,39 @@ def build_resolve_push(repo, number, target, token, root, folder, replies, final
              "ask": asks, "diff_path": resolution["diff_path"]}
     _write_json(folder / "resolutions.json", [e for e in _read_ledger(folder) if e["merge"] != merge] + [entry])
     with _owed_checks(folder, pr, expected) as moved:
-        pushed = workspace.push_or_undo(path, pr["headRefName"], before, merge)
+        log = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(log):
+                pushed = workspace.push_or_undo(path, pr["headRefName"], before, merge)
+        except SystemExit:  # the push was refused and the worktree could not be put back either
+            return _resolve_answer(number, "route", "leave", [("update-refused", log.getvalue().strip())], **extra)
+        except _READ_FAILURES:
+            moved[0] = True  # it may have landed, so its checks may be owed
+            raise
         moved[0] = pushed["pushed"]
     (folder / "resolving.json").unlink(missing_ok=True)
     if not pushed["pushed"]:
         return _resolve_answer(number, "route", "leave", [("update-refused", pushed["push_error"])], **extra)
     return _resolve_answer(number, None, result="pushed", after=merge,
                            resolution=dict(resolution, sensitive=sorted(sensitive)), **extra)
+
+
+def _for_one_pr(build, repo, number, *args, **kwargs):
+    """``build``'s payload, or, when git or a read fails where no answer was foreseen, ``pass-over`` with what it said: the
+    failure costs this PR its turn and not the run. Nothing more is touched, and ``resolving.json`` stays. A usage error
+    (exit 2) still exits."""
+    log = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(log):
+            payload = build(repo, number, *args, **kwargs)
+    except _READ_FAILURES as exc:
+        if isinstance(exc, SystemExit) and exc.code == 2:
+            sys.stderr.write(log.getvalue())
+            raise
+        said = "; ".join(filter(None, [log.getvalue().strip(), "" if isinstance(exc, SystemExit) else str(exc)]))
+        return _resolve_answer(number, "pass-over", None, [("dirty-worktree", said or type(exc).__name__)])
+    sys.stderr.write(log.getvalue())
+    return payload
 
 
 # ---------------------------------------------------------------------------
@@ -2237,11 +2270,11 @@ def main(argv):
         elif args.subcommand == "update":
             payload = build_update(args.repo, args.pr, args.target, args.token, root, folder)
         elif args.subcommand == "resolve-start":
-            payload = build_resolve_start(args.repo, args.pr, args.target, args.token, root, folder)
+            payload = _for_one_pr(build_resolve_start, args.repo, args.pr, args.target, args.token, root, folder)
         elif args.subcommand == "resolve-commit":
-            payload = build_resolve_commit(args.repo, args.pr, args.target, args.token, root, folder, args.verdict)
+            payload = _for_one_pr(build_resolve_commit, args.repo, args.pr, args.target, args.token, root, folder, args.verdict)
         elif args.subcommand == "resolve-push":
-            payload = build_resolve_push(args.repo, args.pr, args.target, args.token, root, folder,
+            payload = _for_one_pr(build_resolve_push, args.repo, args.pr, args.target, args.token, root, folder,
                                          {reply: getattr(args, reply) for reply in REPLIES}, final=args.final)
         elif args.subcommand == "post-merge":
             payload, notices = build_post_merge(args.repo, args.pr, args.target, root, folder)

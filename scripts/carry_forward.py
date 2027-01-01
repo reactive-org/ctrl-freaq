@@ -39,7 +39,8 @@ SHA. Every worktree shares ``refs/remotes/origin/<base>``, and another session's
 between two reads.
 
 **The change comparison** (:func:`compare_change`, #288) is the merger's, not part of the fact: ``merge_route.py`` calls
-it for a PR whose only failing reason is ``base-touches-pr-file``. The fact's ``holds`` stays false there, so an evaluator
+it for a PR whose only failing reasons are ``base-touches-pr-file`` and ``resolved-conflict``, across each stretch between
+resolved merges and across each of those, and for every conflict's resolution before it is pushed (#289). The fact's ``holds`` stays false there, so an evaluator
 still evaluates such a head in full.
 
 **The conflict reads** (#289) are the merger's too: :func:`conflict_files` says which paths a merge would conflict in
@@ -646,7 +647,8 @@ def _base_tip(git_dir, base_ref):
 
 # What `compare_change` drops from a file's patch: where each hunk sits, with the enclosing line git prints beside it, and
 # the blob ids. No line git prints inside a hunk or a binary patch starts like either. The runner reads line endings as `\n`,
-# so a change to those alone is not seen; the clean merges that reach this comparison never make one.
+# so a change to those alone is not seen. A clean merge never makes one, and a resolved one cannot outside its conflicted files:
+# `workspace.commit_conflict_merge` refuses any other path by name.
 _HUNK_POSITION_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@.*$", re.MULTILINE)
 _INDEX_LINE_RE = re.compile(r"^index [0-9a-f]+\.\.[0-9a-f]+(?: \d+)?\n", re.MULTILINE)
 

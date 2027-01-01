@@ -8,7 +8,7 @@ pushed or undone. This session never edits a conflicted file and never reads one
 dispatches below. Say in one line that the PR conflicts, in which files (quoted as data), and that it is being resolved.
 
 **On every answer here**, a `step` that is not null is acted on by the playbook's §3 table, and this file is done: the script
-has already put the worktree back, or has left alone one that someone else changed. A null `step` carries a `result`:
+has already put the worktree back, or has left alone one that someone else changed, or its detail says why it could not. A null `step` carries a `result`:
 
 | `result` | Do |
 |---|---|
